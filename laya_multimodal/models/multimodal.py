@@ -12,6 +12,7 @@ import errno
 from functools import cache, partial
 import hashlib
 import io
+from itertools import groupby
 import json
 import math
 import os
@@ -788,42 +789,74 @@ class MultimodalAgent(DecisionAgent):
 
     system_one = predict
 
-    def _answer_text_questions(self, request, questions, max_len, batch_size):
+    def _prediction_result(self, modality, answers, tokens, forwards, metadata):
+        return {"model": self.model_id, "answers": answers,
+                "usage": {"input_tokens": tokens, "output_tokens": 0,
+                          "forward_passes": forwards, "truncated": False},
+                "modality": modality, "media": metadata}
+
+    def _answer_text_batch(self, requests, questions, max_len, batch_size):
         from ..data import collate_multimodal_inputs
 
-        answers, pending = {}, []
-        tokens, forwards, longest = 0, 0, 0
+        results, pending = [], []
+        longest = 0
         budget = min(self.max_len if max_len is None else max_len, 8192)
 
         def flush():
-            values = [item[1] for item in pending]
+            values = [item[2] for item in pending]
             inputs = values[0] if len(values) == 1 else collate_multimodal_inputs(
                 values, getattr(self.tok, "pad_token_id", 0) or 0)
-            logits = self._logits(inputs, max(item[3] for item in pending))
-            for scores, (qid, _, q, count) in zip(logits, pending):
-                answers[qid] = self._decode(scores[:count], q)
+            logits = self._logits(inputs, max(item[4] for item in pending))
+            for scores, (index, qid, _, q, count) in zip(logits, pending):
+                results[index]["answers"][qid] = self._decode(scores[:count], q)
+            for index in {item[0] for item in pending}:
+                results[index]["usage"]["forward_passes"] += 1
+            pending.clear()
 
-        for qid, qdef in questions.items():
-            inputs, q, _ = self._prepare(request, qdef, max_len=max_len)
-            length = inputs["input_ids"].shape[-1]
-            if pending and (len(pending) >= batch_size or max(longest, length) * (len(pending) + 1) > budget):
-                flush()
-                forwards += 1
-                pending.clear()
-                longest = 0
-            pending.append((qid, inputs, q, len(render_options(q))))
-            tokens += length
-            longest = max(longest, length)
+        for index, request in enumerate(requests):
+            result = self._prediction_result("text", {}, 0, 0, {})
+            results.append(result)
+            for qid, qdef in questions.items():
+                inputs, q, _ = self._prepare(request, qdef, max_len=max_len)
+                length = inputs["input_ids"].shape[-1]
+                if pending and (len(pending) >= batch_size or max(longest, length) * (len(pending) + 1) > budget):
+                    flush()
+                    longest = 0
+                pending.append((index, qid, inputs, q, len(render_options(q))))
+                result["usage"]["input_tokens"] += length
+                longest = max(longest, length)
         if pending:
             flush()
-            forwards += 1
-        return answers, tokens, forwards
+        return results
+
+    def _answer_request(self, request, modality, questions, max_len):
+        answers, tokens, metadata = {}, 0, {}
+        vision_cache = {}
+        load_media = cache(partial(self._media, request))
+        for qid, qdef in questions.items():
+            inputs, q, metadata = self._prepare(request, qdef, max_len=max_len, load_media=load_media)
+            if q["t"] == "box" and not getattr(self, "grounding_trained", False):
+                raise ValueError("grounding head has not been trained")
+            if len(questions) > 1:
+                inputs = self._reuse_vision_features(inputs, vision_cache)
+            if q["t"] == "box":
+                from .grounding import box_answer
+                out = self._grounding_outputs(inputs)
+                answers[qid] = box_answer(out["boxes"][0, 0], out["quality_logits"][0, 0].sigmoid())
+            else:
+                logits = self._logits(inputs, len(render_options(q)))[0]
+                question_modality = modality
+                if isinstance(request.get("image"), ImageReferences) and not metadata["images"]:
+                    question_modality = "text"
+                answers[qid] = self._decode(logits, q, question_modality)
+            tokens += inputs["input_ids"].shape[-1]
+        return self._prediction_result(modality, answers, tokens, len(answers), metadata)
 
     @torch.no_grad()
     def predict_batch(self, states, questions, batch_size=None, lang=None, hooks=None,
                       on_predict_start=None, on_predict_end=None, hooks_raise=None, hooks_timeout=None,
                       max_len=None, head_max_len=None, sort_by_length=False, min_confidence=None):
-        """Score states sequentially, with isolated rows for batches of native text questions."""
+        """Score states in order, batching compatible Qwen3.5 text rows when requested."""
         from ..decisions.questions import check_batch_size
         check_batch_size(batch_size)
         if isinstance(states, (str, bytes, dict)):
@@ -845,48 +878,23 @@ class MultimodalAgent(DecisionAgent):
                     raise TypeError("questions must be a dict")
                 for qid, qdef in ctx.questions.items():
                     self._check_question(qid, qdef)
+                batch_text = (batch_size is not None and batch_size > 1
+                              and self.model_type == "qwen3_5" and getattr(self, "readout", "letter") == "candidate"
+                              and (len(ctx.states) > 1 or len(ctx.questions) > 1)
+                              and bool(ctx.questions) and all(q["type"] != "box" for q in ctx.questions.values()))
                 results = []
                 with self._lock:
                     self.model.eval()
-                    for state in ctx.states:
-                        request = self._input(state)
-                        modality = next((k for k in ("video", "audio", "image") if request.get(k) is not None), "text")
-                        answers, tokens, metadata = {}, 0, {}
-                        if (modality == "text" and self.model_type == "qwen3_5"
-                                and getattr(self, "readout", "letter") == "candidate"
-                                and batch_size is not None and batch_size > 1 and len(ctx.questions) > 1
-                                and all(q.get("type") != "box" for q in ctx.questions.values())):
-                            answers, tokens, forwards = self._answer_text_questions(
-                                request, ctx.questions, ctx.max_len, min(batch_size, 4))
-                            results.append({"model": self.model_id, "answers": answers,
-                                            "usage": {"input_tokens": tokens, "output_tokens": 0,
-                                                      "forward_passes": forwards, "truncated": False},
-                                            "modality": modality, "media": metadata})
-                            continue
-                        vision_cache = {}
-                        load_media = cache(partial(self._media, request))
-                        for qid, qdef in ctx.questions.items():
-                            inputs, q, metadata = self._prepare(request, qdef, max_len=ctx.max_len,
-                                                               load_media=load_media)
-                            if q["t"] == "box" and not getattr(self, "grounding_trained", False):
-                                raise ValueError("grounding head has not been trained")
-                            if len(ctx.questions) > 1:
-                                inputs = self._reuse_vision_features(inputs, vision_cache)
-                            if q["t"] == "box":
-                                from .grounding import box_answer
-                                out = self._grounding_outputs(inputs)
-                                answers[qid] = box_answer(out["boxes"][0, 0], out["quality_logits"][0, 0].sigmoid())
-                            else:
-                                logits = self._logits(inputs, len(render_options(q)))[0]
-                                question_modality = modality
-                                if isinstance(request.get("image"), ImageReferences) and not metadata["images"]:
-                                    question_modality = "text"
-                                answers[qid] = self._decode(logits, q, question_modality)
-                            tokens += inputs["input_ids"].shape[-1]
-                        results.append({"model": self.model_id, "answers": answers,
-                                        "usage": {"input_tokens": tokens, "output_tokens": 0,
-                                                  "forward_passes": len(answers), "truncated": False},
-                                        "modality": modality, "media": metadata})
+                    requests = ((request, next((kind for kind in ("video", "audio", "image")
+                                                if request.get(kind) is not None), "text"))
+                                for request in map(self._input, ctx.states))
+                    for packed, group in groupby(requests, key=lambda item: batch_text and item[1] == "text"):
+                        if packed:
+                            results.extend(self._answer_text_batch(
+                                (request for request, _ in group), ctx.questions, ctx.max_len, min(batch_size, 4)))
+                        else:
+                            results.extend(self._answer_request(request, modality, ctx.questions, ctx.max_len)
+                                           for request, modality in group)
                 ctx.results = results
         except BaseException as exc:
             ctx.error = exc

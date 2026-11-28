@@ -17,7 +17,8 @@
 | `noul` | 条件为真的概率 `noul` |
 | `box` | 归一化 `box` 和 IoU 估计 `confidence` |
 
-`usage.input_tokens` 汇总实际处理的输入，`forward_passes` 统计骨干调用，`output_tokens` 为 0。
+`usage.input_tokens` 汇总实际处理的输入，`forward_passes` 统计当前状态参与的骨干调用，
+`output_tokens` 为 0。
 [单框接口](../grounding.md#prediction-contract)
 
 ::: laya_multimodal.models.multimodal.MultimodalAgent

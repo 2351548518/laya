@@ -3,8 +3,8 @@
 **English** · [简体中文](../docs_zh/multimodal.md)
 
 `MultimodalAgent` turns text and native media into typed answers. The backbone processes the
-input, and the candidate scorer or single-box head reads its hidden states. Each question uses
-one backbone forward pass and returns zero generated tokens.
+input, and the candidate scorer or single-box head reads its hidden states. Each question has
+its own prompt and returns zero generated tokens.
 
 The released Qwen3.5-4B checkpoint is available as merged safetensors and typed-decision GGUF.
 [Models and GGUF deployment](multimodal-release.md)
@@ -61,8 +61,8 @@ visual-only video with Qwen3.5. In the state object, set `video_audio` to `False
 
 The existing hooks, `predict_batch`, `Router(multimodal=...)` and inline-media HTTP endpoint can
 use the same runtime. All questions about one state share its decoded images, audio and sampled
-video frames. Each question still has its own prompt and forward pass. The Qwen3.5 runtime can
-also reuse identical visual features across questions about that state during inference.
+video frames. The Qwen3.5 runtime can also reuse identical visual features across questions
+about that state during inference.
 
 For runnable file-based examples and a checkpoint smoke test, use the examples and verification
 commands from the repository root. [Native example](https://github.com/2351548518/laya/blob/main/examples/README.md) ·
@@ -99,8 +99,10 @@ The `assets` map places pictures in the state, instructions or criteria. Set
 and video file bytes. The configured backbone determines which modalities and video audio
 the service can process. [HTTP API](http-api.md) · [Media examples](multimodal-clients.md)
 
-Set `batch_size=4` on a native Qwen3.5 Python text request to batch its questions as
-independent rows within a padded token budget.
+For Qwen3.5 candidate checkpoints, pass `batch_size=4` to `agent.predict_batch(states, questions)`
+or `/v1/systemone/batch`. The runtime packs independent text prompts across questions and consecutive
+states, in input order. Each forward uses up to four rows and a padded budget up to 8,192 tokens.
+A longer valid prompt runs by itself. Extended results count the forwards that included each state.
 
 ## Local JSONL data loading
 

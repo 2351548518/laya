@@ -349,9 +349,9 @@ and Score probabilities, which can have more than four decimal places. The nativ
 responses round each probability to four decimal places. [Probability precision](questions-and-answers.md#probability-precision)
 
 `input_tokens` counts the prepared prompts across the executed questions. Native decisions
-report `output_tokens` as zero. In extended responses, `usage.forward_passes` counts the calls to the backbone,
-and `routing` identifies the checkpoint that answered. `/v1/route` with `explain: true`
-can report language diagnostics.
+report `output_tokens` as zero. In extended responses, `usage.forward_passes` counts the
+backbone calls that included that state, and `routing` identifies the checkpoint that answered.
+`/v1/route` with `explain: true` can report language diagnostics.
 
 The extended `gate` fields appear when `min_confidence` is set. `abstention` is
 `passed`, `abstained` or `unevaluated`. The response also includes
@@ -480,6 +480,7 @@ as long as it keeps the socket open.
 
 `POST /v1/systemone/batch` accepts an array of `states` and one shared `questions` object.
 It returns `results` in the input order and sums the token counts in `total_usage`.
+Set `batch_size: 4` to let Qwen3.5 candidate checkpoints share backbone calls across text states.
 Use `POST /v1/multimodal` for an inline image, audio or video file. Supply optional text or JSON
 context in `state`, alongside the file. The 2 MiB body limit includes the base64 data.
 Pass `model` to select a deployed model such as

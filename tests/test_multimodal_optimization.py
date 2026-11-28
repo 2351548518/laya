@@ -265,6 +265,48 @@ def test_public_multiquestion_reuse_preserves_hooks_usage_and_state_isolation(mo
     assert agent.model.model.calls == 3  # Request-local, too.
 
 
+@pytest.mark.parametrize("budget,shapes", [
+    (32, [(4, 5), (1, 5), (1, 6), (4, 8)]),
+    (20, [(4, 5), (1, 5), (1, 6), (2, 7), (2, 8)]),
+])
+def test_qwen_text_batch_keeps_state_order_and_media_boundaries(monkeypatch, budget, shapes):
+    agent = tiny_agent()
+    agent.model_type, agent.readout = "qwen3_5", "candidate"
+    states = ["1", "2", {"text": "3", "image": "example.png"}, "4", "5"]
+    questions = {"flag": {"type": "noul", "instructions": "Flag?"},
+                 "rating": {"type": "score", "instructions": "Rate the item.",
+                            "criteria": ["low", "medium", "high"]}}
+    calls = []
+
+    def prepare(request, question, **kwargs):
+        state = int(request["text"])
+        ordinal = question["type"] == "score"
+        length = state + 2 + ordinal
+        ids = torch.arange(length).unsqueeze(0) + state
+        positions = torch.arange(3 if ordinal else 2).unsqueeze(0)
+        return {"input_ids": ids, "attention_mask": torch.ones_like(ids),
+                "_candidate_positions": positions}, agent._to_internal(question), (
+                    {"images": 1} if request.get("image") is not None else {})
+
+    def logits(inputs, count):
+        ids = inputs["input_ids"]
+        calls.append(tuple(ids.shape))
+        return ids[:, -1:].float() * torch.arange(count) / 10
+
+    monkeypatch.setattr(agent, "_prepare", prepare)
+    monkeypatch.setattr(agent, "_logits", logits)
+    serial = agent.predict_batch(states, questions, batch_size=1, max_len=budget)
+    calls.clear()
+    batched = agent.predict_batch(states, questions, batch_size=10, max_len=budget)
+    assert calls == shapes
+    for result, original in zip(batched, serial, strict=True):
+        assert result["answers"] == original["answers"]
+        assert list(result["answers"]) == list(questions)
+        assert result["modality"] == original["modality"] and result["media"] == original["media"]
+        forwards = 2 if result["modality"] == "image" else 1
+        assert result["usage"] == {**original["usage"], "forward_passes": forwards}
+
+
 @pytest.mark.parametrize("kind", ["image", "video"])
 def test_real_native_qwen_vision_reuse_preserves_full_sequence_logits(kind):
     from test_decision_backbones import tiny_qwen_config

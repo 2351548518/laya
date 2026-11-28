@@ -273,8 +273,9 @@ JSON 上传用 `format` 和 `data_base64` 取代 `part`。multipart 的第一个
 答案使用原题目 ID。`choice` 给出选项和分布，`score` 给出期望档位和含义映射，
 `noul` 是肯定概率，`box` 给出归一化框与定位质量。单条 System One 请求指定公开模型名称时，
 `choice` 和 `score` 的概率会重新归一化，小数位数可能超过四位。原生和扩展响应逐项四舍五入至四位小数。
-`input_tokens` 汇总实际准备的提示长度，`output_tokens` 为 0。扩展响应还有
-`usage.forward_passes` 和回答该请求的 `routing`。 [概率精度](questions-and-answers.md#probability-precision)
+`input_tokens` 汇总实际准备的提示长度，`output_tokens` 为 0。扩展响应的
+`usage.forward_passes` 统计当前状态参与的骨干前向次数，`routing` 记录实际回答的检查点。
+[概率精度](questions-and-answers.md#probability-precision)
 
 启用 `min_confidence` 后，扩展字段包括 `gate`、`abstention_threshold`，
 `abstention` 为 `passed`、`abstained` 或 `unevaluated`。低于阈值的答案保留原值并
@@ -375,7 +376,8 @@ TypeSafe 的协议上限为每题 32,768 token、每次请求 65,536 token。本
 ## 批量与内联媒体
 
 `POST /v1/systemone/batch` 接收 `states` 数组和共用的 `questions`，按输入顺序给出
-`results`，并在 `total_usage` 汇总 token。`POST /v1/multimodal` 接收一个媒体文件，
+`results`，并在 `total_usage` 汇总 token。设 `batch_size: 4` 可让 Qwen3.5 候选评分检查点
+将多个文本状态合批执行。`POST /v1/multimodal` 接收一个媒体文件，
 以 `{"base64": "..."}` 放在 `image`、`audio` 或 `video` 字段，可在 `state` 附加文本或 JSON 上下文。
 2 MiB 的请求体上限包含 base64 数据。
 通过 `model` 选择已部署模型，例如用 `jev-mm-gemma-e2b` 处理音频。命名 PNG 和 JPEG

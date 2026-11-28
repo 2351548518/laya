@@ -89,8 +89,10 @@ HTTP 服务安装 `.[multimodal,serve]`，设置 `LAYA_MULTIMODAL_MODEL`，
 内联音频、视频字节用 `POST /v1/multimodal`，可用模态和音轨行为由加载的检查点决定。
 [HTTP API](http-api.md) · [媒体客户端](multimodal-clients.md)
 
-Qwen3.5 的 Python 文本请求可通过 `batch_size=4` 把兼容题目作为独立样本合并到一次前向，
-同时受补齐后 token 预算约束。
+使用 Qwen3.5 候选评分检查点时，可在 `agent.predict_batch(states, questions)` 或
+`/v1/systemone/batch` 中设置 `batch_size=4`。运行时按输入顺序把连续文本状态和题目的独立提示合批。
+每次前向最多 4 条，补齐后最多 8,192 token。更长但仍符合上下文限制的提示独立执行。
+扩展响应按状态记录它参与的前向次数。
 
 <a name="local-jsonl-data-loading"></a>
 

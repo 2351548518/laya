@@ -19,7 +19,8 @@ input needs an audio-capable backbone. [Formats and input budgets](../multimodal
 | `box` | `box` with normalized `left`, `top`, `right`, `bottom`, and `confidence` with estimated IoU |
 
 `usage.input_tokens` sums the processed input tokens across executed questions.
-`usage.forward_passes` counts those questions. `usage.output_tokens` is zero.
+`usage.forward_passes` counts the backbone calls that included the current state.
+`usage.output_tokens` is zero.
 [Single-box contract](../grounding.md#prediction-contract)
 
 ::: laya_multimodal.models.multimodal.MultimodalAgent
