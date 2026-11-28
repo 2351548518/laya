@@ -1129,7 +1129,7 @@ def laya_preset(
     questions = preset_builder(PRESETS[preset_name])
     field = state_field(questions)
     if field is not None and field not in state_d and len(state_d) == 1:
-        (key, value), = state_d.items()
+        value = next(iter(state_d.values()))
         if isinstance(value, str):
             state_d = {field: value}
     return laya_predict(
