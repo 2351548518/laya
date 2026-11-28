@@ -20,7 +20,7 @@ RUN pip install "torch==${TORCH_VERSION}" torchvision --index-url "https://downl
     && python /opt/check_torch.py "${TORCH_INDEX}"
 
 WORKDIR /src
-COPY pyproject.toml setup.py README.md LICENSE ./
+COPY pyproject.toml README.md LICENSE ./
 COPY laya_multimodal/ ./laya_multimodal/
 # The `serve` extra puts `laya-multimodal-serve` (POST /v1/systemone, GET /health) in the image, so
 # the same image can run a one-shot request or serve the Jev-compatible API.
