@@ -397,7 +397,7 @@ class MultimodalAgent(DecisionAgent):
         return content, images, audios, metadata
 
     def _read_video(self, path, *, use_audio=None, frames=None, bounds=None):
-        from .video import extract_audio, probe, sample_frames
+        from .video import _decode_audio_track, probe, sample_frames
         use_audio = self.use_audio_in_video if use_audio is None else use_audio
         frames = self.frames if frames is None else frames
         if str(path).endswith(".frames.json"):
@@ -468,7 +468,7 @@ class MultimodalAgent(DecisionAgent):
                 if frame is None:
                     raise ValueError("bounded video frame could not be decoded")
                 images.append(frame)
-        wave = extract_audio(path) if use_audio and info["has_audio"] else None
+        wave = _decode_audio_track(path) if use_audio and info["has_audio"] else None
         value = info, images, times, wave
         if cached_path is not None and images:
             temporary = None

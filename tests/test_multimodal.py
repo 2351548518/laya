@@ -162,9 +162,15 @@ def test_video_preserves_order_and_audio_together(tmp_path, monkeypatch):
     path = tmp_path / "clip.avi"
     path.write_bytes(b"test")
     frames = [Image.new("RGB", (4, 4), c) for c in ("red", "green", "blue")]
-    monkeypatch.setattr(video, "probe", lambda p: {"duration_s": 3, "has_audio": True})
+    probed = []
+
+    def probe(path):
+        probed.append(path)
+        return {"duration_s": 3, "has_audio": True}
+
+    monkeypatch.setattr(video, "probe", probe)
     monkeypatch.setattr(video, "sample_frames", lambda *args: (frames, [0.5, 1.5, 2.5]))
-    monkeypatch.setattr(video, "extract_audio", lambda p: np.ones(1600, np.float32))
+    monkeypatch.setattr(video, "_decode_audio_track", lambda p: np.ones(1600, np.float32))
     agent = tiny_agent()
     agent._video_cache_size = 1
     result = agent.predict(video=path, questions={"x": Q["category"]})
@@ -174,6 +180,7 @@ def test_video_preserves_order_and_audio_together(tmp_path, monkeypatch):
     assert call["images"][0].getpixel((0, 0)) == (255, 0, 0)
     monkeypatch.setattr(video, "sample_frames", lambda *args: pytest.fail("unchanged cached video was decoded again"))
     agent.predict(video=path, questions={"x": Q["category"]})
+    assert probed == [os.fspath(path)]
     path.write_bytes(b"changed recording")
     with pytest.raises(pytest.fail.Exception, match="decoded again"):
         agent.predict(video=path, questions={"x": Q["category"]})
@@ -290,7 +297,7 @@ def test_video_overrides_and_persistent_cache_preserve_native_evidence(tmp_path,
     def frames(path, count, duration):
         return [Image.new("RGB", (8, 8), "red")] * count, list(range(count))
     monkeypatch.setattr(video, "sample_frames", frames)
-    monkeypatch.setattr(video, "extract_audio", lambda p: pytest.fail("visual-only labels must not read audio"))
+    monkeypatch.setattr(video, "_decode_audio_track", lambda p: pytest.fail("visual-only labels must not read audio"))
     agent = tiny_agent()
     agent._video_cache_dir = str(tmp_path / "cache")
     state = {"video": str(path), "video_audio": False, "video_frames": 6}

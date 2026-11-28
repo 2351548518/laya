@@ -118,9 +118,12 @@ def probe(path: str) -> dict:
 def extract_audio(path: str) -> Optional[np.ndarray]:
     """The sound track as a 1-D float32 waveform at 16 kHz mono, or None when the clip has
     no audio stream."""
+    return _decode_audio_track(path) if probe(path)["has_audio"] else None
+
+
+def _decode_audio_track(path: str) -> np.ndarray:
+    """Decode a previously probed audio stream."""
     exe = _need_ffmpeg()
-    if not probe(path)["has_audio"]:
-        return None
     out = _run([exe, "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(TARGET_SR),
                 "-f", "wav", "-acodec", "pcm_s16le", "-"], "extract the sound track")
     with _wave.open(io.BytesIO(out)) as w:

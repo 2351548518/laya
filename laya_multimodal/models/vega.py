@@ -592,7 +592,7 @@ class VegaAgent(DecisionAgent):
         path, tmp = _video.as_path(video)
         try:
             info = _video.probe(path)
-            wave = _video.extract_audio(path)
+            wave = _video._decode_audio_track(path) if info["has_audio"] else None
             out = None
             detail: Dict[str, Any] = {"duration_s": round(info["duration_s"], 3),
                                       "has_audio": bool(info["has_audio"])}

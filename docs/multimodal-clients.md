@@ -73,14 +73,14 @@ The TypeScript client also accepts a browser `File` converted with
 
 The released Qwen3.5 model supports images and visual video frames. For waveform decisions,
 serve a trained Gemma 4 E2B checkpoint and send audio file bytes. Video decoding requires
-`ffmpeg` and `ffprobe` on the server.
+`ffmpeg` on the server and uses `ffprobe` for metadata when available.
 
 The server caps the complete JSON body at 2 MiB, including the base64 overhead. Use short clips
 for this endpoint or use the in-process Python API for larger local files.
 
 The endpoint accepts `choice`, `noul`, `score`, and `box` questions. An image box answer contains
 normalized `left`, `top`, `right`, and `bottom` coordinates. Its `confidence` estimates overlap
-with the target. `usage.forward_passes` counts the executed questions.
+with the target. `usage.forward_passes` counts the backbone calls for this request.
 [Single-box grounding](grounding.md)
 
 For pure text, use the SDK's `predict` or `predictBatch`/`predict_batch` on the text endpoints.

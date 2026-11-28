@@ -70,7 +70,7 @@ SDK 会把媒体字节编码成 base64。浏览器 `File` 可用 `new Uint8Array
 转为 TypeScript 客户端接受的字节数组。
 
 已发布的 Qwen3.5 模型支持图片和视频画面。音频要选择经过训练的 Gemma 4 E2B 检查点，再传音频
-文件字节。服务器用 `ffmpeg` 和 `ffprobe` 解码视频。整个 JSON 请求体上限为 2 MiB，
+文件字节。服务器用 `ffmpeg` 解码视频，有 `ffprobe` 时优先用它读取元数据。整个 JSON 请求体上限为 2 MiB，
 包含 base64 开销。较大的本地文件可以用进程内的 Python 接口。
 
 接口支持 `choice`、`noul`、`score` 与 `box`。单框返回归一化的 `left`、`top`、`right`、
