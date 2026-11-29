@@ -507,14 +507,67 @@ def test_systemone_image_and_box_wire_contract(monkeypatch, multipart):
         assert client.post("/v1/systemone", **request).status_code == 400
         response = client.post("/v1/systemone", headers={"TypeSafe-Danger-Zone-Images": "true"}, **request)
         assert response.status_code == 200, response.text
+        agent.box_confidence_calibration = {"scale": 1.5, "bias": .4}
+        adjusted = client.post("/v1/systemone", headers={"TypeSafe-Danger-Zone-Images": "true"}, **request)
+        assert adjusted.status_code == 200, adjusted.text
     result = response.json()
     assert set(result) == {"model", "answers", "usage"}
     assert result["answers"]["target"] == {"type": "box", "box": {
         "left": 0.25, "top": 0.25, "right": 0.75, "bottom": 0.75}, "confidence": 0.5}
     assert result["answers"]["level"]["legend"] == {"0": {"val": "dark"}, "1": {"val": "as bright as image-ref"}}
     assert set(result["usage"]) == {"input_tokens", "output_tokens"}
+    updated = adjusted.json()
+    assert updated["answers"]["level"] == result["answers"]["level"]
+    assert updated["answers"]["target"]["box"] == result["answers"]["target"]["box"]
+    assert updated["answers"]["target"]["confidence"] == pytest.approx(torch.tensor(.4).sigmoid().item())
     assert len(agent.processor.calls[0]["images"]) == 1
     assert len(agent.processor.calls[1]["images"]) == 2
+
+
+def test_path_assets_decode_once_per_multimodal_request(tmp_path, monkeypatch):
+    from PIL import Image
+    from laya_multimodal.decisions.image_assets import bind_image_references
+    from laya_multimodal.models import multimodal as runtime
+
+    path = tmp_path / "photo.png"
+    Image.new("RGB", (8, 8), "white").save(path)
+    request, questions = bind_image_references({"photo": "image-ref"}, Q, {"image-ref": path})
+    decoded = []
+    read = runtime.read_image
+
+    def load(value):
+        decoded.append(value)
+        return read(value)
+
+    monkeypatch.setattr(runtime, "read_image", load)
+    agent = tiny_agent()
+    agent._answer_request(request, "image", questions, None)
+    assert decoded == [str(path)]
+    agent._answer_request(request, "image", questions, None)
+    assert decoded == [str(path), str(path)]
+
+
+def test_training_box_resize_falls_back_to_original_on_context_limit():
+    from PIL import Image
+
+    class SizedProcessor(TinyProcessor):
+        def __call__(self, **kwargs):
+            self.calls.append(kwargs)
+            length = 9 if kwargs["images"][0].width > 320 else 4
+            ids = torch.ones(1, length, dtype=torch.long)
+            return {"input_ids": ids, "attention_mask": torch.ones_like(ids)}
+
+    agent = tiny_agent()
+    agent.processor = SizedProcessor()
+    request = agent._input("scene", image=Image.new("RGB", (320, 280), "white"))
+    box = {"type": "box", "instructions": "Find the sign"}
+    agent._prepare(request, box, box_image_scale=1.5)
+    assert agent.processor.calls[-1]["images"][0].size == (480, 420)
+    agent._prepare(request, Q["category"], box_image_scale=1.5)
+    assert agent.processor.calls[-1]["images"][0].size == (320, 280)
+    inputs, _, _ = agent._prepare(request, box, box_image_scale=1.5, max_len=6)
+    assert inputs["input_ids"].shape[-1] == 4
+    assert [call["images"][0].size for call in agent.processor.calls[-2:]] == [(480, 420), (320, 280)]
 
 
 def test_image_assets_require_matching_format_and_prefer_the_file_part():
@@ -935,7 +988,7 @@ def test_transformers_checkpoint_roundtrip_and_adapter_continuation(tmp_path, mo
     processor = TinyProcessor()
     processor.save_pretrained = lambda path: Path(path).mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(transformers.AutoProcessor, "from_pretrained", lambda *args, **kwargs: processor)
-    agent = MultimodalAgent(source, device="cpu")
+    agent = MultimodalAgent(source, device="cpu", grounding_slots=1)
     training_config = GroundingTrainConfig(mode="lora" if mode == "merged" else mode,
         lora_rank=8, lora_alpha=16, lora_targets="qv")
     parameters = configure_training(agent, training_config, gradient_checkpointing=False,
@@ -956,6 +1009,7 @@ def test_transformers_checkpoint_roundtrip_and_adapter_continuation(tmp_path, mo
         agent.model = agent.model.merge_and_unload(safe_merge=True)
     before = agent._logits(inputs, 2).detach()
     agent.ordinal_calibration = {"models": {"text:2": {"kind": "temperature", "parameters": [.4], "prior": [.5, .5]}}}
+    agent.box_confidence_calibration = {"scale": 1.5, "bias": .4}
     score_question = {"t": "score", "crit": ["low", "high"]}
     decoded = agent._decode(before[0], score_question)
     saved = tmp_path / "saved"
@@ -964,6 +1018,7 @@ def test_transformers_checkpoint_roundtrip_and_adapter_continuation(tmp_path, mo
     restored = MultimodalAgent(saved, device="cpu")
     torch.testing.assert_close(restored._logits(inputs, 2), before, atol=0, rtol=0)
     assert restored.ordinal_calibration == agent.ordinal_calibration
+    assert restored.box_confidence_calibration == agent.box_confidence_calibration
     assert restored._decode(before[0], score_question) == decoded
     if mode == "lora":
         assert (saved / "native_projectors.safetensors").is_file()

@@ -288,7 +288,7 @@ JSON 上传使用 `format` 和 `data_base64`。multipart 上传含 `part` 时，
 | 字段 | 含义 |
 | --- | --- |
 | `answer_confidence` | 最大候选概率 `max(p)`。在独立数据上验证温度之后用作决策门槛。 |
-| `confidence` | 扩展的 `choice`、`score` 为 `1 - H(p)/log(k)`，`noul` 为 `max(p_true, 1 - p_true)`。框为 IoU 估计。 |
+| `confidence` | 扩展的 `choice`、`score` 为 `1 - H(p)/log(k)`，`noul` 为 `max(p_true, 1 - p_true)`。Box 返回[定位置信度](grounding.md#prediction-contract)。 |
 | `x_jev_confidence` | 扩展响应中按 TypeSafe 公式计算的 `choice` 或 `score` 置信度。 |
 
 TypeSafe 的选择置信度为 `(p_max - 1/n)/(1 - 1/n)`。评分置信度是到最可能档位的概率加权

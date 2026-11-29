@@ -104,6 +104,19 @@ def read_image(value):
         return image.convert("RGB")
 
 
+def resize_box_image(image, scale):
+    """Upscale the full frame with a bounded pixel budget and no coordinate offset."""
+    from PIL import Image
+
+    width, height = image.size
+    cap = 2_097_152
+    scale = max(1., min(scale, math.sqrt(cap / (width * height))))
+    size = round(width * scale), round(height * scale)
+    if scale > 1. and size[0] * size[1] > cap:
+        size = int(width * scale), int(height * scale)
+    return image if size == image.size else image.resize(size, Image.Resampling.BICUBIC)
+
+
 def read_audio(value, sampling_rate=None, max_seconds=30.0):
     """Read and resample audio to 16 kHz without a transcription step."""
     if isinstance(value, dict):
@@ -268,8 +281,10 @@ class MultimodalAgent(DecisionAgent):
         grounding = (saved or {}).get("grounding")
         self.grounding_trained = bool(grounding and grounding.get("trained"))
         self.detection_trained = bool(grounding and grounding.get("detection_trained"))
+        self.box_confidence_calibration = None
         if grounding or grounding_slots is not None:
-            from .grounding import GroundingHead
+            from .grounding import GroundingHead, validate_box_calibration
+            self.box_confidence_calibration = validate_box_calibration((grounding or {}).get("confidence_calibration"))
             if grounding_slots is not None:
                 _positive("grounding_slots", grounding_slots)
             slots = grounding["slots"] if grounding else _positive("grounding_slots", grounding_slots)
@@ -510,7 +525,7 @@ class MultimodalAgent(DecisionAgent):
             return
         DecisionAgent._check_question(qid, qdef)
 
-    def _prepare(self, request, qdef, *, max_len=None, load_media=None):
+    def _prepare(self, request, qdef, *, max_len=None, load_media=None, load_image=None, box_image_scale=1.):
         q = self._to_internal(qdef)
         is_box = q["t"] == "box"
         options = [] if is_box else render_options(q)
@@ -565,8 +580,9 @@ class MultimodalAgent(DecisionAgent):
             content, image_ids = image_refs.split_prompt(prompt)
             if is_box and q["ins"] not in image_refs.box_targets and len(set(image_ids)) != 1:
                 raise ValueError("each box question requires a single referenced image")
-            images = [read_image(image_refs.images[i]) if isinstance(image_refs.images[i], (str, os.PathLike))
-                      else image_refs.images[i] for i in image_ids]
+            decode = load_image or read_image
+            selected = (image_refs.images[i] for i in image_ids)
+            images = [decode(os.fspath(value)) if isinstance(value, (str, os.PathLike)) else value for value in selected]
             metadata["images"] = len(images)
         else:
             content = [*content, {"type": "text", "text": prompt}]
@@ -609,7 +625,16 @@ class MultimodalAgent(DecisionAgent):
             kwargs.update(audio=audios, sampling_rate=16000)
             if len(audios) > 1:
                 kwargs["padding"] = True
+        limit = self.max_len if max_len is None else _positive("max_len", max_len)
+        resized = None
+        if is_box and box_image_scale > 1 and len(images) == 1:
+            resized = resize_box_image(images[0], box_image_scale)
+        if resized is not None:
+            kwargs["images"] = [resized]
         inputs = self.processor(**kwargs)
+        if resized is not None and resized is not images[0] and inputs["input_ids"].shape[-1] > limit:
+            kwargs["images"] = images
+            inputs = self.processor(**kwargs)
         if candidate:
             text_length = len(text)
             if image_refs is None:
@@ -637,7 +662,6 @@ class MultimodalAgent(DecisionAgent):
             offsets = inputs.pop("offset_mapping")[0]
             inputs["_candidate_positions"] = candidate_positions(offsets, text_length, spans)
         length = inputs["input_ids"].shape[-1]
-        limit = self.max_len if max_len is None else _positive("max_len", max_len)
         config = getattr(getattr(self, "model", None), "config", None)
         config = getattr(config, "text_config", config)
         check_context_length(length, limit, getattr(config, "max_position_embeddings", None))
@@ -833,20 +857,24 @@ class MultimodalAgent(DecisionAgent):
         answers, tokens, metadata = {}, 0, {}
         vision_cache = {}
         load_media = cache(partial(self._media, request))
+        has_image_refs = isinstance(request.get("image"), ImageReferences)
+        load_image = cache(read_image) if has_image_refs else None
         for qid, qdef in questions.items():
-            inputs, q, metadata = self._prepare(request, qdef, max_len=max_len, load_media=load_media)
+            inputs, q, metadata = self._prepare(request, qdef, max_len=max_len,
+                                                load_media=load_media, load_image=load_image)
             if q["t"] == "box" and not getattr(self, "grounding_trained", False):
                 raise ValueError("grounding head has not been trained")
             if len(questions) > 1:
                 inputs = self._reuse_vision_features(inputs, vision_cache)
             if q["t"] == "box":
-                from .grounding import box_answer
+                from .grounding import box_answer, box_confidence
                 out = self._grounding_outputs(inputs)
-                answers[qid] = box_answer(out["boxes"][0, 0], out["quality_logits"][0, 0].sigmoid())
+                confidence = box_confidence(out["quality_logits"][0, 0], getattr(self, "box_confidence_calibration", None))
+                answers[qid] = box_answer(out["boxes"][0, 0], confidence)
             else:
                 logits = self._logits(inputs, len(render_options(q)))[0]
                 question_modality = modality
-                if isinstance(request.get("image"), ImageReferences) and not metadata["images"]:
+                if has_image_refs and not metadata["images"]:
                     question_modality = "text"
                 answers[qid] = self._decode(logits, q, question_modality)
             tokens += inputs["input_ids"].shape[-1]
@@ -943,6 +971,9 @@ class MultimodalAgent(DecisionAgent):
                          "architecture": head.architecture,
                          "trained": getattr(self, "grounding_trained", False),
                          "detection_trained": getattr(self, "detection_trained", False)}
+            if getattr(self, "box_confidence_calibration", None) is not None:
+                from .grounding import validate_box_calibration
+                grounding["confidence_calibration"] = validate_box_calibration(self.box_confidence_calibration)
             save_file({k: v.detach().cpu().contiguous() for k, v in head.state_dict().items()},
                       str(path / "grounding_head.safetensors"))
         if getattr(self, "readout", "letter") == "candidate":

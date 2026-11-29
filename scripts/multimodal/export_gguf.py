@@ -59,6 +59,8 @@ def main():
     settings = json.loads((checkpoint / 'multimodal_config.json').read_text())
     if settings['mode'] != 'full':
         raise ValueError('merge and validate the LoRA checkpoint first')
+    if (settings.get('grounding') or {}).get('confidence_calibration') is not None:
+        raise ValueError('the GGUF runtime does not support this checkpoint\'s Box confidence calibration')
     converter = repo / 'convert_laya_to_gguf.py'
     if not converter.is_file():
         raise FileNotFoundError('a converter supporting native candidate and single-box heads is required')

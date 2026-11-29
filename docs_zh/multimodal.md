@@ -69,8 +69,8 @@ print(result["answers"]["review"]["noul"])
 状态投影、比较，softmax 输出概率。`continue` 和 `inspect` 若分别得到 0.2 和 0.8，
 选择结果是 `inspect`。若是评分的 0 档和 1 档，则期望分为 0.8。
 
-定位时，`GroundingHead` 从最后一个有效状态得到归一化单框及预计 IoU。
-[维度与结构](project-readme/multimodal-current.md#architecture)
+定位时，`GroundingHead` 从最后一个有效状态得到归一化单框及原始 IoU 估计值。
+[维度与结构](project-readme/multimodal-current.md#architecture) · [Box 置信度](grounding.md#prediction-contract)
 
 <a name="router-and-http"></a>
 
@@ -144,6 +144,9 @@ HTTP 服务安装 `.[multimodal,serve]`，设置 `LAYA_MULTIMODAL_MODEL`，
 LoRA 从预热选中的检查点开始，建立新优化器和适配器。选中的路径见 `training_report.json`。
 [两阶段命令、损失与显存设置](finetune.md) · [v6 配方](project-readme/multimodal.md#reproduce)
 
+训练配置可设为 `"box_small_scale": 1.5`。前三分之一更新使用原尺寸，之后按随机种子为约一半
+面积低于 2% 的目标启用整图放大。整图缩放沿用现有归一化框标注，评测与服务推理使用原生分辨率。
+
 <a name="swanlab-reporting"></a>
 
 ### SwanLab 记录
@@ -170,6 +173,10 @@ python scripts/multimodal/calibrate.py --model "$checkpoint" \
 校准验收同时检查整体及各模态的退化。未通过时保留原概率。校准集和最终测试集应独立。
 启用有序评分通道后，按模态和档位数应用校准。缺少该通道时使用对应模态温度，或在没有
 评分拟合的模态上使用原分布。
+
+Box 置信度可用同一脚本的 `--kind box` 选项校准，拟合和验证各使用独立的单框 JSONL。
+验证 Brier 分数改善后，原生推理在 `confidence` 中返回有标注目标时 IoU ≥ 0.5 的估计概率。
+GGUF 运行时使用原始质量分，导出时选择执行 Box 校准前保存的检查点。
 
 冻结检查点后，用清单指定的决策与单框样本评测。原生评测器输出准确率、校准指标、标准化评分
 MAE 和 RPS，也提供记录中存在的模态、类型、任务和来源切片。含命名图片的请求按每道题实际

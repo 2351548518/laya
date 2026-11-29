@@ -94,6 +94,19 @@ def test_gguf_requires_all_localization_tensors(tmp_path):
         GGUF_MODULE.inspect_gguf(path, gguf)
 
 
+def test_gguf_export_rejects_box_calibration_before_writing_output(tmp_path, monkeypatch):
+    checkpoint = tmp_path / 'checkpoint'
+    checkpoint.mkdir()
+    settings = {'mode': 'full', 'grounding': {'confidence_calibration': {'scale': 1.5, 'bias': .4}}}
+    (checkpoint / 'multimodal_config.json').write_text(json.dumps(settings), encoding='utf-8')
+    output = tmp_path / 'output'
+    monkeypatch.setattr(sys, 'argv', ['export_gguf.py', '--checkpoint', str(checkpoint),
+        '--llama-cpp', str(tmp_path), '--out', str(output), '--quantize', 'none'])
+    with pytest.raises(ValueError, match='Box confidence calibration'):
+        GGUF_MODULE.main()
+    assert not output.exists()
+
+
 @pytest.mark.parametrize('head_type,code', [('Q4_0', 2), ('Q2_0', 41), ('Q1_0', 40)])
 def test_gguf_low_bit_heads_keep_normalization_and_biases_float(tmp_path, head_type, code):
     path = tmp_path / 'model.gguf'

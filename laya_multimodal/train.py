@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, fields
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from array import array
+from collections import defaultdict
 import hashlib
 from importlib.util import find_spec
 import json
@@ -26,7 +27,7 @@ from .training.qwen_delta import qwen_training_delta
 from .training.reporting import log_training_event
 from .decisions.questions import QTYPES
 from .evaluation.evaluator import file_fingerprint
-from .models.grounding import box_iou, crowd_overlap, grounding_loss, validate_boxes
+from .models.grounding import SMALL_BOX_AREA, box_area, box_iou, crowd_overlap, grounding_loss, validate_boxes
 from .models.multimodal import MultimodalAgent, _active_head, _is_adapter_model
 from .data import (
     can_shuffle_choice, collate_multimodal_inputs, decision_target, example_hash, load_rows,
@@ -83,12 +84,15 @@ class GroundingTrainConfig:
     distributed_decision_eval: bool = False
     checkpoint_every: int = 0
     fused_adamw: bool = False
+    box_small_scale: float = 1.
 
     def validate(self):
         if self.mode not in {"head", "lora", "full"}:
             raise ValueError("grounding mode must be head, lora or full")
         if self.lora_targets not in {'qv', 'attention', 'all-linear'}:
             raise ValueError('invalid grounding LoRA target scope')
+        if type(self.box_small_scale) not in (int, float) or not 1 <= self.box_small_scale <= 2:
+            raise ValueError("box_small_scale must be in [1, 2]")
         for key in ("epochs", "global_batch_size", "micro_batch", "max_micro_tokens", "slots", "max_len",
                     "eval_limit", "lora_rank", "lora_alpha", "decision_eval_micro_batch", "grounding_eval_micro_batch"):
             value = getattr(self, key)
@@ -407,7 +411,18 @@ def _rank_window(window, rank, world_size, config):
     return assigned[rank]
 
 
-def _geometry_microbatches(agent, rows, config):
+def _box_training_scale(row, config, step, qid, question):
+    if step is None or config.box_small_scale == 1:
+        return 1.
+    spec = row["grounding"]
+    if spec["task"] != "single" or not spec["boxes"] or box_area(spec["boxes"][0]) >= SMALL_BOX_AREA:
+        return 1.
+    identity = row.get("id") or example_hash(row, qid, question)
+    key = hashlib.sha256(f"{config.seed}:{step}:{identity}".encode()).digest()
+    return config.box_small_scale if key[0] & 1 else 1.
+
+
+def _geometry_microbatches(agent, rows, config, *, augmentation_step=None):
     """Batch same-head image requests while preserving every original target and its weight."""
     buckets = {}
     def pack(task, items):
@@ -420,7 +435,9 @@ def _geometry_microbatches(agent, rows, config):
             continue
         qid, qdef = next(iter(row['questions'].items()))
         request, question = record_input(agent, row, qid, qdef)
-        inputs, _, _ = agent._prepare(request, question)
+        scale = _box_training_scale(row, config, augmentation_step, qid, qdef)
+        inputs, _, _ = (agent._prepare(request, question, box_image_scale=scale) if scale > 1
+                        else agent._prepare(request, question))
         task = row['grounding']['task']
         key = task, tuple(sorted(inputs))
         items = buckets.setdefault(key, [])
@@ -552,14 +569,15 @@ def _grounding_train_mode(agent, config):
 
 
 @torch.no_grad()
-def grounding_metrics(agent, rows, limit=256, threshold=.25, *, micro_batch=1, max_micro_tokens=4096):
+def grounding_metrics(agent, rows, limit=256, threshold=.25, *, micro_batch=1, max_micro_tokens=4096, slices=False):
     """Held-out single-box accuracy and score-thresholded set precision/recall, not COCO AP."""
     if micro_batch < 1 or max_micro_tokens < 1:
         raise ValueError("grounding batch size and token budget must be positive")
     rng = random.Random(0)
     chosen = rng.sample(rows, min(len(rows), limit)) if limit else rows
-    stats = {"single_n": 0, "single_iou": 0., "single_iou50": 0, "set_tp": 0, "set_pred": 0,
+    stats = {"single_n": 0, "single_iou": 0., "single_iou50": 0, "single_iou75": 0, "set_tp": 0, "set_pred": 0,
              "set_gold": 0, "set_n": 0, "presence_n": 0, "presence_correct": 0}
+    by_area, by_source = defaultdict(list), defaultdict(list)
     agent.model.eval()
     for row in chosen:
         if "grounding" in row:
@@ -586,6 +604,14 @@ def grounding_metrics(agent, rows, limit=256, threshold=.25, *, micro_batch=1, m
                 stats["single_n"] += len(ious)
                 stats["single_iou"] += sum(ious)
                 stats["single_iou50"] += sum(iou >= .5 for iou in ious)
+                stats["single_iou75"] += sum(iou >= .75 for iou in ious)
+                if slices:
+                    for index, iou in zip(positive, ious, strict=True):
+                        row = chunk[index]
+                        area = box_area(row["grounding"]["boxes"][0])
+                        band = "small" if area < SMALL_BOX_AREA else "medium" if area < .10 else "large"
+                        by_area[band].append(iou)
+                        by_source[str(row.get("source") or row.get("dataset") or "custom")].append(iou)
             continue
         for index, row in enumerate(chunk):
             spec = row["grounding"]
@@ -608,11 +634,21 @@ def grounding_metrics(agent, rows, limit=256, threshold=.25, *, micro_batch=1, m
                 stats["set_tp"] += int((ious[a, b] >= .5).sum())
     precision = stats["set_tp"] / max(1, stats["set_pred"])
     recall = stats["set_tp"] / max(1, stats["set_gold"])
-    return {**stats, "miou": stats["single_iou"] / max(1, stats["single_n"]),
+    result = {**stats, "miou": stats["single_iou"] / max(1, stats["single_n"]),
             "acc_iou50": stats["single_iou50"] / max(1, stats["single_n"]),
+            "acc_iou75": stats["single_iou75"] / max(1, stats["single_n"]),
             "set_precision50": precision, "set_recall50": recall,
             "set_f1_50": 2 * precision * recall / max(1e-8, precision + recall),
             "presence_accuracy": stats["presence_correct"] / max(1, stats["presence_n"]), "evaluated": len(chosen)}
+    if slices:
+        def summarize(ious):
+            count = len(ious)
+            return {"n": count, "miou": sum(ious) / count,
+                    "acc_iou50": sum(value >= .5 for value in ious) / count,
+                    "acc_iou75": sum(value >= .75 for value in ious) / count}
+        result["by_area"] = {key: summarize(by_area[key]) for key in ("small", "medium", "large") if key in by_area}
+        result["by_source"] = {key: summarize(values) for key, values in sorted(by_source.items())}
+    return result
 
 
 def _evaluate_development(agent, geometry_rows, decision_rows, config, ctx):
@@ -640,6 +676,8 @@ def _checkpoint_identity(agent, model, cfg, ctx, total, train_records, train_dig
             files.append([path.name, stat.st_size, stat.st_mtime_ns])
     config = asdict(cfg)
     config.pop("checkpoint_every")
+    if cfg.box_small_scale == 1:
+        config.pop("box_small_scale")
     return {"format": 1, "config": config, "world_size": ctx.world_size, "schedule_steps": total,
             "train_records": train_records,
             "origin": str(origin.resolve()) if origin.is_dir() else str(origin),
@@ -723,6 +761,7 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
         agent.detection_trained = False
     if base.grounding_head.slots != cfg.slots:
         raise ValueError('training slots differ from the installed grounding architecture')
+    agent.box_confidence_calibration = None
     if cfg.mode == "head":
         agent.model.requires_grad_(False)
         readout = base.decision_scorer if getattr(agent, 'readout', 'letter') == 'candidate' else _active_head(agent.model)
@@ -814,7 +853,8 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
                         for module in agent.model.modules())}
             local_rows = _rank_window(window, ctx.rank, ctx.world_size, cfg)
             # Each rank scales by the same optimizer window before gradients are summed.
-            for chunk, inputs, multiple in _geometry_microbatches(agent, local_rows, cfg):
+            augmentation_step = steps if steps >= total // 3 else None
+            for chunk, inputs, multiple in _geometry_microbatches(agent, local_rows, cfg, augmentation_step=augmentation_step):
                 with _activation_context(inputs, cfg):
                     result = agent._grounding_outputs(inputs, multiple=multiple)
                     geometry_forwards += 1

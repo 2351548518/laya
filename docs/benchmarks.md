@@ -25,8 +25,11 @@ python benchmarks/bench_multimodal.py --help
 | --- | --- |
 | `choice` and `noul` | Accuracy and probability metrics such as NLL, Brier and ECE |
 | `score` | Accuracy, level error (MAE), normalized MAE and RPS |
-| Single positive `box` | Mean IoU and share with IoU ≥ 0.5 |
+| Single positive `box` | Mean IoU and accuracy at IoU ≥ 0.5 and ≥ 0.75, with breakdowns by source and target area |
 | Both decisions and positive boxes | Harmonic mean of overall decision accuracy and box Acc@IoU≥0.5 |
+
+The area slices use the target box's share of the full image. Small is below 2%, medium is 2%
+to below 10%, and large is 10% or more.
 
 Read per-modality, task and source slices where the report includes their labels. Check sample
 counts alongside each percentage. For model selection on the development set, record the

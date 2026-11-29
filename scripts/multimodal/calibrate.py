@@ -1,15 +1,77 @@
-"""Fit local calibration temperatures and retain them only after held-out checks."""
+"""Fit local decision or Box confidence calibration and verify it on held-out examples."""
 import argparse
 import copy
 import json
 from pathlib import Path
 import sys
 
+import numpy as np
+import torch
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from laya_multimodal.models.multimodal import MultimodalAgent
 from laya_multimodal.models.modality_calibration import calibrate_multimodal
 from laya_multimodal.data import check_splits, load_rows
 from laya_multimodal.evaluation.native_metrics import collect_records, metrics
+
+
+@torch.no_grad()
+def collect_box_quality(agent, rows):
+    from laya_multimodal.models.grounding import box_iou, validate_boxes
+    from laya_multimodal.train import GroundingTrainConfig, _geometry_microbatches
+
+    if any(row.get("grounding", {}).get("task") != "single" for row in rows):
+        raise ValueError("Box calibration needs a single-box dataset")
+    rows = [row for row in rows if row["grounding"]["boxes"]]
+    if not rows:
+        raise ValueError("Box calibration needs positive target boxes")
+    config = GroundingTrainConfig(micro_batch=3, max_micro_tokens=4096)
+    qualities, hits = [], []
+    for chunk, inputs, _ in _geometry_microbatches(agent, rows, config):
+        prediction = agent._grounding_outputs(inputs)
+        boxes = validate_boxes([row["grounding"]["boxes"][0] for row in chunk]).to(agent.device)
+        qualities.extend(prediction["quality_logits"][:, 0].tolist())
+        hits.extend((box_iou(prediction["boxes"][:, 0], boxes).diag() >= .5).tolist())
+    return np.asarray(qualities, dtype=np.float64), np.asarray(hits, dtype=np.float64)
+
+
+def fit_box_confidence(logits, targets):
+    from scipy.optimize import minimize
+
+    if len(logits) != len(targets) or len(np.unique(targets)) != 2:
+        raise ValueError("Box confidence fitting needs both hits and misses")
+
+    def nll(coefficients):
+        transformed = coefficients[0] * logits + coefficients[1]
+        return float((np.logaddexp(0, transformed) - targets * transformed).mean())
+    fit = minimize(nll, [1., 0.], bounds=((.1, 4.), (-3., 3.)), method="L-BFGS-B")
+    if not fit.success:
+        raise RuntimeError("Box confidence calibration failed: " + fit.message)
+    return {"scale": float(fit.x[0]), "bias": float(fit.x[1])}
+
+
+def box_quality_brier(logits, targets, calibration):
+    from scipy.special import expit
+
+    if calibration is not None:
+        logits = logits * calibration["scale"] + calibration["bias"]
+    return float(np.square(expit(logits) - targets).mean())
+
+
+def calibrate_box(agent, rows, development):
+    if not agent.grounding_trained:
+        raise ValueError("Box calibration requires a trained grounding head")
+    logits, targets = collect_box_quality(agent, rows)
+    candidate = fit_box_confidence(logits, targets)
+    validation_logits, validation_targets = collect_box_quality(agent, development)
+    before = box_quality_brier(validation_logits, validation_targets, agent.box_confidence_calibration)
+    after = box_quality_brier(validation_logits, validation_targets, candidate)
+    accepted = after < before
+    if accepted:
+        agent.box_confidence_calibration = candidate
+    return {"kind": "box", "accepted": accepted, "confidence_event": "IoU>=0.5",
+            "calibration_records": len(logits), "validation_records": len(validation_logits),
+            "before_brier": before, "candidate_brier": after, "candidate": candidate}
 
 
 def calibration_passes(raw, changed):
@@ -35,14 +97,25 @@ def main():
     parser.add_argument('--calibration', type=Path, required=True)
     parser.add_argument('--validation', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--kind', choices=('decision', 'box'), default='decision')
     parser.add_argument('--device')
     parser.add_argument('--video-cache')
     args = parser.parse_args()
-    rows, development = load_rows(args.calibration), load_rows(args.validation)
+    reader = load_rows
+    if args.kind == 'box':
+        from laya_multimodal.train import load_grounding_rows
+        reader = load_grounding_rows
+    rows, development = reader(args.calibration), reader(args.validation)
     check_splits(calibration=rows, development=development)
     agent = MultimodalAgent(args.model, device=args.device)
     if args.video_cache:
         agent._video_cache_dir = args.video_cache
+    if args.kind == 'box':
+        report = calibrate_box(agent, rows, development)
+        agent.save(args.out)
+        (args.out / 'calibration_report.json').write_text(json.dumps(report, indent=2) + '\n')
+        print(json.dumps(report, indent=2))
+        return
     names = ('temperature', 'temperature_by_options', 'modality_calibration', 'ordinal_calibration', 'calibrated')
     original = {name: copy.deepcopy(getattr(agent, name)) for name in names}
     calibration = collect_records(agent, rows, 1)

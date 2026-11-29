@@ -80,8 +80,8 @@ for `continue` and 0.8 for `inspect` yield `choice="inspect"`. The same probabil
 levels 0 and 1 yield `score=0.8`.
 
 For a `box` question, `GroundingHead` in `laya_multimodal/models/grounding.py` projects the final valid hidden
-state to one normalized box. Its quality score estimates the intersection over union (IoU)
-between the predicted box and the target.
+state to one normalized box and a raw estimate of its intersection over union (IoU) with the
+target. [Box confidence](grounding.md#prediction-contract)
 
 ## Router and HTTP
 
@@ -162,6 +162,11 @@ backbone and fits the decision and single-box readouts. LoRA starts from the war
 with a new optimizer and adapters. Use `training_report.json` to find the selected checkpoint.
 [Two-stage commands, losses and memory settings](finetune.md) · [v6 recipe](project-readme/multimodal.md#reproduce)
 
+Training configs can set `"box_small_scale": 1.5` to mix original and enlarged frames for
+targets below 2% of the image. A seeded sample of about half the eligible examples is enlarged
+after the first third of updates. The augmentation uses full-frame resizing, so the existing
+normalized labels apply. Evaluation and serving use native resolution.
+
 ### SwanLab reporting
 
 The joint trainer can record metrics locally or online from rank zero.
@@ -187,6 +192,12 @@ keeps the original model probabilities. Calibration never consumes the final tes
 When ordinal channels are enabled, a score uses the channel for its modality and number of
 levels. If the channel is missing, the score uses the modality's fitted temperature or the raw
 distribution when the modality has no score fit.
+
+For Box confidence, run the same script with `--kind box` and two disjoint single-box JSONL
+splits. The fit estimates the chance of IoU ≥ 0.5 on examples with a target box. It is saved
+when the validation Brier score improves. The native runtime uses the fitted probability in
+the Box answer's `confidence` field. Export to GGUF from the checkpoint saved before the
+Box calibration step, since the GGUF runtime supports only the raw quality score.
 
 Evaluate the frozen checkpoint on local typed decisions and single-box targets. The benchmark
 guide gives the commands, metric denominators and latency protocol. Native evaluation supports a

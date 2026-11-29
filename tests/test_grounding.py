@@ -145,6 +145,28 @@ def test_box_contract_requires_no_criteria():
     with pytest.raises(ValueError):MultimodalAgent._check_question('mug', dict(q, instructions={'find':'mug'}))
 
 
+def test_grounding_metrics_report_iou_thresholds_and_positive_size_slices():
+    from laya_multimodal.train import grounding_metrics
+    from test_multimodal import tiny_agent
+
+    agent = tiny_agent()
+    image = np.zeros((8, 8, 3), dtype=np.uint8)
+    question = {"target": {"type": "box", "instructions": "Find the object"}}
+    small = [0., 0., .1, .1]
+    large = [0., 0., .5, .5]
+    rows = [{"state": {"image": image}, "questions": question, "source": source,
+             "grounding": {"task": "single", "boxes": boxes}}
+            for source, boxes in (("small-source", [small]), ("large-source", [large]), ("empty-source", []))]
+    predictions = iter((small, [0., 0., .5, .3], large))
+    agent._grounding_outputs = lambda _inputs, **_: {"boxes": torch.tensor([[next(predictions)]])}
+    result = grounding_metrics(agent, rows, limit=0, slices=True)
+    assert result["evaluated"] == 3 and result["single_n"] == 2
+    assert result["acc_iou50"] == 1. and result["acc_iou75"] == .5
+    assert result["by_area"]["small"]["acc_iou75"] == 1.
+    assert result["by_area"]["large"]["acc_iou75"] == 0.
+    assert set(result["by_source"]) == {"small-source", "large-source"}
+
+
 def test_mixed_box_and_noul_share_one_local_backbone(monkeypatch):
     from test_multimodal import tiny_agent
     agent = tiny_agent();backbone = agent.model
@@ -227,6 +249,21 @@ def test_geometry_microbatch_respects_head_and_token_limits():
     for chunk,inputs,multiple in chunks:
         assert all((row['grounding']['task']=='multiple')==multiple for row in chunk)
         assert inputs['input_ids'].numel()<=8 or len(chunk)==1
+
+
+def test_small_box_augmentation_repeats_with_seed_and_step():
+    from laya_multimodal.train import _box_training_scale
+
+    config = GroundingTrainConfig(box_small_scale=1.5, seed=105)
+    question = {"type": "box", "instructions": "Find the target"}
+    small = {"grounding": {"task": "single", "boxes": [[.2, .2, .25, .25]]}, "id": "small"}
+    large = {"grounding": {"task": "single", "boxes": [[.1, .1, .9, .9]]}, "id": "large"}
+    steps = range(10, 30)
+    scales = [_box_training_scale(small, config, step, "target", question) for step in steps]
+    assert set(scales) == {1., 1.5}
+    assert scales == [_box_training_scale(small, config, step, "target", question) for step in steps]
+    assert _box_training_scale(small, config, None, "target", question) == 1.
+    assert all(_box_training_scale(large, config, step, "target", question) == 1. for step in steps)
 
 
 def test_lora_mode_activates_checkpointed_language_and_freezes_tower_modes():

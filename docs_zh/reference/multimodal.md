@@ -15,7 +15,7 @@
 | `choice` | `choice` 和按候选键索引的 `probabilities` |
 | `score` | 期望档位 `score`，以及 `probabilities` 与 `legend` |
 | `noul` | 条件为真的概率 `noul` |
-| `box` | 归一化 `box` 和 IoU 估计 `confidence` |
+| `box` | 归一化 `box` 和[定位置信度](../grounding.md#prediction-contract) |
 
 `usage.input_tokens` 汇总实际处理的输入，`forward_passes` 统计当前状态参与的骨干调用，
 `output_tokens` 为 0。

@@ -447,7 +447,7 @@ def test_native_swanlab_reporter_logs_metrics_and_isolates_sdk_failure(tmp_path,
 
     monkeypatch.setitem(sys.modules, "swanlab", SimpleNamespace(init=init, Settings=lambda **values: values))
     config = dict(starting_step=0, planned_steps=12, world_size=4, global_batch_size=64)
-    baseline = dict(single_n=2, acc_iou50=.5)
+    baseline = dict(single_n=2, acc_iou50=.5, acc_iou75=.5)
     output = tmp_path / "training/sft"
     with SwanLabReporter(output, mode="online", project="training") as reporter:
         reporter.start(config, baseline)
@@ -456,7 +456,7 @@ def test_native_swanlab_reporter_logs_metrics_and_isolates_sdk_failure(tmp_path,
     options, points, states = runs[0]
     assert options["log_dir"] == str(output / "swanlog")
     assert options["on_online_error"] == "offline" and options["public"] is False
-    assert points[0] == (0, {"dev/box/single_n": 2, "dev/box/acc_iou50": .5})
+    assert points[0] == (0, {"dev/box/single_n": 2, "dev/box/acc_iou50": .5, "dev/box/acc_iou75": .5})
     assert points[1][1]["lr/head"] == .0002 and points[1][1]["train/gradient_norm"] == .8
     assert points[2][1]["final/joint/selection_score"] == .55 and states == ["success"]
 

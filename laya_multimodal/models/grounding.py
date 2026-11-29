@@ -11,6 +11,13 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+SMALL_BOX_AREA = .02
+
+
+def box_area(box):
+    left, top, right, bottom = box
+    return (right - left) * (bottom - top)
+
 
 def validate_boxes(boxes):
     """Validate normalized xyxy targets without silently repairing annotation errors."""
@@ -200,6 +207,26 @@ def grounding_loss(output, targets, *, multiple=False, l1_weight=5., giou_weight
             if collect_components:
                 totals["objectness"] += float(objectness.detach())
     return loss / len(targets), {key: value / len(targets) for key, value in totals.items()}
+
+
+def validate_box_calibration(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"scale", "bias"}:
+        raise ValueError("Box confidence calibration needs scale and bias")
+    scale, bias = value["scale"], value["bias"]
+    limit = torch.finfo(torch.float32).max
+    if (type(scale) not in (int, float) or type(bias) not in (int, float)
+            or not 0 < scale <= limit or not -limit <= bias <= limit):
+        raise ValueError("Box confidence calibration requires a positive scale and finite float32 coefficients")
+    return {"scale": float(scale), "bias": float(bias)}
+
+
+def box_confidence(logit, calibration=None):
+    """Apply an optional monotonic fit to the predicted single-box quality."""
+    if calibration is not None:
+        logit = logit * calibration["scale"] + calibration["bias"]
+    return logit.sigmoid()
 
 
 def box_answer(box, confidence):

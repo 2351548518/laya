@@ -100,7 +100,7 @@ PY
 
 用已发布的 v1 原生权重在 CPU 运行这段例子时，`route.choice` 为 `billing`，`refund.noul` 为 `0.9967`，`urgency.score` 为 `0.8301`。换用 v6 检查点时，按相同字段读取它的结果。
 
-打开 `_local/project-readme-tutorial/prediction.png`，用蓝色预测框和红色方块比较位置。`box` 的四个坐标在 `[0, 1]` 内，横坐标乘图像宽，纵坐标乘图像高。`target.confidence` 估计定位 IoU。该图可用于验证输出格式，任务准确率用带标注的评测集测量。 [Python API](../reference/multimodal.md) · [单框契约](../grounding.md)
+打开 `_local/project-readme-tutorial/prediction.png`，用蓝色预测框和红色方块比较位置。`box` 的四个坐标在 `[0, 1]` 内，横坐标乘图像宽，纵坐标乘图像高。`target.confidence` 表示定位置信度。该图可用于验证输出格式，任务准确率用带标注的评测集测量。 [Python API](../reference/multimodal.md) · [单框契约](../grounding.md)
 
 <a name="systemone-http"></a>
 

@@ -26,7 +26,12 @@ print(target["box"], target["confidence"])
 
 每道定位题包含 `type` 和 `instructions`。答案的 `left`、`top`、`right` 和 `bottom` 都在
 `[0, 1]` 范围内，框的宽高为正。横坐标乘原图宽度，纵坐标乘原图高度，可得到像素位置。
-`confidence` 估计预测框与标注框的交并比（IoU）。每道定位题执行一次骨干前向，生成 token 数为零。
+`confidence` 是 `[0, 1]` 范围内的定位置信度，越大表示模型越有把握。
+
+原始分数估计预测框与标注框的交并比（IoU）。应用 Box 校准后，该字段估计图像有标注目标时
+IoU 达到 0.5 的概率。[Box 校准](multimodal.md#calibration-and-evaluation)
+
+每道定位题执行一次骨干前向，生成 token 数为零。
 
 <a name="training-records"></a>
 
@@ -51,5 +56,5 @@ print(target["box"], target["confidence"])
 
 ## 评测口径
 
-对单框正例报告平均 IoU 和 IoU ≥ 0.5 的命中率。比较不同实现时，记录数据分片、输入预算、
+对单框正例报告平均 IoU，以及 IoU ≥ 0.5 和 ≥ 0.75 的命中率。比较不同实现时，记录数据分片、输入预算、
 基座与标注转换。 [原生评测](benchmarks.md)

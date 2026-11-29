@@ -16,7 +16,7 @@ input needs an audio-capable backbone. [Formats and input budgets](../multimodal
 | `choice` | `choice` and `probabilities` keyed by the supplied candidate labels |
 | `score` | `score`, `probabilities` and `legend` keyed by level index |
 | `noul` | `noul` with the probability of yes |
-| `box` | `box` with normalized `left`, `top`, `right`, `bottom`, and `confidence` with estimated IoU |
+| `box` | `box` with normalized `left`, `top`, `right`, `bottom`, and [localization confidence](../grounding.md#prediction-contract) |
 
 `usage.input_tokens` sums the processed input tokens across executed questions.
 `usage.forward_passes` counts the backbone calls that included the current state.

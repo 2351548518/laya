@@ -111,7 +111,8 @@ and `0.8301` for the route, refund and urgency respectively.
 
 Open `_local/project-readme-tutorial/prediction.png` to compare the blue box with the red square.
 The box is normalized to the image. Multiply x coordinates by width and y by height.
-`target.confidence` estimates IoU. Use a labelled suite for accuracy.
+`target.confidence` gives the localization confidence. Use a labelled suite for accuracy.
+[Box confidence](../grounding.md#prediction-contract)
 [Python API](../reference/multimodal.md) · [Single-box contract](../grounding.md)
 
 <a name="systemone-http"></a>

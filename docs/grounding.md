@@ -27,7 +27,11 @@ print(target["box"], target["confidence"])
 A box question takes `type` and `instructions`. The answer has `left`, `top`, `right` and
 `bottom` coordinates in `[0, 1]`, with positive width and height. Multiply horizontal coordinates
 by the image width and vertical coordinates by the height for pixel positions. The answer's
-`confidence` estimates the intersection over union (IoU) between the predicted and target boxes.
+`confidence` is a localization quality score in `[0, 1]`. Higher values indicate higher confidence.
+
+The raw score estimates the intersection over union (IoU) of the predicted and target boxes.
+With a fitted Box calibration, it estimates the probability that IoU reaches 0.5 on images
+with a labelled target. [Box calibration](multimodal.md#calibration-and-evaluation)
 
 Each box question uses one backbone pass and returns zero generated tokens.
 
@@ -56,6 +60,6 @@ across modalities.
 
 ## Evaluation and scope
 
-For positive single-box examples, the local evaluator reports mean IoU and the fraction of
-predicted boxes with IoU ≥ 0.5. Report the source split, input budget, backbone and annotation
+For positive single-box examples, the local evaluator reports mean IoU and accuracy at
+IoU ≥ 0.5 and ≥ 0.75. Report the source split, input budget, backbone and annotation
 conversion alongside these metrics when comparing with other implementations. [Native benchmarks](benchmarks.md)

@@ -85,7 +85,8 @@ def main(argv=None):
             result['datasets']['decisions'] = dict(path=str(args.decisions.resolve()), sha256=file_fingerprint(args.decisions))
     if box_rows:
         result['grounding'] = grounding_metrics(agent, box_rows, limit=0,
-                                                micro_batch=args.grounding_micro_batch, max_micro_tokens=args.max_micro_tokens)
+                                                micro_batch=args.grounding_micro_batch,
+                                                max_micro_tokens=args.max_micro_tokens, slices=True)
         if args.grounding:
             result['datasets']['grounding'] = dict(path=str(args.grounding.resolve()), sha256=file_fingerprint(args.grounding))
     combined = harmonic_accuracy(result.get('decisions'), result.get('grounding'))

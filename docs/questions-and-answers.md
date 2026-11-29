@@ -58,7 +58,7 @@ the option count or normalize a copy if a downstream calculation requires unit m
 | `answer_confidence` | Largest candidate probability. For `noul` this is `max(p_true, 1 - p_true)`. |
 | `confidence` for `choice` and `score` | Concentration of the full distribution, `1 - H(p) / log(k)` for `k ≥ 2`. |
 | `confidence` for `noul` | The same top-side probability as `answer_confidence`. |
-| `confidence` for `box` | Estimated IoU of the predicted box. |
+| `confidence` for `box` | A [localization confidence score](grounding.md#prediction-contract) in `[0, 1]`. |
 
 For decisions, use `min_confidence` to flag answers below a threshold fitted on held-out data
 for the same checkpoint, modality and option count. Measure calibration and accuracy at the

@@ -9,7 +9,7 @@ from pathlib import Path
 
 _LOGGER = logging.getLogger(__name__)
 _DECISION_FIELDS = ("n", "accuracy", "nll", "brier", "ece", "score_mae", "score_rps")
-_BOX_FIELDS = ("evaluated", "single_n", "acc_iou50", "miou", "presence_accuracy", "set_f1_50")
+_BOX_FIELDS = ("evaluated", "single_n", "acc_iou50", "acc_iou75", "miou", "presence_accuracy", "set_f1_50")
 
 
 def _scalars(prefix, values, fields):

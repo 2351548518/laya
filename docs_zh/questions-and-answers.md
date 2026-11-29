@@ -61,7 +61,7 @@ print(result["answers"], result["usage"])
 | `answer_confidence` | 最大候选概率。`noul` 为 `max(p_true, 1 - p_true)`。 |
 | `choice` 和 `score` 的 `confidence` | 反映整个分布的集中度，`k ≥ 2` 时为 `1 - H(p) / log(k)`。 |
 | `noul` 的 `confidence` | 与 `answer_confidence` 相同，均为概率较大的那一侧。 |
-| `box` 的 `confidence` | 预测框的 IoU 估计。 |
+| `box` 的 `confidence` | `[0, 1]` 范围内的[定位置信度](grounding.md#prediction-contract)。 |
 
 用相同检查点、模态和候选规模的独立数据拟合阈值，再用 `min_confidence` 标记低于阈值的决策。
 在应用计划接收的覆盖率下测量校准和准确率。严格 HTTP 响应使用 System One 字段与置信度公式。
