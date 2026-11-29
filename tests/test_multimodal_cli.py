@@ -371,6 +371,63 @@ def test_local_box_record_selects_the_named_search_image(tmp_path):
     assert agent.processor.calls[-1]["images"][0].getpixel((0, 0)) == (255, 255, 255)
 
 
+def test_systemone_box_prefix_uses_the_same_prompt_as_local_record(tmp_path):
+    from PIL import Image
+    from laya_multimodal.data import normalize_record, record_input
+    from laya_multimodal.decisions.image_assets import prepare_image_request
+    from test_multimodal import tiny_agent
+
+    path = tmp_path / "photo.png"
+    Image.new("RGB", (320, 280), "white").save(path)
+    state = ["image-ref", "A store window"]
+    questions = {"target": {"type": "box", "instructions": "Find the sign"}}
+    assets = {"image-ref": {"type": "image", "part": "photo"}}
+    row = normalize_record({"request": {"state": state, "questions": questions, "assets": assets},
+                            "media_files": {"photo": path.name}}, tmp_path)
+    agent = tiny_agent()
+    request, question = record_input(agent, row, "target", row["questions"]["target"])
+    agent._prepare(request, question)
+    content = agent.processor.messages[0]["content"]
+    request, converted = prepare_image_request(state, questions, assets, {"photo": path.read_bytes()},
+                                               images_enabled=True)
+    agent._prepare(request, converted["target"])
+    assert content == agent.processor.messages[0]["content"]
+    assert content[0] == {"type": "image"}
+
+
+@pytest.mark.parametrize("include_grounding", [False, True])
+def test_systemone_export_updates_box_targets_after_padding(tmp_path, include_grounding):
+    from PIL import Image
+    from laya_multimodal.data import read_records
+    from laya_multimodal.evaluation.evaluator import file_fingerprint
+    from scripts.multimodal.prepare_systemone import build
+
+    path = tmp_path / "wide.png"
+    Image.new("RGB", (1600, 100)).save(path)
+    edges = {"left": .25, "top": .10, "right": .75, "bottom": .90}
+    row = {"id": "wide", "state": {"text": "", "image": path.name},
+           "questions": {"target": {"type": "box", "instructions": "Locate the sign"}},
+           "expected": {"target": {"type": "box", "box": edges, "confidence": None}}}
+    if include_grounding:
+        row["grounding"] = {"task": "single", "boxes": [[.25, .10, .75, .90]]}
+    dataset = tmp_path / "wide.jsonl"
+    dataset.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    manifest = {"status": "frozen", "suites": {"test": {
+        "path": dataset.name, "sha256": file_fingerprint(dataset), "records": 1}}}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    output = tmp_path / "export"
+    output.mkdir()
+    report = build(tmp_path, output, "jev-mm-latest")
+    assert report["adapted_image_files"] == 1
+    exported_path = output / "systemone/test.jsonl"
+    exported = json.loads(exported_path.read_text(encoding="utf-8"))
+    expected = {"left": .25, "top": .36, "right": .75, "bottom": .64}
+    assert exported["expected"]["target"]["box"] == pytest.approx(expected)
+    loaded, = read_records(exported_path)
+    assert loaded["grounding"]["boxes"][0] == pytest.approx(list(expected.values()))
+    assert row["expected"]["target"]["box"]["top"] == .10
+
+
 def test_native_swanlab_reporter_logs_metrics_and_isolates_sdk_failure(tmp_path, monkeypatch, caplog):
     from types import SimpleNamespace
     from laya_multimodal.training.reporting import SwanLabReporter

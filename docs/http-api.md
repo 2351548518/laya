@@ -286,11 +286,11 @@ curl -fsS http://127.0.0.1:8000/v1/systemone \
   -F 'scene=@scene.jpg;type=image/jpeg'
 ```
 
-For JSON uploads, give the asset `format` and `data_base64` instead of `part`. The
-first multipart part is the JSON request and every file part belongs to one asset. Images
-must have sides between 280 and 1568 pixels and files may be at most 16 MiB. The image
-request body and expanded RGB image buffers each have a 32 MiB limit. The configured
-checkpoint's token budget also applies. [TypeSafe Images](https://docs.typesafe.ai/images)
+For JSON uploads, give the asset `format` and `data_base64`. In a multipart upload, `part`
+selects the file even if `data_base64` is present. The first part is the JSON request and
+every file part belongs to one asset. Images must have sides between 280 and 1568 pixels
+and may be at most 16 MiB. The image request body and expanded RGB buffers each have a
+32 MiB limit. The configured checkpoint's token budget also applies. [TypeSafe Images](https://docs.typesafe.ai/images)
 
 The Python and TypeScript SDKs accept JSON image assets and set the image header on the
 request. [SDK examples](multimodal-clients.md#system-one-image-assets)

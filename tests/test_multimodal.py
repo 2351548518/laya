@@ -517,7 +517,7 @@ def test_systemone_image_and_box_wire_contract(monkeypatch, multipart):
     assert len(agent.processor.calls[1]["images"]) == 2
 
 
-def test_image_assets_require_matching_format_and_one_content_source():
+def test_image_assets_require_matching_format_and_prefer_the_file_part():
     import base64
     import io
     from PIL import Image
@@ -530,9 +530,10 @@ def test_image_assets_require_matching_format_and_one_content_source():
     with pytest.raises(SystemOneRequestError, match="format does not match"):
         prepare_image_request("scene", {"x": Q["present"]}, {"scene": {"format": "jpg", "data_base64": data}},
                               {}, images_enabled=True)
-    with pytest.raises(SystemOneRequestError, match="either a file part or inline"):
-        prepare_image_request("scene", {"x": Q["present"]}, {"scene": {"part": "photo", "data_base64": data}},
-                              {"photo": stream.getvalue()}, images_enabled=True)
+    request, _ = prepare_image_request(["scene", ""], {"x": Q["present"]},
+        {"scene": {"part": "photo", "data_base64": "unused inline data"}},
+        {"photo": stream.getvalue()}, images_enabled=True)
+    assert request["image"][0].size == (280, 280)
 
 
 def test_typesafe_box_uses_the_named_search_image_and_keeps_visual_examples(monkeypatch):

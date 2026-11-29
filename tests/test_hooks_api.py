@@ -1619,6 +1619,7 @@ check("Jev choice confidence", round(jev_confidence({"type": "choice", "probabil
 check("Jev score confidence", round(jev_confidence({"type": "score", "probabilities": {"0": 0.1, "1": 0.8, "2": 0.1}}), 4), 0.7)
 check("Jev noul confidence absent", jev_confidence({"type": "noul", "noul": 0.9}), None)
 
+from laya_multimodal.decisions.image_assets import _asset_bytes  # noqa: E402
 from laya_multimodal.decisions.systemone import MODEL_ALIAS, MODEL_IDS, validate_systemone_request  # noqa: E402
 
 check("Public multimodal model IDs", MODEL_IDS, ("jev-mm-qwen-4b", "jev-mm-gemma-e2b"))
@@ -1638,6 +1639,8 @@ check("System One adapts SDK Choice labels in order",
       list(_wire_questions["action"]["criteria"].items()), [("wait", None), ("continue", None)])
 check("System One preserves local option order", _wire_questions["action"]["option_order"], [1, 0])
 check("System One preserves local Noul labels", _wire_questions["stop"]["labels"], {"false": "continue", "true": "stop"})
+check("System One multipart part takes precedence over inline data",
+      _asset_bytes({"part": "photo", "data_base64": "unused"}, {"photo": b"file bytes"}, set()), b"file bytes")
 
 if find_spec("fastapi") is not None:
     from laya_multimodal.serve import create_app

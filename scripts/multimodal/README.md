@@ -33,7 +33,8 @@ python scripts/multimodal/prepare_systemone.py \
 
 `systemone/` contains labelled request envelopes. Send the contained `request` as the JSON
 body for text or the first multipart part for images. `media_files` supplies the image
-parts from local storage. Labels and provenance stay in the envelope. Box targets are
+parts from local storage. Resolve relative paths from the JSONL file's directory. Labels
+and provenance stay in the envelope. Box targets are
 remapped for images that need padding. Audio and video cases remain available in the
 source benchmark directory.
 

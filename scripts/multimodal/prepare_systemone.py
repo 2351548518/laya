@@ -16,7 +16,7 @@ from laya_multimodal.models.base import Agent
 from laya_multimodal.evaluation.evaluator import file_fingerprint
 from laya_multimodal.decisions.image_assets import MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MIN_IMAGE_SIDE
 from laya_multimodal.decisions.systemone import MAX_CHOICE_OPTIONS, MAX_REQUEST_BYTES, MODEL_ALIAS
-from laya_multimodal.data import target_from_expected
+from laya_multimodal.data import BOX_EDGES, target_from_expected
 from scripts.multimodal.prepare_dataset import systemone_question
 
 
@@ -70,7 +70,7 @@ def prepare_image(path, directory):
                 canvas.paste(pixels, offset)
                 pixels = canvas
             pixels.save(directory / filename, format="PNG")
-    return ImageFile("media/" + filename, resized, size, offset, True)
+    return ImageFile("../media/" + filename, resized, size, offset, True)
 
 
 def request_questions(questions):
@@ -116,13 +116,23 @@ def systemone_record(row, suite, source_dir, media_dir, model):
     request["state"] = [*asset_ids, state.get("text", "")]
     request["assets"] = assets
     result["media_files"] = media_files
-    if "grounding" in row and prepared[0].size != prepared[0].resized:
+    expected = result.get("expected", {})
+    labelled_boxes = {qid: answer for qid, answer in expected.items()
+                      if isinstance(answer, dict) and answer.get("type") == "box" and answer.get("box") is not None}
+    if ("grounding" in row or labelled_boxes) and any(media.size != media.resized for media in prepared):
         if len(prepared) != 1:
             raise ValueError("grounding with padding needs a single image")
-        result["grounding"] = dict(row["grounding"])
-        for key in ("boxes", "ignored"):
-            if key in result["grounding"]:
-                result["grounding"][key] = [prepared[0].box(box) for box in result["grounding"][key]]
+        media = prepared[0]
+        if "grounding" in row:
+            result["grounding"] = dict(row["grounding"])
+            for key in ("boxes", "ignored"):
+                if key in result["grounding"]:
+                    result["grounding"][key] = [media.box(box) for box in result["grounding"][key]]
+        if labelled_boxes:
+            result["expected"] = {**expected}
+            for qid, answer in labelled_boxes.items():
+                bounds = media.box([answer["box"][edge] for edge in BOX_EDGES])
+                result["expected"][qid] = {**answer, "box": dict(zip(BOX_EDGES, bounds, strict=True))}
     return result, sum(media.adapted for media in prepared)
 
 

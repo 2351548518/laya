@@ -54,8 +54,6 @@ def _asset_bytes(asset, files, used_parts):
     if fmt is not None and (not isinstance(fmt, str) or fmt not in IMAGE_FORMATS):
         raise SystemOneRequestError("image format must be png, jpg or jpeg")
     if "part" in asset:
-        if "data_base64" in asset:
-            raise SystemOneRequestError("an asset must use either a file part or inline image data")
         name = asset["part"]
         if not isinstance(name, str) or name not in files or name in used_parts:
             raise SystemOneRequestError("each multipart image asset must refer to its own file part")
@@ -269,7 +267,9 @@ def bind_image_references(state, questions, images, pixel_sizes=None, *, resolve
     if used_refs != refs.keys():
         raise SystemOneRequestError("each image asset must be referenced in state, instructions or criteria")
     prefix = image_reference_prefix(state, images)
-    if prefix is not None and not references.box_targets and not pattern.search(prefix[1]) and converted == questions:
+    # A one-image prefix already identifies the Box search image.
+    if (prefix is not None and (len(images) == 1 or not references.box_targets)
+            and not pattern.search(prefix[1]) and converted == questions):
         names, context = prefix
         return {"text": context, "image": [images[name] for name in names]}, converted
     return {"text": text, "image": references}, converted

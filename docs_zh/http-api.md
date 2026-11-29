@@ -217,8 +217,8 @@ curl -fsS http://127.0.0.1:8000/v1/systemone \
   -F 'scene=@scene.jpg;type=image/jpeg'
 ```
 
-JSON 上传用 `format` 和 `data_base64` 取代 `part`。multipart 的第一个 part
-是 JSON 请求，后续文件按资产引用对应。单文件最大 16 MiB，上传总大小和展开后 RGB
+JSON 上传使用 `format` 和 `data_base64`。multipart 上传含 `part` 时，优先使用它指定的文件。
+第一个 part 是 JSON 请求，后续文件按资产引用对应。单文件最大 16 MiB，上传总大小和展开后 RGB
 缓冲均受 32 MiB 限制。检查点的 token 预算同时生效。
 [TypeSafe 图像说明](https://docs.typesafe.ai/images) · [SDK 示例](multimodal-clients.md#system-one-image-assets)
 
