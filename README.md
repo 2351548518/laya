@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README_zh.md)
 
-<img src="assets/laya-multimodal-banner.webp" alt="Text, image, video and audio inputs converge into a local decision" width="100%">
+<img src="assets/laya-multimodal-banner.svg" alt="Text, image, video and audio paths converge on a checked decision node" width="100%">
 
 A local System 1 decision engine for routing, action selection, checks, ratings and single-object
 localization. It reads text and native media, and returns typed decisions with zero generated
