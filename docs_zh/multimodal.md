@@ -29,23 +29,33 @@ pip install -e '.[multimodal]'
 
 ## 本地推理
 
-用下载的检查点回答同一图片的两道题。
+从仓库根目录运行。用下载的检查点对同一张 600 × 400 照片做两项决策，先选出图里的主要物体，
+再用自然语言指令做单框定位。
 
 ```python
 import laya_multimodal
 
 agent = laya_multimodal.MultimodalAgent("models/jev-multimodal-qwen3.5-4b", device="cpu")
-questions = {
-    "action": {
-        "type": "choice", "instructions": "Choose the next action.",
-        "criteria": {"continue": "continue normally", "inspect": "inspect the situation"},
-    },
-    "review": {"type": "noul", "instructions": "Does this scene need human review?"},
+state = {
+    "image": "docs/project-readme/assets/recorded-examples/coffee.png",
+    "text": "Review this tabletop photo.",
 }
-result = agent.predict("Current scene", questions, image="scene.jpg")
-print(result["answers"]["action"]["probabilities"])
-print(result["answers"]["review"]["noul"])
+questions = {
+    "content": {
+        "type": "choice", "instructions": "Which main object is in the photo?",
+        "criteria": {"cup": "a cup with a drink", "laptop": "a laptop computer"},
+    },
+    "target": {"type": "box", "instructions": "the white cup filled with coffee"},
+}
+result = agent.predict(state, questions)
+print(result["answers"]["content"]["choice"])
+print(result["answers"]["target"]["box"])
+print(result["usage"])
 ```
+
+CPU 实测选中 `cup`，预测框在原图上的两个角约为 `(174, 20)` 和 `(420, 307)`。
+两道题处理了 569 个输入 token，生成 token 数为零。 [输入照片与预测框](grounding.md#prediction-contract) ·
+[复跑文本、视频和音频样例](project-readme/recorded-inference.md)
 
 `choice` 返回选项及候选分布，`noul` 返回条件成立的概率，`score` 返回有序等级的分布和
 档位期望，`box` 在一张图片中定位一个被指代的物体。 [题型与置信度](questions-and-answers.md) · [单框定位](grounding.md)
@@ -63,13 +73,17 @@ print(result["answers"]["review"]["noul"])
 
 ## 从输入到答案
 
+![多模态输入经过处理器和基座，按题型进入候选评分头或单框定位头。](../docs/project-readme/assets/recorded-examples/model-flow.zh.png)
+
 `laya_multimodal/models/multimodal.py` 把题目和输入交给基座处理器。对 `choice`、`noul`、
 `score`，`candidate_positions` 找到插入媒体 token 后各候选标记所在位置。
 `laya_multimodal/models/readout.py` 中的 `CandidateScorer` 将各候选状态与题目最终
-状态投影、比较，softmax 输出概率。`continue` 和 `inspect` 若分别得到 0.2 和 0.8，
-选择结果是 `inspect`。若是评分的 0 档和 1 档，则期望分为 0.8。
+状态投影、比较，softmax 输出概率。实测文本紧急程度评分把各档概率乘档位索引后相加，
+得到 `0 × 0.5110 + 1 × 0.3342 + 2 × 0.1548 = 0.6438`。
+[对应文本请求和响应](project-readme/recorded-inference.md#text-decision)
 
-定位时，`GroundingHead` 从最后一个有效状态得到归一化单框及原始 IoU 估计值。
+定位时，`GroundingHead` 从最后一个有效状态得到归一化单框及质量 logit。
+原始置信度估计 IoU。检查点有 Box 校准参数时，该字段估计有标注目标的样本达到 IoU ≥ 0.5 的概率。
 [维度与结构](project-readme/multimodal-current.md#architecture) · [Box 置信度](grounding.md#prediction-contract)
 
 <a name="router-and-http"></a>
@@ -80,7 +94,7 @@ print(result["answers"]["review"]["noul"])
 
 ```python
 router = laya_multimodal.Router(multimodal="models/jev-multimodal-qwen3.5-4b", device="cpu")
-result = router.predict("Current scene", questions, image="scene.jpg")
+result = router.predict(state, questions, model="multimodal")
 ```
 
 HTTP 服务安装 `.[multimodal,serve]`，设置 `LAYA_MULTIMODAL_MODEL`，
@@ -124,7 +138,8 @@ HTTP 服务安装 `.[multimodal,serve]`，设置 `LAYA_MULTIMODAL_MODEL`，
 
 转换脚本在请求外写入 `option_orders`。Choice 在接口中保持显示顺序。Noul 和 Score 使用
 接口约定的次序，训练加载时恢复原顺序。音频、视频和超过 10 档的评分保留本地格式和媒体控制字段。
-可用 `prepare_systemone.py` 准备用于 HTTP 调用的文本与图片评测数据。
+可用 `prepare_systemone.py` 准备用于 HTTP 调用的文本与图片评测数据，将本地记录的
+`"model":"multimodal"` 标记改为已部署的别名，例如 `jev-mm-latest`。
 [数据脚本](https://github.com/2351548518/laya/tree/main/scripts/multimodal)
 
 保留来源与组标识，按组和媒体划分训练、验证、校准与测试。数据准备的本机记录放在 `_local/`。
@@ -144,8 +159,9 @@ HTTP 服务安装 `.[multimodal,serve]`，设置 `LAYA_MULTIMODAL_MODEL`，
 LoRA 从预热选中的检查点开始，建立新优化器和适配器。选中的路径见 `training_report.json`。
 [两阶段命令、损失与显存设置](finetune.md) · [v6 配方](project-readme/multimodal.md#reproduce)
 
-训练配置可设为 `"box_small_scale": 1.5`。前三分之一更新使用原尺寸，之后按随机种子为约一半
-面积低于 2% 的目标启用整图放大。整图缩放沿用现有归一化框标注，评测与服务推理使用原生分辨率。
+训练配置可设为 `"box_small_scale": 1.5`。前三分之一优化器更新使用原尺寸，之后按种子为
+约一半框面积低于图像 2% 的样本尝试整图放大。整图缩放沿用现有归一化框标注。放大后若超出
+配置的上下文预算，处理器改用原图。评测与服务推理用原图及检查点的常规处理器设置。
 
 <a name="swanlab-reporting"></a>
 

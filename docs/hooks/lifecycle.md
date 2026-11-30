@@ -6,7 +6,7 @@ This page is the precise order of events for each entry point. If you only read 
 read the [Router](#routerpredict) one; it is the superset.
 
 - [Agent.predict_batch](#agentpredict_batch)
-- [Agent.system_one / predict](#agentsystem_one-predict)
+- [Agent.system_one / predict](#agent-system-one)
 - [Router.predict](#routerpredict)
 - [Router.predict_batch](#routerpredict_batch)
 - [Model lifecycle](#model-lifecycle)
@@ -17,7 +17,7 @@ read the [Router](#routerpredict) one; it is the superset.
 
 ## Agent.predict_batch
 
-`predict_batch` is the single implementation; `system_one` and `predict` call it with one state.
+For `MultimodalAgent`, `system_one` and `predict` call `predict_batch` with one state.
 
 ```
 predict_batch(states, questions, batch_size=..., hooks=..., ...)
@@ -37,10 +37,10 @@ predict_batch(states, questions, batch_size=..., hooks=..., ...)
   │    ├─ if ctx.results is not None:  ◄─────────┘      │  cache hit
   │    │      skip tokenization and forward             │
   │    ├─ else:                                         │
-  │    │      validate states is a list                 │
-  │    │      for each batch chunk:                     │
-  │    │        _encode_state ─► collate ─► _forward    │
-  │    │      _decode_answers                           │
+  │    │      validate questions                        │
+  │    │      prepare prompts and media                 │
+  │    │      run the candidate or Box readout          │
+  │    │      decode typed answers in input order       │
   │    │      ctx.results = [...]                       │
   │    │                                                │
   │    └─ (any failure here) ──► except BaseException:  │
@@ -51,15 +51,16 @@ predict_batch(states, questions, batch_size=..., hooks=..., ...)
   │   finally:                                          │
   │     ctx.elapsed_ms = now - ctx.started_at           │
   │     if ctx.results is not None:                     │
-  │         ctx.usage = aggregate_usage(...)            │
   │         apply_confidence_gate(..., min_confidence)  │
+  │         ctx.usage = aggregate_usage(...)            │
   │     on_predict_end ─────────────────────────────────┘
   │
   └─ return ctx.results
 ```
 
-The same `ctx` object flows through start, error and end, so `run_id` correlates them and an end
-hook can read `ctx.error`.
+The same `ctx` object flows through start, error and end. Use `run_id` to correlate the events
+and `ctx.error` to inspect an error from an end hook. Compatible Qwen text requests can share
+one forward pass when batch size is greater than one. [Native batching](../multimodal.md#router-and-http)
 
 The `finally` guard is `ctx.results is not None`, not truthiness, and the empty batch is the only
 case where they differ: `predict_batch([])` sets `ctx.results = []` (`laya_multimodal/models/multimodal.py::MultimodalAgent.predict_batch`),
@@ -68,6 +69,8 @@ gate still runs over the (empty) result list. A call that raised before any resu
 `ctx.results` and `ctx.usage` both `None`. So for an end hook `usage is None` means "this call
 produced nothing", and it is not the same signal as "this call was empty" -- an audit hook that
 treats the second as the first reports every empty batch as a failure.
+
+<a name="agent-system-one"></a>
 
 ## Agent.system_one / predict
 

@@ -32,23 +32,34 @@ checkpoint. Training data, model weights and local run outputs are not shipped i
 
 ## Local prediction
 
-Ask two questions about the same image with the downloaded checkpoint.
+Run from the checkout root with the downloaded checkpoint. The bundled 600 × 400 photo is
+used for both a classification decision and a referring-object Box question.
 
 ```python
 import laya_multimodal
 
 agent = laya_multimodal.MultimodalAgent("models/jev-multimodal-qwen3.5-4b", device="cpu")
-questions = {
-    "action": {
-        "type": "choice", "instructions": "Choose the next action.",
-        "criteria": {"continue": "continue normally", "inspect": "inspect the situation"},
-    },
-    "review": {"type": "noul", "instructions": "Does this scene need human review?"},
+state = {
+    "image": "docs/project-readme/assets/recorded-examples/coffee.png",
+    "text": "Review this tabletop photo.",
 }
-result = agent.predict("Current scene", questions, image="scene.jpg")
-print(result["answers"]["action"]["probabilities"])
-print(result["answers"]["review"]["noul"])
+questions = {
+    "content": {
+        "type": "choice", "instructions": "Which main object is in the photo?",
+        "criteria": {"cup": "a cup with a drink", "laptop": "a laptop computer"},
+    },
+    "target": {"type": "box", "instructions": "the white cup filled with coffee"},
+}
+result = agent.predict(state, questions)
+print(result["answers"]["content"]["choice"])
+print(result["answers"]["target"]["box"])
+print(result["usage"])
 ```
+
+The recorded CPU run picked `cup` and returned a box from approximately `(174, 20)` to
+`(420, 307)` in original image pixels. The two questions used 569 input tokens and generated
+zero tokens. [Input photo and box drawing](grounding.md#prediction-contract) ·
+[Replay and compare text, video and audio](project-readme/recorded-inference.md)
 
 `choice` returns the selected candidate and a distribution over the supplied candidates. `noul`
 returns the probability of true. `score` returns a distribution over ordered levels and the
@@ -71,17 +82,21 @@ commands from the repository root. [Native example](https://github.com/235154851
 
 ## From input to answer
 
+![The multimodal processor and backbone feed either the candidate scorer or the single-box head.](project-readme/assets/recorded-examples/model-flow.en.png)
+
 `MultimodalAgent` in `laya_multimodal/models/multimodal.py` passes the rendered question and its input to the
 backbone's processor. For `choice`, `noul` and `score`, `candidate_positions` identifies the
 candidate marker tokens after the processor inserts media tokens. `CandidateScorer` in
 `laya_multimodal/models/readout.py` projects and compares each marker's hidden state with the final
-question state. A softmax turns the resulting logits into probabilities. Probabilities of 0.2
-for `continue` and 0.8 for `inspect` yield `choice="inspect"`. The same probabilities over
-levels 0 and 1 yield `score=0.8`.
+question state. A softmax turns the resulting logits into probabilities. In the recorded text
+example, the three urgency probabilities give `0 × 0.5110 + 1 × 0.3342 + 2 × 0.1548 = 0.6438`.
+[Original text request and answers](project-readme/recorded-inference.md#text-decision)
 
 For a `box` question, `GroundingHead` in `laya_multimodal/models/grounding.py` projects the final valid hidden
-state to one normalized box and a raw estimate of its intersection over union (IoU) with the
-target. [Box confidence](grounding.md#prediction-contract)
+state to one normalized box and one quality logit. The raw confidence estimates intersection
+over union (IoU). If the checkpoint has a fitted Box calibration, the same field estimates the
+probability of IoU ≥ 0.5 on positive targets. [Box confidence](grounding.md#prediction-contract) ·
+[v6 tensor shapes](project-readme/multimodal-current.md#architecture)
 
 ## Router and HTTP
 
@@ -89,7 +104,7 @@ Pass the trained checkpoint to `Router` to enable the native inference path.
 
 ```python
 router = laya_multimodal.Router(multimodal="models/jev-multimodal-qwen3.5-4b", device="cpu")
-result = router.predict("Current scene", questions, image="scene.jpg")
+result = router.predict(state, questions, model="multimodal")
 ```
 
 For the HTTP server, install `.[multimodal,serve]`, set `LAYA_MULTIMODAL_MODEL` to the same
@@ -138,7 +153,9 @@ Choice's criteria appear in the same display order on the wire. Noul and Score k
 official ordering on the wire and recover the original order when loaded for native training.
 Audio, video and rubrics exceeding 10 levels use the local format, which preserves the
 annotation and media controls. Prepare a text and image benchmark for external HTTP calls
-with `prepare_systemone.py`. [Dataset commands](https://github.com/2351548518/laya/tree/main/scripts/multimodal)
+with `prepare_systemone.py`. The local `"model":"multimodal"` label can be replaced with a
+deployed alias such as `jev-mm-latest` when preparing HTTP requests.
+[Dataset commands](https://github.com/2351548518/laya/tree/main/scripts/multimodal)
 
 Preserve the original source and group identifiers. Use distinct training, validation, calibration
 and test groups, including their media identities. Store dataset preparation in `_local/`.
@@ -162,10 +179,12 @@ backbone and fits the decision and single-box readouts. LoRA starts from the war
 with a new optimizer and adapters. Use `training_report.json` to find the selected checkpoint.
 [Two-stage commands, losses and memory settings](finetune.md) · [v6 recipe](project-readme/multimodal.md#reproduce)
 
-Training configs can set `"box_small_scale": 1.5` to mix original and enlarged frames for
-targets below 2% of the image. A seeded sample of about half the eligible examples is enlarged
-after the first third of updates. The augmentation uses full-frame resizing, so the existing
-normalized labels apply. Evaluation and serving use native resolution.
+Training configs can set `"box_small_scale": 1.5` to mix original and enlarged images for
+targets below 2% of the image area. After the first third of optimizer updates, a seeded
+sample of about half the eligible examples is selected for enlargement. The existing normalized
+labels apply to full-image resizing. If the enlarged request exceeds the configured context
+budget, the processor retries with the original image. Evaluation and serving use original images
+with the checkpoint's normal processor settings.
 
 ### SwanLab reporting
 

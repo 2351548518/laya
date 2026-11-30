@@ -1,0 +1,83 @@
+{
+  "billing": {
+    "state": "I was charged twice for invoice 481 and would like a refund.",
+    "questions": {
+      "route": {
+        "type": "choice",
+        "instructions": "Which team should handle this request?",
+        "criteria": {
+          "billing": "invoice and refund issues",
+          "technical": "software and access issues"
+        }
+      },
+      "refund": {
+        "type": "noul",
+        "instructions": "Is the customer asking for a refund?"
+      },
+      "urgency": {
+        "type": "score",
+        "instructions": "How urgent is this request?",
+        "criteria": [
+          "routine",
+          "time-sensitive",
+          "critical"
+        ]
+      }
+    }
+  },
+  "coffee": {
+    "state": {
+      "image": "coffee.png",
+      "text": "Review this tabletop photo."
+    },
+    "questions": {
+      "content": {
+        "type": "choice",
+        "instructions": "Which main object is in the photo?",
+        "criteria": {
+          "cup": "a cup with a drink",
+          "laptop": "a laptop computer"
+        }
+      },
+      "target": {
+        "type": "box",
+        "instructions": "the white cup filled with coffee"
+      }
+    }
+  },
+  "video": {
+    "state": {
+      "video": "moving-square.mp4",
+      "video_audio": false
+    },
+    "questions": {
+      "direction": {
+        "type": "choice",
+        "instructions": "In which direction does the blue square move over the clip?",
+        "criteria": {
+          "right": "from left to right",
+          "left": "from right to left"
+        }
+      }
+    }
+  },
+  "audio": {
+    "state": {
+      "audio": "refund.wav"
+    },
+    "questions": {
+      "route": {
+        "type": "choice",
+        "instructions": "Which team should handle the spoken request?",
+        "criteria": {
+          "billing": "invoice and refund issues",
+          "technical": "software and access issues"
+        }
+      },
+      "refund": {
+        "type": "noul",
+        "instructions": "Does the speaker request a refund?"
+      }
+    }
+  }
+}

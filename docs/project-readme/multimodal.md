@@ -8,12 +8,13 @@ for the HTTP examples.
 
 ```bash
 python -m pip install -e '.[multimodal]'
-python -c 'import torch, laya; print(torch.__version__); print(laya_multimodal.__file__)'
+python -c 'import torch, laya_multimodal; print(torch.__version__); print(laya_multimodal.__file__)'
 ```
 
 The import check prints the PyTorch version and the current checkout's Python package path.
 Start with the CPU exercise, then try Python and HTTP with a real checkpoint.
-[Tutorial home](index.md) · [Supported inputs](../multimodal.md#backbones-and-input-types)
+[Tutorial home](index.md) · [Supported inputs](../multimodal.md#backbones-and-input-types) ·
+[Recorded requests with media and responses](recorded-inference.md)
 
 <a name="cpu-walkthrough"></a>
 

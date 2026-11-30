@@ -10,14 +10,16 @@ waveform input.
 ## Start in the repository root
 
 Install the project and download the published Qwen checkpoint. Run a text decision first, then
-use the same Python agent with an image or a visual video. [English README](https://github.com/2351548518/laya#installation) · [Native inference](multimodal.md)
+use the same Python agent with an image or a visual video. The recorded examples include the
+input files and responses from CPU inference. [English README](https://github.com/2351548518/laya#installation) ·
+[Native inference](multimodal.md) · [Replay recorded examples](project-readme/recorded-inference.md)
 
 ## Read by task
 
 | Goal | Guides |
 | --- | --- |
 | Design a question and interpret probabilities | [Questions and answers](questions-and-answers.md) · [Structured outputs](structured.md) |
-| Localize a referred object in one image | [Single-box grounding](grounding.md) |
+| Localize a referred object and map the coordinates to pixels | [Photo and predicted box](grounding.md) |
 | Select a checkpoint or run a terminal command | [Routing](routing.md) · [CLI and MCP](cli-mcp.md) |
 | Reproduce v6 or train on your own JSONL | [v6 tutorial](project-readme/index.md) · [Fine-tuning](finetune.md) · [Dataset format](multimodal.md#local-jsonl-data-loading) |
 | Compare accuracy, calibration and latency | [Native benchmarks](benchmarks.md) · [Text evaluation](evals.md) |

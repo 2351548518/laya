@@ -8,6 +8,10 @@ images, video and single-box localization. The audio examples use a Gemma checkp
 
 ## Start with one example
 
+Use the published v1 checkpoint to replay text, photo and video requests on CPU before starting
+a training run. The examples include the full responses, a photo with its predicted box and
+the frames sampled from the video. [Recorded inference examples](recorded-inference.md)
+
 | Step | Read | Check as you go |
 | --- | --- | --- |
 | Run both heads on CPU | [CPU walkthrough](multimodal.md#cpu-walkthrough) | Candidate logits `[3, 3]`, boxes `[1, 1, 4]` and reproducible losses |

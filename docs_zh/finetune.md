@@ -6,6 +6,11 @@
 联合配方分两阶段。预热先冻结骨干，训练两个头。LoRA 微调从选中的预热检查点出发，创建
 新的优化器并加上低秩适配器。 [数据格式](multimodal.md#local-jsonl-data-loading) · [v6 维度与目标](project-readme/multimodal-current.md#training)
 
+![记录中的 v6 先预热两个读出头，再用 LoRA 联合微调，最后用分开的决策与单框开发集选模。](../docs/project-readme/assets/training.png)
+
+图中参数来自留存的 v6 运行。下面入门命令的 batch、评测间隔和学习率由
+`configs/head.json` 和 `configs/sft.json` 决定。
+
 <a name="run-the-joint-trainer"></a>
 
 ## 准备数据并运行两个阶段
@@ -18,6 +23,8 @@
 base=models/pretrained/Qwen3.5-4B
 data=multimodal-data/example/native
 run=multimodal-runs/example
+
+hf download Qwen/Qwen3.5-4B --local-dir "$base"
 
 laya-multimodal train --model "$base" --data "$data" --train-split warmup \
   --out "$run/head" --config configs/head.json \
@@ -41,6 +48,22 @@ laya-multimodal train --model "$warmup_checkpoint" --data "$data" \
 <a name="targets-and-losses"></a>
 
 ## 训练目标与损失
+
+咖啡杯样例提供人工标注的单框 JSONL 与原图。对这条记录运行转换器，查看
+`grounding.boxes` 如何变成 `expected.target.box`，以及命名图片如何写入请求。
+[原图、参考框与预测框](grounding.md#training-records)
+
+```bash
+samples=docs/project-readme/assets/recorded-examples
+mkdir -p build
+work=$(mktemp -d build/coffee-label.XXXXXX)
+python scripts/multimodal/prepare_dataset.py --training \
+  --split test="$samples/coffee-label.jsonl" --out "$work/native"
+python -m json.tool "$work/native/test.jsonl"
+```
+
+转换结果通过 `media_files` 把 `request.assets` 的引用连接到本地图片。标注里的
+`confidence` 为 null。几何损失使用人工标注的边界，质量损失使用模型当前预测与人工框的 IoU。
 
 候选顺序为 `continue, inspect` 时，`expected` 硬标签 `"inspect"` 对应 `[0, 1]`。
 `gold[question_id].probabilities` 中的 `{"continue": 0.2, "inspect": 0.8}` 按候选顺序转换为
@@ -74,9 +97,12 @@ Qwen LoRA 配方冻结视觉编码器，更新语言适配器、视觉 merger �
 
 ## 续训与监控
 
-从 `training_report.json` 读取选中的检查点路径，用于导出或最终评测。LoRA 配方结合开发集
-的决策准确率、单框 IoU ≥ 0.5 命中率及保留阈值，用调和平均选模。报告区分选中的检查点和最后
-保存的权重。
+从 `training_report.json` 读取选中的检查点路径，用于导出或最终评测。LoRA 配方先检查
+是否满足性能保留阈值，再计算单框 Acc@IoU≥0.5 和各模态决策准确率等权平均值的调和分数。
+离线报告的 `harmonic_accuracy` 使用按样本统计的总体决策准确率来计算调和分数。
+[评测指标](benchmarks.md)
+
+报告区分选中的检查点和最后保存的权重。
 
 设置 `checkpoint_every` 可保存用于恢复的优化器快照。续训使用 `--resume RUN_DIRECTORY`，
 并保持原有模型、数据、配方、显卡数和确定性设置。快照恢复对应步数的优化器、抽样顺序和 rank

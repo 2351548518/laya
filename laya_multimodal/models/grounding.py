@@ -223,7 +223,7 @@ def validate_box_calibration(value):
 
 
 def box_confidence(logit, calibration=None):
-    """Apply an optional monotonic fit to the predicted single-box quality."""
+    """Return the IoU estimate or a fitted probability of IoU >= 0.5 on positive targets."""
     if calibration is not None:
         logit = logit * calibration["scale"] + calibration["bias"]
     return logit.sigmoid()

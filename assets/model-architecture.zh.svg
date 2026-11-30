@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 624" role="img" aria-labelledby="title description">
+  <title id="title">原生多模态决策模型架构</title>
+  <desc id="description">处理器将状态与问题转为模型输入。多模态基座生成隐藏状态，再根据题型使用候选打分头或单框定位头。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#476580"/>
+    </marker>
+  </defs>
+  <rect width="1160" height="624" rx="20" fill="#f4f7fb"/>
+  <g fill="none" stroke="#476580" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#arrow)">
+    <path d="M300 100v16h280v15"/>
+    <path d="M860 100v16H580v15"/>
+    <path d="M580 214v25"/>
+    <path d="M580 325v16H300v19"/>
+    <path d="M580 325v16h280v19"/>
+    <path d="M300 530v19h280v23"/>
+    <path d="M860 530v19H580v23"/>
+  </g>
+  <g stroke="#a7bed2" stroke-width="1.5" fill="#fff">
+    <rect x="32" y="26" width="536" height="74" rx="12"/>
+    <rect x="592" y="26" width="536" height="74" rx="12"/>
+    <rect x="32" y="132" width="1096" height="82" rx="12"/>
+    <rect x="32" y="240" width="1096" height="85" rx="12" fill="#e3edf9"/>
+    <rect x="32" y="361" width="536" height="169" rx="12" fill="#e9f5f0" stroke="#83b3a2"/>
+    <rect x="592" y="361" width="536" height="169" rx="12" fill="#fcf2e2" stroke="#c9a774"/>
+  </g>
+  <rect x="32" y="574" width="1096" height="37" rx="10" fill="#233f5b"/>
+  <g font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, Noto Sans CJK JP, system-ui, sans-serif" fill="#1d3148">
+    <g font-size="22" font-weight="700">
+      <text x="55" y="58">状态与媒体</text>
+      <text x="615" y="58">问题</text>
+      <text x="580" y="164" text-anchor="middle">提示词与基座处理器</text>
+      <text x="580" y="274" text-anchor="middle">多模态基座 · Qwen3.5 或 Gemma 4</text>
+      <text x="55" y="395">候选打分头</text>
+      <text x="615" y="395">单框定位头</text>
+    </g>
+    <g font-size="18" fill="#36516c">
+      <text x="55" y="82">文本、图片、视频及基座支持的音频</text>
+      <text x="615" y="82">指令、选项或目标描述</text>
+      <text x="580" y="192" text-anchor="middle">Token ID 与掩码 [B, L] · 原生图片、视频或音频输入</text>
+      <text x="580" y="302" text-anchor="middle">联合编码问题与媒体 → 最后一层隐藏状态 [B, L, H]</text>
+      <text x="55" y="425">末尾状态 [B, H] + 候选状态 [B, K, H]</text>
+      <text x="55" y="451">投影到 256 维 → 归一化点积 [B, K]</text>
+      <text x="55" y="477">Softmax 并还原原始选项顺序</text>
+      <text x="615" y="425">最后有效状态 [B, H] → MLP [B, 256]</text>
+      <text x="615" y="451">四个坐标 logit 和一个质量 logit [B, 5]</text>
+      <text x="615" y="477">Sigmoid 与坐标排序</text>
+    </g>
+    <g font-size="18" font-weight="700">
+      <text x="55" y="509" fill="#1d5a4f">choice · noul · score</text>
+      <text x="615" y="509" fill="#80552e">box · 归一化 xyxy 坐标与置信度</text>
+      <text x="580" y="599" text-anchor="middle" fill="#fff">结构化答案 · 生成 0 个 token</text>
+    </g>
+  </g>
+</svg>

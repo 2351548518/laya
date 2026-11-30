@@ -9,14 +9,16 @@ laya-multimodal 在本地对文本和模型支持的图片、视频、音频做 
 ## 从仓库根目录开始
 
 安装项目并下载已发布的 Qwen 检查点。先跑通文本决策，再用同一个 Python Agent 处理图片或
-无音轨的视频画面。 [中文 README](https://github.com/2351548518/laya/blob/main/README_zh.md#安装) · [本地推理](multimodal.md)
+无音轨的视频画面。实测教程附带输入文件和 CPU 推理返回值，可直接复跑。
+[中文 README](https://github.com/2351548518/laya/blob/main/README_zh.md#安装) · [本地推理](multimodal.md) ·
+[复现实测样例](project-readme/recorded-inference.md)
 
 ## 按任务查阅
 
 | 要做什么 | 文档 |
 | --- | --- |
 | 设计题目、读取答案和概率 | [问题与答案](questions-and-answers.md) · [结构化输出](structured.md) |
-| 在图片中定位一个目标 | [单框定位](grounding.md) |
+| 定位图中目标并把归一化框换算成像素 | [输入照片和预测框](grounding.md) |
 | 选择检查点或使用终端命令 | [路由](routing.md) · [CLI 与 MCP](cli-mcp.md) |
 | 复现 v6 或用自己的 JSONL 训练 | [v6 教程](project-readme/index.md) · [微调](finetune.md) · [数据格式](multimodal.md#local-jsonl-data-loading) |
 | 比较准确率、校准和延迟 | [原生评测](benchmarks.md) · [文本评测](evals.md) |

@@ -33,15 +33,18 @@ creating the environment to choose a different PyTorch wheel index. Use
 ## Python
 
 Install the client with `python -m pip install ./sdk/python` in the application environment.
+The Python and TypeScript examples use the bundled photo. Run them from the repository root.
+[See the input and predicted box](grounding.md#prediction-contract)
 
 ```python
 from pathlib import Path
 from laya_client import LayaClient
 
 client = LayaClient(base_url="http://127.0.0.1:8000")
+photo = Path("docs/project-readme/assets/recorded-examples/coffee.png")
 prediction = client.predict_multimodal(
-    {"target": {"type": "box", "instructions": "the red cup"}},
-    image=Path("scene.jpg").read_bytes(),
+    {"target": {"type": "box", "instructions": "the white cup filled with coffee"}},
+    image=photo.read_bytes(),
     state="Current tabletop",
 )
 target = prediction["answers"]["target"]
@@ -58,9 +61,10 @@ import { readFile } from "node:fs/promises";
 import { Laya } from "laya-client";
 
 const client = new Laya({ baseURL: "http://127.0.0.1:8000" });
+const file = "docs/project-readme/assets/recorded-examples/coffee.png";
 const prediction = await client.predictMultimodal(
-  { image: await readFile("scene.jpg") },
-  { target: { type: "box", instructions: "the red cup" } },
+  { image: await readFile(file) },
+  { target: { type: "box", instructions: "the white cup filled with coffee" } },
   { state: "Current tabletop" },
 );
 console.log(prediction.answers.target.box, prediction.answers.target.confidence);
@@ -78,10 +82,10 @@ serve a trained Gemma 4 E2B checkpoint and send audio file bytes. Video decoding
 The server caps the complete JSON body at 2 MiB, including the base64 overhead. Use short clips
 for this endpoint or use the in-process Python API for larger local files.
 
-The endpoint accepts `choice`, `noul`, `score`, and `box` questions. An image box answer contains
-normalized `left`, `top`, `right`, and `bottom` coordinates. Its `confidence` estimates overlap
-with the target. `usage.forward_passes` counts the backbone calls for this request.
-[Single-box grounding](grounding.md)
+The endpoint accepts `choice`, `noul`, `score`, and `box` questions. A Box question needs an
+image and returns normalized `left`, `top`, `right`, and `bottom` coordinates. The
+checkpoint determines whether its `confidence` is raw or calibrated. `usage.forward_passes`
+counts the backbone calls for this request. [Single-box confidence](grounding.md#prediction-contract)
 
 For pure text, use the SDK's `predict` or `predictBatch`/`predict_batch` on the text endpoints.
 For in-process text and media inference with the same native checkpoint, use
@@ -97,25 +101,25 @@ Use `predict_image_assets` in Python or `predictImageAssets` in TypeScript when 
 references one or more named images in the state, instructions or criteria. Both methods
 attach `TypeSafe-Danger-Zone-Images: true` and return named answers with token counts.
 Each PNG or JPEG must measure between 280 and 1,568 pixels on each side.
+Continue using the `client` and photo path from the examples above.
 
 ```python
 import base64
-from pathlib import Path
 
-scene = base64.b64encode(Path("scene.jpg").read_bytes()).decode("ascii")
+scene = base64.b64encode(photo.read_bytes()).decode("ascii")
 prediction = client.predict_image_assets(
-    ["scene-photo", "Current tabletop"],
-    {"target": {"type": "box", "instructions": "Locate the red cup."}},
-    {"scene-photo": {"type": "image", "format": "jpeg", "data_base64": scene}},
+    {"photo": "coffee-ref"},
+    {"target": {"type": "box", "instructions": "the white cup filled with coffee"}},
+    {"coffee-ref": {"type": "image", "format": "png", "data_base64": scene}},
 )
 ```
 
 ```ts
-const scene = (await readFile("scene.jpg")).toString("base64");
+const scene = (await readFile(file)).toString("base64");
 const result = await client.predictImageAssets(
-  ["scene-photo", "Current tabletop"],
-  { target: { type: "box", instructions: "Locate the red cup." } },
-  { "scene-photo": { type: "image", format: "jpeg", data_base64: scene } },
+  { photo: "coffee-ref" },
+  { target: { type: "box", instructions: "the white cup filled with coffee" } },
+  { "coffee-ref": { type: "image", format: "png", data_base64: scene } },
 );
 ```
 
@@ -124,21 +128,22 @@ A Box answer can carry null confidence when the server omits localization qualit
 
 ## HTTP without an SDK
 
-Send a JSON object to `POST /v1/multimodal`. Put the base64-encoded file bytes in the media
-field's `base64` property.
-
-```json
-{
-  "image": {"base64": "<base64 of scene.jpg>"},
-  "questions": {"target": {"type": "box", "instructions": "the red cup"}}
-}
-```
-
-Save the filled request as `request.json` and submit it with your HTTP client.
+Send a JSON object to `POST /v1/multimodal`. The command reads the bundled PNG and encodes
+its bytes directly into `image.base64`.
 
 ```sh
-curl -fsS http://127.0.0.1:8000/v1/multimodal \
-  -H 'Content-Type: application/json' --data-binary @request.json
+python - <<'PY' | curl -fsS http://127.0.0.1:8000/v1/multimodal \
+  -H 'Content-Type: application/json' --data-binary @-
+import base64
+import json
+from pathlib import Path
+
+photo = Path("docs/project-readme/assets/recorded-examples/coffee.png")
+print(json.dumps({
+    "image": {"base64": base64.b64encode(photo.read_bytes()).decode("ascii")},
+    "questions": {"target": {"type": "box", "instructions": "the white cup filled with coffee"}},
+}))
+PY
 ```
 
 Send `Authorization: Bearer …` when server authentication is configured. For a text decision

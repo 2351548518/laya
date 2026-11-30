@@ -7,6 +7,9 @@ The v6 snapshot supplies three rows for each populated modality and output-type 
 for local media. The source and record ID identify each original row. Audio examples come
 from the Gemma training split.
 
+The `expected` and `gold` fields below are dataset targets. For paired files and predictions,
+see the [recorded CPU inference examples](recorded-inference.md).
+
 ## Find an input and answer type
 
 | Input | Question types | What to inspect |

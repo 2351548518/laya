@@ -10,37 +10,81 @@ The starter recipes use the compact `single-v1` head for one referred object.
 
 ## Prediction contract
 
-Load a checkpoint trained with single-box supervision.
+Load a checkpoint trained with single-box supervision. This example uses the published
+Qwen3.5-4B v1 and the bundled 600 × 400 photo. The `target` instruction refers to the cup
+filled with coffee. The cyan frame is drawn from the actual Python response below.
+[Download the checkpoint](multimodal-release.md) · [Original PNG](project-readme/assets/recorded-examples/coffee.png)
+
+| Input photo | Native prediction |
+| --- | --- |
+| ![Coffee cup on a saucer, 600 by 400 pixels.](project-readme/assets/recorded-examples/coffee.png) | ![The same photo with the model's predicted cyan box around the cup.](project-readme/assets/recorded-examples/coffee-box.png) |
+
+Run from the repository root. The stored request contains both `content` and `target`
+questions, so this command uses the same prompts as the captured run.
 
 ```python
+import json
+from pathlib import Path
+
 from laya_multimodal import MultimodalAgent
 
-agent = MultimodalAgent("multimodal-runs/example/final", device="cuda")
-result = agent.predict(
-    image="scene.jpg",
-    questions={"target": {"type": "box", "instructions": "the red mug"}},
-)
+samples = Path("docs/project-readme/assets/recorded-examples")
+case = json.loads((samples / "requests.json").read_text(encoding="utf-8"))["coffee"]
+state = {**case["state"], "image": str(samples / case["state"]["image"])}
+agent = MultimodalAgent("models/jev-multimodal-qwen3.5-4b", device="cpu")
+result = agent.predict(state, case["questions"])
 target = result["answers"]["target"]
-print(target["box"], target["confidence"])
+print(json.dumps(target, indent=2))
 ```
 
-A box question takes `type` and `instructions`. The answer has `left`, `top`, `right` and
-`bottom` coordinates in `[0, 1]`, with positive width and height. Multiply horizontal coordinates
-by the image width and vertical coordinates by the height for pixel positions. The answer's
-`confidence` is a localization quality score in `[0, 1]`. Higher values indicate higher confidence.
+The recorded `target` answer was
 
-The raw score estimates the intersection over union (IoU) of the predicted and target boxes.
-With a fitted Box calibration, it estimates the probability that IoU reaches 0.5 on images
-with a labelled target. [Box calibration](multimodal.md#calibration-and-evaluation)
+```json
+{
+  "type": "box",
+  "box": {
+    "left": 0.28996288776397705,
+    "top": 0.05097738280892372,
+    "right": 0.7005718350410461,
+    "bottom": 0.7678744792938232
+  },
+  "confidence": 0.8757568001747131
+}
+```
+
+A native box question takes one image, `type` and `instructions`. For a video, select an image
+frame first. `left`, `top`, `right` and `bottom` lie in `[0, 1]` and describe a positive-area box
+relative to the original image. The top-left corner is the pixel origin. Multiply horizontal
+coordinates by 600 and vertical ones by 400 to reproduce the figure.
+
+| Corner | Pixel calculation | Approximate pixels |
+| --- | --- | --- |
+| Top left | `(left × 600, top × 400)` | `(174, 20)` |
+| Bottom right | `(right × 600, bottom × 400)` | `(420, 307)` |
+
+The raw `confidence` is an estimate of intersection over union (IoU) with the target. With
+a fitted Box calibration, this field estimates the probability that IoU reaches 0.5 on images
+with a labelled target. [Box calibration](multimodal.md#calibration-and-evaluation) ·
+[All captured answers](project-readme/assets/recorded-examples/responses.json)
 
 Each box question uses one backbone pass and returns zero generated tokens.
 
 ## Training records
 
-A positive grounding row pairs one box question with one normalized `xyxy` target.
+A positive grounding row pairs one Box question with one normalized `xyxy` target. The
+tutorial's manually drawn reference encloses the visible cup and handle using pixel edges
+`[172, 18, 412, 310]`. The stored label normalizes those four edges. This row keeps the same
+original photo and prompt. [Runnable JSONL file](project-readme/assets/recorded-examples/coffee-label.jsonl)
 
 ```json
-{"id":"mug-1","group":"image-1","state":{"image":"images/scene.jpg"},"questions":{"target":{"type":"box","instructions":"the red mug"}},"grounding":{"task":"single","boxes":[[0.15,0.2,0.65,0.8]]}}
+{
+  "id": "docs-coffee-box",
+  "group": "docs-coffee-photo",
+  "source": "scikit-image/coffee",
+  "state": {"image": "coffee.png", "text": "Review this tabletop photo."},
+  "questions": {"target": {"type": "box", "instructions": "the white cup filled with coffee"}},
+  "grounding": {"task": "single", "boxes": [[0.2866666666666667, 0.045, 0.6866666666666666, 0.775]]}
+}
 ```
 
 Keep images and source groups separate across training, development, calibration and test data.
@@ -61,5 +105,9 @@ across modalities.
 ## Evaluation and scope
 
 For positive single-box examples, the local evaluator reports mean IoU and accuracy at
-IoU ≥ 0.5 and ≥ 0.75. Report the source split, input budget, backbone and annotation
+IoU ≥ 0.5 and ≥ 0.75. The prediction above has IoU about 0.942 against the manual tutorial
+reference and meets both thresholds. The IoU is measured from the two boxes. The predicted
+confidence is the separate value reported by the model.
+
+Report the source split, input budget, backbone and annotation
 conversion alongside these metrics when comparing with other implementations. [Native benchmarks](benchmarks.md)

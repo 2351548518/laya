@@ -17,12 +17,12 @@ answer tokens.
 | `choice` | The selected candidate and a probability distribution over the options |
 | `noul` | The probability that the condition is true |
 | `score` | The probability distribution over ordered levels and its expected level index |
-| `box` | One image box with normalized `left`, `top`, `right` and `bottom` coordinates and an IoU quality estimate |
+| `box` | One image box with normalized `left`, `top`, `right` and `bottom` coordinates and localization confidence |
 
 | Backbone | Supported inputs | Checkpoint |
 | --- | --- | --- |
-| Qwen3.5-4B | Text, images and visual video frames | [Merged native v1](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) · [Quantized GGUF](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF) |
-| Gemma 4 E2B | Text, images, waveform audio and video with optional audio | Train the decision heads on a local backbone |
+| Qwen3.5-4B | Text, images and video frames without audio | [Merged native v1](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) · [v1 GGUF](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF) |
+| Gemma 4 E2B | Text, images, waveform audio and video with optional audio | Use a local Gemma 4 checkpoint with trained heads |
 
 ## Installation
 
@@ -44,67 +44,52 @@ Pass `--skip-models` to use an existing checkpoint. [Host setup](LOCAL_SETUP.md)
 ## Directory structure
 
 ```text
-laya_multimodal/
-    __init__.py, cli.py         Python exports and terminal command
-    train.py, serve.py          Joint training and HTTP service
-    data.py                     Native JSONL, supervision and batch collation
-    models/                     Backbones, media processing, decision readouts and Box heads
-    decisions/                  Question schemas, routing, confidence and System One
-    training/                   Losses, LoRA, distributed updates, snapshots and logging
-    evaluation/                 Native metrics, agreement, shortlist, tournament and regression gates
-    integrations/               Framework adapters and tool selection
-        shared/                 Request options, decision responses and adapter errors
-    mcp/                        MCP server and decision tools
-configs/                       Serving, head warmup and LoRA configurations
-scripts/multimodal/             Data preparation, evaluation, calibration and export
-benchmarks/, verify/            Latency reports and native checkpoint smoke checks
-research/                       Evaluation fixtures, audit code and historical results
-sdk/python/, sdk/typescript/     HTTP clients
-examples/, notebooks/            Local inference examples and training walkthroughs
-tests/                          Runtime, training, packaging and API regression tests
-docs/, docs_zh/, assets/         English and Chinese guides, diagrams and project artwork
-Dockerfile, compose*.yaml       CPU, NVIDIA CUDA and DGX Spark deployment
-setup_laya.sh, start.bat        Host setup and Windows service launcher
+laya-multimodal/
+├── laya_multimodal/          Python package
+│   ├── models/               Native inference, media processing and readout heads
+│   ├── decisions/            Question schemas, routing and System One request validation
+│   ├── data.py               JSONL loading, supervision and batch collation
+│   ├── train.py, training/   Joint training loop, losses, snapshots and reporting
+│   ├── evaluation/           Prediction metrics and regression gates
+│   ├── cli.py, serve.py      Command line and HTTP entry points
+│   └── integrations/, mcp/   Framework adapters and MCP tools
+├── configs/                  Head warmup, LoRA and service configuration
+├── scripts/multimodal/        Dataset conversion, evaluation, calibration and export
+├── benchmarks/, verify/      Latency benchmarks and checkpoint smoke checks
+├── research/                 Evaluation fixtures and experiment records
+├── sdk/                      Python and TypeScript HTTP clients
+├── examples/, notebooks/    Runnable predictions and walkthroughs
+├── docs/, docs_zh/, assets/   English and Chinese guides and diagrams
+├── docker/, compose*.yaml    Container deployment and platform overrides
+└── tests/                    Runtime, API, training and packaging checks
 ```
 
-Ordinary Python module names start with a lowercase letter and use `snake_case`.
-Each framework has its own adapter module. Shared adapter code lives in `integrations/shared/`,
-and public classes are exported from `laya_multimodal.integrations`.
-
-`decisions/calibration.py` fits reusable probability calibrators.
-`models/modality_calibration.py` fits per-modality temperatures and ordinal calibration.
-`evaluation/native_metrics.py` collects and scores native checkpoint decisions.
-
-Local weights go in `models/`, prepared data in `multimodal-data/`, and training checkpoints
-and reports in `multimodal-runs/`. Use `_local/` for temporary experiments. Git ignores these
-directories.
+The checkout stores local weights in `models/`, prepared datasets in `multimodal-data/`,
+checkpoints and reports in `multimodal-runs/`, and temporary experiments in `_local/`.
+Git ignores these top-level directories.
 
 ## Model architecture
 
-```mermaid
-flowchart LR
-    Input["State and native media"] --> Processor["Backbone processor"]
-    Question["Instructions and candidates"] --> Processor
-    Processor --> Backbone["Qwen3.5 or Gemma 4"]
-    Backbone --> Hidden["Hidden states [B, L, H]"]
-    Hidden --> Decision["Candidate scoring [B, K]"]
-    Hidden --> Grounding["Single-box readout [B, 5]"]
-    Decision --> Typed["choice / noul / score"]
-    Grounding --> Box["Normalized box and quality"]
-```
+![A state and question enter the multimodal backbone. Its hidden states feed either the candidate scorer or the single-box head.](assets/model-architecture.en.svg)
 
-1. The backbone processor turns the request into text tokens and supported image, video or audio
-   features. The backbone contextualizes the question and its inputs together.
-2. The candidate scorer uses the final decision state as a query and gathers candidate states at
-   their prompt positions. Two 256-dimensional projections and a scaled normalized dot product
-   yield one logit per candidate. The decoder restores the original option order before returning
-   probabilities. For `score`, the reported value is the expected level index.
-3. The grounding head reads the final valid state and predicts four coordinates and a quality logit.
-   Coordinates are ordered and normalized to the image. The quality score estimates target overlap.
+The published v1 Qwen3.5-4B checkpoint and the v6 run both use the v2 candidate prompt,
+the candidate scorer and the `single-v1` box head. A question selects one head. `B` is the batch
+size, `L` the processed sequence length, `H` the backbone width (2,560 for Qwen3.5-4B), and
+`K` the candidate count.
 
-Here `B` is batch size, `L` is sequence length, `H` is backbone hidden width and `K` is candidate
-count. Qwen3.5-4B uses `H = 2560`. Each question is scored directly from the backbone activations.
-[Architecture with tensor dimensions](docs/project-readme/assets/architecture.en.svg) · [Model and loss walkthrough](docs/project-readme/multimodal-current.md)
+1. `MultimodalAgent` renders each question and runs the backbone processor. Qwen3.5 uses video
+   frames without audio. A trained Gemma 4 checkpoint can also process waveforms. [Input preparation](laya_multimodal/models/multimodal.py)
+2. `CandidateScorer` compares the final token state with the states at option markers. Two
+   256-dimensional projections and a scaled normalized dot product yield one logit per candidate.
+   Decoding restores the original option order. A `score` is the expected zero-based level index.
+   [Candidate readout](laya_multimodal/models/readout.py)
+3. `GroundingHead` reads the last valid state for one image. It orders four normalized coordinates
+   and returns a localization confidence. The raw confidence estimates IoU. A fitted Box
+   calibration estimates the probability of IoU ≥ 0.5 on positive targets.
+   [Box readout](laya_multimodal/models/grounding.py) · [Confidence semantics](docs/grounding.md#prediction-contract)
+
+The detailed v6 diagram shows how image patches and video frames enter the language backbone.
+[Tensor dimensions and worked losses](docs/project-readme/multimodal-current.md#architecture)
 
 ## Local inference
 
@@ -173,7 +158,8 @@ file's directory.
 {"id":"cup-1","state":{"image":"scene.jpg"},"questions":{"target":{"type":"box","instructions":"the red cup"}},"grounding":{"task":"single","boxes":[[0.2,0.3,0.7,0.8]]}}
 ```
 
-Convert those rows into the training, head warmup, development and held-out test files.
+Convert those rows into a new output directory for training, head warmup, development and
+held-out test files.
 Put localization examples in `dev` and decision examples in `decision_dev`.
 The `train`, `warmup` and `test` files can include both.
 
@@ -185,8 +171,10 @@ python scripts/multimodal/prepare_dataset.py --training \
   --split test=path/to/test.jsonl --out "$data"
 ```
 
-The prepared rows use the System One `request` envelope. The text example becomes the record below.
-The image example uses a named image under `request.assets` and a path under `media_files`.
+The prepared rows use a System One `request` envelope with supervision alongside it.
+The converter's default `"model":"multimodal"` labels local records. For HTTP calls, use the
+deployed alias such as `jev-mm-latest`. Image rows bind named assets under `request.assets`
+and resolve their local files through `media_files`.
 
 ```json
 {"id":"billing-1","request":{"model":"multimodal","state":"I was charged twice.","questions":{"team":{"type":"choice","instructions":"Which team should handle this request?","criteria":{"billing":"invoices and refunds","support":"product help"}}}},"expected":{"team":"billing"}}
@@ -204,15 +192,17 @@ For Qwen, the starter LoRA recipe updates language adapters, the visual merger a
 while the visual encoder stays frozen. The joint objective combines supervised decision losses
 with coordinate L1, GIoU and box quality losses.
 
-The following example uses four available NVIDIA GPUs, an original local Qwen backbone and the
-splits prepared above. Set `CUDA_VISIBLE_DEVICES` to the four GPUs you want to use. The starter
-recipes use a global batch of 64 records, with separate budgets for the context length and padded
-microbatch. Each stage writes the selected checkpoint path to `training_report.json`.
+The following example uses four available NVIDIA GPUs and the splits prepared above. Select the
+four GPUs with `CUDA_VISIBLE_DEVICES`. Download the original Qwen backbone once. The starter recipes
+use a global batch of 64 records, with separate budgets for single-request context and padded
+microbatches. Each stage writes the selected checkpoint path to `training_report.json`.
 
 ```bash
 base=models/pretrained/Qwen3.5-4B
 data=multimodal-data/example/native
 run=multimodal-runs/example
+
+hf download Qwen/Qwen3.5-4B --local-dir "$base"
 
 torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
   --model "$base" --data "$data" --train-split warmup --out "$run/head" \
@@ -253,6 +243,9 @@ Decision reports include accuracy by modality and question type, NLL, Brier and 
 decisions also report error across levels. Localization reports include mean IoU and accuracy
 at IoU ≥ 0.5. Compare checkpoints on identical labelled rows and input budgets. Fit probability
 calibration on separate calibration data before running the final test.
+The offline report's `harmonic_accuracy` combines overall decision accuracy with single-box
+Acc@IoU≥0.5. The SFT recipe's checkpoint selection uses modality-macro decision accuracy,
+giving each input modality equal weight.
 [Evaluation protocol and release metrics](BENCHMARKS.md) · [Text evaluation and baseline comparison](docs/evals.md)
 
 Use the latency benchmark to record the first call, median and P95 on fixed requests. Use the
@@ -300,9 +293,10 @@ curl -fsS http://127.0.0.1:8000/v1/systemone \
 | `POST /v1/route` | Inspect checkpoint routing |
 | `GET /health` | Check service liveness |
 
-Use `jev-mm-latest` to select the default checkpoint. Set `LAYA_SERVE_CONFIG=configs/serve.json`
-and point its Qwen and Gemma entries to your checkpoints to serve both. Named images use the
-System One asset format and image header. Set `LAYA_API_KEY` to require bearer authentication.
+Use `jev-mm-latest` to select the default checkpoint. TypeSafe clients can also use
+`jev-latest`. To serve several checkpoints, set `LAYA_SERVE_CONFIG=configs/serve.json` and
+set the model paths in that file. Named images use the System One asset format and
+`TypeSafe-Danger-Zone-Images: true`. Set `LAYA_API_KEY` to require bearer authentication.
 The Python and TypeScript SDKs handle request encoding and response validation.
 Install `.[multimodal,mcp]` and run `laya-multimodal-mcp-server` for an MCP client.
 On Windows, `start.bat` launches the native HTTP service.

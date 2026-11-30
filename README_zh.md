@@ -16,12 +16,12 @@ laya-multimodal 是一个本地 System 1 决策引擎，可用于请求路由、
 | `choice` | 选中的候选项及各候选项的概率 |
 | `noul` | 条件成立的概率 |
 | `score` | 有序等级上的概率分布和等级索引的期望值 |
-| `box` | 一个图像框，包含归一化的 `left`、`top`、`right`、`bottom` 坐标和 IoU 质量估计 |
+| `box` | 一个图像框，包含归一化的 `left`、`top`、`right`、`bottom` 坐标和定位置信度 |
 
 | 基座 | 支持的输入 | 检查点 |
 | --- | --- | --- |
-| Qwen3.5-4B | 文本、图片、视频画面 | [合并后的原生 v1](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) · [GGUF 量化版](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF) |
-| Gemma 4 E2B | 文本、图片、音频波形和可带音轨的视频 | 在本地基座上训练决策头 |
+| Qwen3.5-4B | 文本、图片、视频画面 | [合并后的原生 v1](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) · [v1 GGUF](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF) |
+| Gemma 4 E2B | 文本、图片、音频波形和可带音轨的视频 | 使用已训练头部的本地 Gemma 4 检查点 |
 
 ## 安装
 
@@ -42,63 +42,49 @@ Python 导入名为 `laya_multimodal`，终端命令为 `laya-multimodal`，包�
 ## 目录结构
 
 ```text
-laya_multimodal/
-    __init__.py, cli.py         Python 导出与终端命令
-    train.py, serve.py          联合训练与 HTTP 服务
-    data.py                     原生 JSONL、标签和批次拼接
-    models/                     基座、媒体处理、决策读出和单框定位
-    decisions/                  题型、路由、置信度和 System One
-    training/                   损失、LoRA、跨卡更新、快照与日志
-    evaluation/                 原生指标、一致性、候选评测和回归门槛
-    integrations/               框架适配与工具选择
-        shared/                 公用的请求参数、决策响应与异常
-    mcp/                        MCP 服务与决策工具
-configs/                       服务、头部预热和 LoRA 配置
-scripts/multimodal/             数据准备、评测、校准和模型导出
-benchmarks/, verify/            延迟基准和原生检查点冒烟测试
-research/                       评测样例、审计代码和历史结果
-sdk/python/, sdk/typescript/     HTTP 客户端
-examples/, notebooks/            本地推理示例和训练演示
-tests/                          运行时、训练、打包和 API 回归测试
-docs/, docs_zh/, assets/         中英文指南、架构图和项目图片
-Dockerfile, compose*.yaml       CPU、NVIDIA CUDA 和 DGX Spark 部署
-setup_laya.sh, start.bat        本机安装和 Windows 服务启动脚本
+laya-multimodal/
+├── laya_multimodal/          Python 软件包
+│   ├── models/               原生推理、媒体处理与模型头部
+│   ├── decisions/            问题定义、路由和 System One 请求校验
+│   ├── data.py               JSONL 加载、监督标签与批次拼接
+│   ├── train.py, training/   联合训练循环、损失、快照与日志
+│   ├── evaluation/           预测指标与回归检查
+│   ├── cli.py, serve.py      命令行与 HTTP 入口
+│   └── integrations/, mcp/   框架适配和 MCP 工具
+├── configs/                  头部预热、LoRA 和服务配置
+├── scripts/multimodal/        数据转换、评测、校准与模型导出
+├── benchmarks/, verify/      延迟基准与检查点冒烟测试
+├── research/                 评测样例与实验记录
+├── sdk/                      Python 和 TypeScript HTTP 客户端
+├── examples/, notebooks/    可运行的推理示例与教程
+├── docs/, docs_zh/, assets/   中英文指南与架构图
+├── docker/, compose*.yaml    容器部署及平台配置
+└── tests/                    运行时、API、训练和打包检查
 ```
 
-普通 Python 模块以小写字母开头，采用 `snake_case`。各框架使用独立的适配文件，共用代码放在
-`integrations/shared/`。公开类从 `laya_multimodal.integrations` 导入。
-
-`decisions/calibration.py` 提供通用概率校准。
-`models/modality_calibration.py` 拟合各模态的温度及序数校准。
-`evaluation/native_metrics.py` 收集原生检查点的决策并计算指标。
-
-本地权重放在 `models/`，准备好的数据放在 `multimodal-data/`，训练检查点和报告放在
-`multimodal-runs/`，临时实验放在 `_local/`。这些目录都在 Git 忽略范围内。
+根目录下的 `models/` 存放本地权重，`multimodal-data/` 存放处理后的数据，
+`multimodal-runs/` 存放检查点和训练报告，`_local/` 存放临时实验。
+Git 忽略这四个本地目录。
 
 ## 模型架构
 
-```mermaid
-flowchart LR
-    Input["状态和原生媒体"] --> Processor["基座处理器"]
-    Question["问题指令和候选项"] --> Processor
-    Processor --> Backbone["Qwen3.5 或 Gemma 4"]
-    Backbone --> Hidden["隐藏状态 [B, L, H]"]
-    Hidden --> Decision["候选打分 [B, K]"]
-    Hidden --> Grounding["单框预测 [B, 5]"]
-    Decision --> Typed["choice / noul / score"]
-    Grounding --> Box["归一化坐标和质量分"]
-```
+![状态和问题进入同一个多模态基座，按题型由候选打分头或单框定位头读取隐藏状态。](assets/model-architecture.zh.svg)
 
-1. 基座处理器将请求转换成文本 token 和模型支持的图片、视频或音频特征。基座联合编码输入与问题。
-2. 候选打分头以最后一个决策状态作查询，并从提示中每个候选标记的位置取出对应状态。通过两路
-   256 维投影和带缩放的归一化点积，得到每个候选的 logit。解码时恢复原选项顺序，再返回概率。
-   `score` 返回等级索引的期望值。
-3. 定位头读取最后一个有效状态，预测四个坐标和一个质量 logit。坐标排序后归一化到图像，质量分
-   用来估计预测框与目标框的重合程度。
+发布的 Qwen3.5-4B v1 与 v6 训练均使用 v2 候选提示、候选打分头和 `single-v1`
+单框定位头。每道题选择其中一个头部。`B` 是批量大小，`L` 是处理后的序列长度，
+`H` 是基座隐藏维度（Qwen3.5-4B 为 2,560），`K` 是候选数量。
 
-`B` 为批量大小，`L` 为序列长度，`H` 为基座隐藏维度，`K` 为候选数量。Qwen3.5-4B 的
-`H = 2560`。每道题直接从基座的隐藏状态得到分数。
-[含张量维度的架构图](docs/project-readme/assets/architecture.svg) · [模型和损失详解](docs_zh/project-readme/multimodal-current.md)
+1. `MultimodalAgent` 渲染问题并运行基座处理器。Qwen3.5 读取视频画面，具备音频能力且
+   已训练的 Gemma 4 检查点也能处理音频波形。 [输入处理](laya_multimodal/models/multimodal.py)
+2. `CandidateScorer` 比较末尾 token 状态与选项标记处的状态。两路 256 维投影和带缩放的
+   归一化点积为每个候选生成一个 logit。解码后回到原始选项顺序，`score` 使用从零开始的等级索引
+   计算期望值。 [候选打分](laya_multimodal/models/readout.py)
+3. `GroundingHead` 从单张图像请求的最后有效状态预测四个归一化坐标和定位置信度。原始置信度
+   估计 IoU。已拟合 Box 校准时，置信度表示有标注目标的样本达到 IoU ≥ 0.5 的概率。
+   [单框读出](laya_multimodal/models/grounding.py) · [置信度含义](docs_zh/grounding.md#prediction-contract)
+
+v6 详细图展示了图像 patch 与视频帧如何进入语言基座。
+[张量维度和损失示例](docs_zh/project-readme/multimodal-current.md#architecture)
 
 ## 本地推理
 
@@ -164,7 +150,7 @@ laya-multimodal --multimodal models/jev-multimodal-qwen3.5-4b \
 {"id":"cup-1","state":{"image":"scene.jpg"},"questions":{"target":{"type":"box","instructions":"the red cup"}},"grounding":{"task":"single","boxes":[[0.2,0.3,0.7,0.8]]}}
 ```
 
-将已标注样本转换为训练、头部预热、开发和最终测试分片。`dev` 存定位样本，
+将已标注样本转换到新目录，生成训练、头部预热、开发和最终测试分片。`dev` 存定位样本，
 `decision_dev` 存决策样本。`train`、`warmup` 和 `test` 可以同时包含两类样本。
 
 ```bash
@@ -175,8 +161,10 @@ python scripts/multimodal/prepare_dataset.py --training \
   --split test=path/to/test.jsonl --out "$data"
 ```
 
-转换后的记录使用 System One `request` 结构。下面是文本样本的转换结果。图片样本在
-`request.assets` 中绑定命名图片，在 `media_files` 中记录本地路径。
+转换后的记录使用 System One `request` 结构，监督标签放在同一行的外层。
+转换器默认用 `"model":"multimodal"` 标记本地记录，发 HTTP 请求时使用已部署的别名，
+例如 `jev-mm-latest`。图片通过 `request.assets` 绑定命名资产，并由 `media_files`
+解析本地路径。
 
 ```json
 {"id":"billing-1","request":{"model":"multimodal","state":"I was charged twice.","questions":{"team":{"type":"choice","instructions":"Which team should handle this request?","criteria":{"billing":"invoices and refunds","support":"product help"}}}},"expected":{"team":"billing"}}
@@ -191,14 +179,16 @@ Qwen 的视频训练行指定 `video_audio: false`，使用画面作为输入。
 重新建立优化器和 LoRA 适配器。Qwen 的示例配置更新语言适配器、视觉 merger 和两个头部，
 视觉编码器保持冻结。联合目标包括决策监督损失、框坐标 L1 损失、GIoU 损失和质量损失。
 
-以下示例使用四张空闲 NVIDIA 显卡、原始本地 Qwen 基座和上一步的数据。通过
-`CUDA_VISIBLE_DEVICES` 指定要使用的四张卡。示例配置的全局 batch 为 64 条，单条输入的
-上下文预算与补齐后的微批预算分别配置。每个阶段会把选中的检查点路径写入 `training_report.json`。
+以下示例使用四张空闲 NVIDIA 显卡和上一步的数据。通过 `CUDA_VISIBLE_DEVICES`
+选择四张卡，首次使用时下载原始 Qwen 基座。示例配置的全局 batch 为 64 条，单条输入的
+上下文预算与补齐后的微批预算分别配置。每个阶段把选中的检查点路径写入 `training_report.json`。
 
 ```bash
 base=models/pretrained/Qwen3.5-4B
 data=multimodal-data/example/native
 run=multimodal-runs/example
+
+hf download Qwen/Qwen3.5-4B --local-dir "$base"
 
 torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
   --model "$base" --data "$data" --train-split warmup --out "$run/head" \
@@ -235,7 +225,9 @@ python scripts/multimodal/evaluate.py --model "$checkpoint" \
 
 决策报告包括按输入模态和题型的准确率、NLL、Brier 和 ECE，评分题还报告等级误差。
 定位报告包括平均 IoU 和 IoU ≥ 0.5 的命中率。比较检查点时使用相同标注样本和输入预算，
-概率校准在独立校准数据上完成。[评测口径与发布指标](BENCHMARKS.md) · [文本评测和基线比较](docs_zh/evals.md)
+概率校准在独立校准数据上完成。离线报告的 `harmonic_accuracy` 对总体决策准确率与
+单框 Acc@IoU≥0.5 取调和平均，SFT 选模则先按模态等权平均决策准确率，再计算调和分数。
+[评测口径与发布指标](BENCHMARKS.md) · [文本评测和基线比较](docs_zh/evals.md)
 
 延迟基准在固定请求集上记录首次调用延迟、中位数和 P95。冒烟测试核对本地检查点的答案格式和
 token 统计。[延迟基准命令](benchmarks/README.md) · [冒烟测试](verify/README.md)
@@ -281,8 +273,10 @@ curl -fsS http://127.0.0.1:8000/v1/systemone \
 | `POST /v1/route` | 查看检查点路由 |
 | `GET /health` | 检查服务存活状态 |
 
-用 `jev-mm-latest` 选择默认检查点。配置 `LAYA_SERVE_CONFIG=configs/serve.json` 并填入本地检查点路径后，
-可以按名称调用 Qwen 和 Gemma。命名图片使用 System One 资产格式和对应请求头。设置 `LAYA_API_KEY` 可启用 Bearer 认证。
+用 `jev-mm-latest` 选择默认检查点，TypeSafe 客户端也可使用 `jev-latest`。
+同时部署多个检查点时，设置 `LAYA_SERVE_CONFIG=configs/serve.json` 并在文件中填入各模型路径。
+命名图片使用 System One 资产格式及 `TypeSafe-Danger-Zone-Images: true` 请求头。
+设置 `LAYA_API_KEY` 可启用 Bearer 认证。
 Python 和 TypeScript SDK 提供请求编码和响应校验。
 如需接入 MCP，安装 `.[multimodal,mcp]` 并运行 `laya-multimodal-mcp-server`。
 Windows 可用 `start.bat` 启动同一 HTTP 服务。

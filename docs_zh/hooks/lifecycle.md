@@ -6,7 +6,7 @@
 
 ## Agent.predict_batch
 
-`predict_batch` 是原生预测的实现。单条 `predict` 和 `system_one` 以一个状态调用它。
+`MultimodalAgent` 的 `predict` 和 `system_one` 都用一条状态调用 `predict_batch`。
 
 ```
 predict_batch(states, questions, batch_size=..., hooks=..., ...)
@@ -26,10 +26,10 @@ predict_batch(states, questions, batch_size=..., hooks=..., ...)
   │    ├─ if ctx.results is not None:  ◄─────────┘      │  cache hit
   │    │      skip tokenization and forward             │
   │    ├─ else:                                         │
-  │    │      validate states is a list                 │
-  │    │      for each batch chunk:                     │
-  │    │        _encode_state ─► collate ─► _forward    │
-  │    │      _decode_answers                           │
+  │    │      validate questions                        │
+  │    │      prepare prompts and media                 │
+  │    │      run the candidate or Box readout          │
+  │    │      decode typed answers in input order       │
   │    │      ctx.results = [...]                       │
   │    │                                                │
   │    └─ (any failure here) ──► except BaseException:  │
@@ -40,15 +40,18 @@ predict_batch(states, questions, batch_size=..., hooks=..., ...)
   │   finally:                                          │
   │     ctx.elapsed_ms = now - ctx.started_at           │
   │     if ctx.results is not None:                     │
-  │         ctx.usage = aggregate_usage(...)            │
   │         apply_confidence_gate(..., min_confidence)  │
+  │         ctx.usage = aggregate_usage(...)            │
   │     on_predict_end ─────────────────────────────────┘
   │
   └─ return ctx.results
 ```
 
 开始、错误和结束使用同一个 `ctx` 与 `run_id`。没有结果的失败使 `ctx.usage` 为 `None`。
-成功的空批次返回空列表及归零的用量。
+成功的空批次返回空列表及归零的用量。批量大小大于 1 时，符合条件的 Qwen 文本请求可以共享一次前向。
+[原生批处理](../multimodal.md#router-and-http)
+
+<a name="agent-system-one"></a>
 
 ## Agent.system_one / predict
 

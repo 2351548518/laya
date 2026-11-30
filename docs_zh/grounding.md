@@ -10,26 +10,58 @@
 
 ## 推理格式
 
-加载经过单框监督训练的检查点。
+这里使用已发布的 Qwen3.5-4B v1，以及随仓库提供的 600 × 400 照片。`target` 题根据
+描述定位盛着咖啡的杯子。右图的青色框直接用下面 Python 实测响应的坐标绘制。
+[下载检查点](multimodal-release.md) · [原始 PNG](../docs/project-readme/assets/recorded-examples/coffee.png)
+
+| 原始输入 | 原生预测 |
+| --- | --- |
+| ![600 × 400 的咖啡杯照片。](../docs/project-readme/assets/recorded-examples/coffee.png) | ![原图上叠加了模型预测的青色咖啡杯定位框。](../docs/project-readme/assets/recorded-examples/coffee-box.png) |
+
+从仓库根目录执行。这里读取保存的 `content` 和 `target` 两道题，复用实测请求的完整提示。
 
 ```python
+import json
+from pathlib import Path
+
 from laya_multimodal import MultimodalAgent
 
-agent = MultimodalAgent("multimodal-runs/example/final", device="cuda")
-result = agent.predict(
-    image="scene.jpg",
-    questions={"target": {"type": "box", "instructions": "the red mug"}},
-)
+samples = Path("docs/project-readme/assets/recorded-examples")
+case = json.loads((samples / "requests.json").read_text(encoding="utf-8"))["coffee"]
+state = {**case["state"], "image": str(samples / case["state"]["image"])}
+agent = MultimodalAgent("models/jev-multimodal-qwen3.5-4b", device="cpu")
+result = agent.predict(state, case["questions"])
 target = result["answers"]["target"]
-print(target["box"], target["confidence"])
+print(json.dumps(target, indent=2))
 ```
 
-每道定位题包含 `type` 和 `instructions`。答案的 `left`、`top`、`right` 和 `bottom` 都在
-`[0, 1]` 范围内，框的宽高为正。横坐标乘原图宽度，纵坐标乘原图高度，可得到像素位置。
-`confidence` 是 `[0, 1]` 范围内的定位置信度，越大表示模型越有把握。
+本次实测的 `target` 答案如下。
+
+```json
+{
+  "type": "box",
+  "box": {
+    "left": 0.28996288776397705,
+    "top": 0.05097738280892372,
+    "right": 0.7005718350410461,
+    "bottom": 0.7678744792938232
+  },
+  "confidence": 0.8757568001747131
+}
+```
+
+原生定位题传入一张图像，以及 `type` 和 `instructions`。定位视频中的物体时先选取一帧图像。
+`left`、`top`、`right` 和 `bottom` 全部归一化到原图的 `[0, 1]` 范围，框的宽高为正。
+原图左上角为坐标原点，横坐标乘宽 600，纵坐标乘高 400 即可复现图中的位置。
+
+| 角点 | 像素换算 | 约等于 |
+| --- | --- | --- |
+| 左上 | `(left × 600, top × 400)` | `(174, 20)` |
+| 右下 | `(right × 600, bottom × 400)` | `(420, 307)` |
 
 原始分数估计预测框与标注框的交并比（IoU）。应用 Box 校准后，该字段估计图像有标注目标时
-IoU 达到 0.5 的概率。[Box 校准](multimodal.md#calibration-and-evaluation)
+IoU 达到 0.5 的概率。 [Box 校准](multimodal.md#calibration-and-evaluation) ·
+[全部实测响应](../docs/project-readme/assets/recorded-examples/responses.json)
 
 每道定位题执行一次骨干前向，生成 token 数为零。
 
@@ -37,10 +69,19 @@ IoU 达到 0.5 的概率。[Box 校准](multimodal.md#calibration-and-evaluation
 
 ## 训练记录
 
-单框正例把一道题与一个归一化的 `xyxy` 目标配对。
+单框正例把一道题与一个归一化的 `xyxy` 目标配对。教程为杯体和杯把单独画了人工参考框，
+像素边界为 `[172, 18, 412, 310]`。训练行使用同一原图和提示，并把这四条边换算到归一化坐标。
+[可直接读取的 JSONL](../docs/project-readme/assets/recorded-examples/coffee-label.jsonl)
 
 ```json
-{"id":"mug-1","group":"image-1","state":{"image":"images/scene.jpg"},"questions":{"target":{"type":"box","instructions":"the red mug"}},"grounding":{"task":"single","boxes":[[0.15,0.2,0.65,0.8]]}}
+{
+  "id": "docs-coffee-box",
+  "group": "docs-coffee-photo",
+  "source": "scikit-image/coffee",
+  "state": {"image": "coffee.png", "text": "Review this tabletop photo."},
+  "questions": {"target": {"type": "box", "instructions": "the white cup filled with coffee"}},
+  "grounding": {"task": "single", "boxes": [[0.2866666666666667, 0.045, 0.6866666666666666, 0.775]]}
+}
 ```
 
 媒体路径可用绝对路径。相对路径从该 JSONL 文件的目录解析。按图片及来源分组划分训练、开发、
@@ -56,5 +97,8 @@ IoU 达到 0.5 的概率。[Box 校准](multimodal.md#calibration-and-evaluation
 
 ## 评测口径
 
-对单框正例报告平均 IoU，以及 IoU ≥ 0.5 和 ≥ 0.75 的命中率。比较不同实现时，记录数据分片、输入预算、
-基座与标注转换。 [原生评测](benchmarks.md)
+对单框正例报告平均 IoU，以及 IoU ≥ 0.5 和 ≥ 0.75 的命中率。图中的预测框与人工参考框的
+实测 IoU 约为 0.942，因此在两个阈值下都命中。IoU 由两框的几何重叠计算，模型另外返回
+`confidence` 作为定位质量估计。
+
+比较不同实现时，记录数据分片、输入预算、基座与标注转换。 [原生评测](benchmarks.md)

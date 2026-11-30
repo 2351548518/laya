@@ -210,11 +210,33 @@ curl -s localhost:8000/v1/systemone -H 'content-type: application/json' -d '{
 `frames[1].photo`。指令还可引用一张视觉示例图。搜索图不明确时返回错误，可以补充路径。
 响应包含 0 到 1 的四条边坐标和定位质量。
 
+下面上传随仓库提供的咖啡照片。`state.photo` 的字符串 `coffee-ref` 指向同名资产，
+资产的 `part` 指定 multipart 的 `photo` 文件字段。
+[请求 JSON](../docs/project-readme/assets/recorded-examples/systemone-box-request.json) ·
+[原图与原生预测](grounding.md#prediction-contract)
+
 ```bash
+samples=docs/project-readme/assets/recorded-examples
 curl -fsS http://127.0.0.1:8000/v1/systemone \
   -H 'TypeSafe-Danger-Zone-Images: true' \
-  -F 'request={"model":"jev-mm-latest","state":{"photo":"scene-ref"},"assets":{"scene-ref":{"type":"image","part":"scene"}},"questions":{"target":{"type":"box","instructions":"Locate the red mug."}}};type=application/json' \
-  -F 'scene=@scene.jpg;type=image/jpeg'
+  -F "request=<$samples/systemone-box-request.json;type=application/json" \
+  -F "photo=@$samples/coffee.png;type=image/png"
+```
+
+实测 HTTP 请求处理了 269 个输入 token，生成 token 数为零。这个结构化状态只包含一道 Box 题，
+下面是响应的 `answers.target`。
+
+```json
+{
+  "type": "box",
+  "box": {
+    "left": 0.2833353281021118,
+    "top": 0.05103161931037903,
+    "right": 0.7077599167823792,
+    "bottom": 0.6876010894775391
+  },
+  "confidence": 0.8567110896110535
+}
 ```
 
 JSON 上传使用 `format` 和 `data_base64`。multipart 上传含 `part` 时，优先使用它指定的文件。
@@ -226,45 +248,60 @@ JSON 上传使用 `format` 和 `data_base64`。multipart 上传含 `part` 时，
 
 ### 响应
 
-单条请求返回 `model`、`answers` 和 `usage`。下面是在 Qwen 部署中使用 `jev-mm-latest`
-处理账单文本的示例。
+单条请求返回 `model`、`answers` 和 `usage`。下面是把 `jev-mm-latest` 指向
+`jev-mm-qwen-4b` 时实测的账单文本响应。
+[原始账单输入](../docs/project-readme/assets/recorded-examples/requests.json) ·
+[完整 HTTP 实测响应](../docs/project-readme/assets/recorded-examples/responses.json)
+
+在仓库根目录取出 `billing` 样例，加上服务模型别名，即可发送相同的输入。
+
+```bash
+python - <<'PY' | curl -fsS http://127.0.0.1:8000/v1/systemone \
+  -H 'Content-Type: application/json' --data-binary @-
+import json
+from pathlib import Path
+
+samples = Path("docs/project-readme/assets/recorded-examples/requests.json")
+case = json.loads(samples.read_text(encoding="utf-8"))["billing"]
+print(json.dumps({"model": "jev-mm-latest", **case}))
+PY
+```
 
 ```json
 {
   "model": "jev-mm-qwen-4b",
   "answers": {
-    "department": {
+    "route": {
       "type": "choice",
       "choice": "billing",
-      "confidence": 0.9967,
+      "confidence": 0.9996,
       "probabilities": {
-        "billing": 0.9978,
-        "technical": 0.0018,
-        "sales": 0.0004
+        "billing": 0.9998,
+        "technical": 0.0002
       }
     },
     "urgency": {
       "type": "score",
-      "score": 0.9502,
-      "confidence": 0.5125,
+      "score": 0.6437999999999999,
+      "confidence": 0.0343,
       "probabilities": {
-        "0": 0.1874,
-        "1": 0.675,
-        "2": 0.1376
+        "0": 0.511,
+        "1": 0.3342,
+        "2": 0.1548
       },
       "legend": {
-        "0": "not urgent",
-        "1": "needs attention soon",
-        "2": "critical deadline or blocking issue"
+        "0": "routine",
+        "1": "time-sensitive",
+        "2": "critical"
       }
     },
-    "refund_requested": {
+    "refund": {
       "type": "noul",
-      "noul": 0.998
+      "noul": 0.9976
     }
   },
   "usage": {
-    "input_tokens": 286,
+    "input_tokens": 255,
     "output_tokens": 0
   }
 }

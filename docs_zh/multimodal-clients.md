@@ -32,6 +32,9 @@ $env:LAYA_MULTIMODAL_MODEL = "$PWD\models\jev-multimodal-qwen3.5-4b"
 
 ## Python
 
+Python 和 TypeScript 示例从仓库根目录运行，使用附件中的咖啡照片。
+[查看照片与预测框](grounding.md#prediction-contract)
+
 在应用的环境中运行 `python -m pip install ./sdk/python`。
 
 ```python
@@ -39,9 +42,10 @@ from pathlib import Path
 from laya_client import LayaClient
 
 client = LayaClient(base_url="http://127.0.0.1:8000")
+photo = Path("docs/project-readme/assets/recorded-examples/coffee.png")
 prediction = client.predict_multimodal(
-    {"target": {"type": "box", "instructions": "the red cup"}},
-    image=Path("scene.jpg").read_bytes(),
+    {"target": {"type": "box", "instructions": "the white cup filled with coffee"}},
+    image=photo.read_bytes(),
     state="Current tabletop",
 )
 target = prediction["answers"]["target"]
@@ -57,9 +61,10 @@ import { readFile } from "node:fs/promises";
 import { Laya } from "laya-client";
 
 const client = new Laya({ baseURL: "http://127.0.0.1:8000" });
+const file = "docs/project-readme/assets/recorded-examples/coffee.png";
 const prediction = await client.predictMultimodal(
-  { image: await readFile("scene.jpg") },
-  { target: { type: "box", instructions: "the red cup" } },
+  { image: await readFile(file) },
+  { target: { type: "box", instructions: "the white cup filled with coffee" } },
   { state: "Current tabletop" },
 );
 console.log(prediction.answers.target.box, prediction.answers.target.confidence);
@@ -73,10 +78,11 @@ SDK 会把媒体字节编码成 base64。浏览器 `File` 可用 `new Uint8Array
 文件字节。服务器用 `ffmpeg` 解码视频，有 `ffprobe` 时优先用它读取元数据。整个 JSON 请求体上限为 2 MiB，
 包含 base64 开销。较大的本地文件可以用进程内的 Python 接口。
 
-接口支持 `choice`、`noul`、`score` 与 `box`。单框返回归一化的 `left`、`top`、`right`、
-`bottom`，`confidence` 估计与目标框的重合度。`usage.forward_passes` 记录实际前向次数。
+接口支持 `choice`、`noul`、`score` 与 `box`。Box 题需要图像，返回归一化的
+`left`、`top`、`right`、`bottom`。`confidence` 是否经过校准取决于检查点。
+`usage.forward_passes` 记录实际前向次数。
 纯文本可调用 SDK 的 `predict` 或 `predictBatch`／`predict_batch`。
-[单框定位](grounding.md) · [进程内推理](multimodal.md#local-prediction)
+[单框置信度](grounding.md#prediction-contract) · [进程内推理](multimodal.md#local-prediction)
 
 <a name="system-one-image-assets"></a>
 
@@ -88,25 +94,25 @@ Python 指定 `model="jev-mm-latest"`，TypeScript 传入 `{ model: 'jev-mm-late
 在状态、题目指令或选项说明中引用命名图片时，使用 Python 的 `predict_image_assets` 或
 TypeScript 的 `predictImageAssets`。两者都会附上 `TypeSafe-Danger-Zone-Images: true`，
 并返回按题目 ID 索引的答案与 token 计数。PNG 或 JPEG 的每条边需在 280 到 1,568 像素之间。
+沿用上面的 `client` 和照片路径。
 
 ```python
 import base64
-from pathlib import Path
 
-scene = base64.b64encode(Path("scene.jpg").read_bytes()).decode("ascii")
+scene = base64.b64encode(photo.read_bytes()).decode("ascii")
 prediction = client.predict_image_assets(
-    ["scene-photo", "Current tabletop"],
-    {"target": {"type": "box", "instructions": "Locate the red cup."}},
-    {"scene-photo": {"type": "image", "format": "jpeg", "data_base64": scene}},
+    {"photo": "coffee-ref"},
+    {"target": {"type": "box", "instructions": "the white cup filled with coffee"}},
+    {"coffee-ref": {"type": "image", "format": "png", "data_base64": scene}},
 )
 ```
 
 ```ts
-const scene = (await readFile("scene.jpg")).toString("base64");
+const scene = (await readFile(file)).toString("base64");
 const result = await client.predictImageAssets(
-  ["scene-photo", "Current tabletop"],
-  { target: { type: "box", instructions: "Locate the red cup." } },
-  { "scene-photo": { type: "image", format: "jpeg", data_base64: scene } },
+  { photo: "coffee-ref" },
+  { target: { type: "box", instructions: "the white cup filled with coffee" } },
+  { "coffee-ref": { type: "image", format: "png", data_base64: scene } },
 );
 ```
 
@@ -117,20 +123,22 @@ const result = await client.predictImageAssets(
 
 ## 直接发送 HTTP 请求
 
-向 `POST /v1/multimodal` 发送 JSON 对象，把 base64 文件字节填到相应媒体字段的 `base64`。
-
-```json
-{
-  "image": {"base64": "<base64 of scene.jpg>"},
-  "questions": {"target": {"type": "box", "instructions": "the red cup"}}
-}
-```
-
-将填好的 JSON 保存为 `request.json` 后发送。
+向 `POST /v1/multimodal` 发送 JSON 对象。下面从仓库根目录读取随附 PNG，直接将文件字节
+编码到 `image.base64`。 [查看输入和实测框](grounding.md#prediction-contract)
 
 ```sh
-curl -fsS http://127.0.0.1:8000/v1/multimodal \
-  -H 'Content-Type: application/json' --data-binary @request.json
+python - <<'PY' | curl -fsS http://127.0.0.1:8000/v1/multimodal \
+  -H 'Content-Type: application/json' --data-binary @-
+import base64
+import json
+from pathlib import Path
+
+photo = Path("docs/project-readme/assets/recorded-examples/coffee.png")
+print(json.dumps({
+    "image": {"base64": base64.b64encode(photo.read_bytes()).decode("ascii")},
+    "questions": {"target": {"type": "box", "instructions": "the white cup filled with coffee"}},
+}))
+PY
 ```
 
 启用认证时带上 `Authorization: Bearer …`。文本决策向 `POST /v1/systemone` 发送 `state`

@@ -281,7 +281,7 @@ def decision_retained(current, baseline, margin):
 
 
 def checkpoint_score(metrics, selection_metric="joint"):
-    """Score the available geometric tasks and optionally blend in macro decision accuracy."""
+    """Score development geometry and give each decision modality equal weight when combined."""
     geometric = []
     if metrics.get('single_n', 1):
         geometric.append(metrics['acc_iou50'])

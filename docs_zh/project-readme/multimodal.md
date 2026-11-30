@@ -6,10 +6,11 @@
 
 ```bash
 python -m pip install -e '.[multimodal]'
-python -c 'import torch, laya; print(torch.__version__); print(laya_multimodal.__file__)'
+python -c 'import torch, laya_multimodal; print(torch.__version__); print(laya_multimodal.__file__)'
 ```
 
 第二条命令应打印 PyTorch 版本和当前仓库的 `laya_multimodal/__init__.py` 路径。首次阅读可以依次完成 CPU 演示、Python 推理和 HTTP 调用，理解数据格式后再展开四卡训练。 [教程首页](index.md) · [基座支持矩阵](../multimodal.md#backbones-and-input-types)
+[可复跑的媒体与响应样例](recorded-inference.md)
 
 <a name="cpu-walkthrough"></a>
 

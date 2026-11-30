@@ -1,0 +1,1 @@
+{"id": "docs-coffee-box", "group": "docs-coffee-photo", "source": "scikit-image/coffee", "state": {"image": "coffee.png", "text": "Review this tabletop photo."}, "questions": {"target": {"type": "box", "instructions": "the white cup filled with coffee"}}, "grounding": {"task": "single", "boxes": [[0.2866666666666667, 0.045, 0.6866666666666666, 0.775]]}}

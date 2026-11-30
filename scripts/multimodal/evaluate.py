@@ -13,6 +13,7 @@ from laya_multimodal.evaluation.native_metrics import collect_records, metrics
 
 
 def harmonic_accuracy(decisions, grounding):
+    """Combine overall decision accuracy across examples with single-box Acc@IoU >= 0.5."""
     if not decisions or not grounding or not decisions['overall']['n'] or not grounding['single_n']:
         return None
     accuracy, box_accuracy = decisions['overall']['accuracy'], grounding['acc_iou50']

@@ -279,11 +279,32 @@ path in backticks, such as `frames[1].photo`. You can also reference an image in
 explicit target. The response gives `left`, `top`, `right` and `bottom` in `[0, 1]`
 and a confidence from the checkpoint's localization quality readout.
 
+The following request attaches the bundled coffee photo. The string `coffee-ref` in
+`state.photo` resolves to `assets["coffee-ref"]`, whose `part` points to the multipart field
+`photo`. [Request JSON](project-readme/assets/recorded-examples/systemone-box-request.json) ·
+[Photo and native prediction](grounding.md#prediction-contract)
+
 ```bash
+samples=docs/project-readme/assets/recorded-examples
 curl -fsS http://127.0.0.1:8000/v1/systemone \
   -H 'TypeSafe-Danger-Zone-Images: true' \
-  -F 'request={"model":"jev-mm-latest","state":{"photo":"scene-ref"},"assets":{"scene-ref":{"type":"image","part":"scene"}},"questions":{"target":{"type":"box","instructions":"Locate the red mug."}}};type=application/json' \
-  -F 'scene=@scene.jpg;type=image/jpeg'
+  -F "request=<$samples/systemone-box-request.json;type=application/json" \
+  -F "photo=@$samples/coffee.png;type=image/png"
+```
+
+The recorded HTTP response has 269 input tokens, zero output tokens and this `answers.target`
+object. The structured HTTP state uses one Box question.
+```json
+{
+  "type": "box",
+  "box": {
+    "left": 0.2833353281021118,
+    "top": 0.05103161931037903,
+    "right": 0.7077599167823792,
+    "bottom": 0.6876010894775391
+  },
+  "confidence": 0.8567110896110535
+}
 ```
 
 For JSON uploads, give the asset `format` and `data_base64`. In a multipart upload, `part`
@@ -297,45 +318,60 @@ request. [SDK examples](multimodal-clients.md#system-one-image-assets)
 
 ### Response
 
-The single-request response has `model`, `answers` and `usage`. This example
-uses the bundled billing request with `model` set to `jev-mm-latest` on the Qwen deployment.
+The single-request response has `model`, `answers` and `usage`. This response was recorded
+from the billing case with `model` set to `jev-mm-latest` on a deployment named `jev-mm-qwen-4b`.
+[Exact billing input](project-readme/assets/recorded-examples/requests.json) ·
+[Full HTTP captures](project-readme/assets/recorded-examples/responses.json)
+
+To send the same input from the checkout root, select the `billing` case and add the served alias.
+
+```bash
+python - <<'PY' | curl -fsS http://127.0.0.1:8000/v1/systemone \
+  -H 'Content-Type: application/json' --data-binary @-
+import json
+from pathlib import Path
+
+samples = Path("docs/project-readme/assets/recorded-examples/requests.json")
+case = json.loads(samples.read_text(encoding="utf-8"))["billing"]
+print(json.dumps({"model": "jev-mm-latest", **case}))
+PY
+```
 
 ```json
 {
   "model": "jev-mm-qwen-4b",
   "answers": {
-    "department": {
+    "route": {
       "type": "choice",
       "choice": "billing",
-      "confidence": 0.9967,
+      "confidence": 0.9996,
       "probabilities": {
-        "billing": 0.9978,
-        "technical": 0.0018,
-        "sales": 0.0004
+        "billing": 0.9998,
+        "technical": 0.0002
       }
     },
     "urgency": {
       "type": "score",
-      "score": 0.9502,
-      "confidence": 0.5125,
+      "score": 0.6437999999999999,
+      "confidence": 0.0343,
       "probabilities": {
-        "0": 0.1874,
-        "1": 0.675,
-        "2": 0.1376
+        "0": 0.511,
+        "1": 0.3342,
+        "2": 0.1548
       },
       "legend": {
-        "0": "not urgent",
-        "1": "needs attention soon",
-        "2": "critical deadline or blocking issue"
+        "0": "routine",
+        "1": "time-sensitive",
+        "2": "critical"
       }
     },
-    "refund_requested": {
+    "refund": {
       "type": "noul",
-      "noul": 0.998
+      "noul": 0.9976
     }
   },
   "usage": {
-    "input_tokens": 286,
+    "input_tokens": 255,
     "output_tokens": 0
   }
 }
