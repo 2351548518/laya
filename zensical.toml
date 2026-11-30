@@ -3,6 +3,7 @@
 
 [project]
 site_name = "laya-multimodal"
+site_url = "https://2351548518.github.io/laya/"
 site_description = "Local System 1 decisions for text and native media"
 repo_url = "https://github.com/2351548518/laya"
 repo_name = "2351548518/laya"

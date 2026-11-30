@@ -48,17 +48,15 @@ jobs:
           fi
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        if: github.event_name != 'pull_request'
+        if: github.repository == '2351548518/laya' && github.ref == 'refs/heads/main'
         with:
           path: site
 
   deploy:
     name: docs (deploy)
     needs: build
-    # Only the canonical repository has Pages configured. A fork would try to create a deployment
-    # it is not allowed to (404) and go red on every push to main; the strict build above still
-    # runs there, so the docs are checked everywhere and published in one place.
-    if: github.event_name != 'pull_request' && github.repository == 'NandhaKishorM/laya'
+    # Build in pull requests and forks. Publish only from this repository's main branch.
+    if: github.repository == '2351548518/laya' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

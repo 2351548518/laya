@@ -10,7 +10,7 @@ answer tokens.
 
 [Install](#installation) · [Directory structure](#directory-structure) · [Model architecture](#model-architecture) · [Inference](#local-inference) · [Training](#training) · [Evaluation and tests](#evaluation-and-tests) · [Deployment](#deployment)
 
-[Documentation](docs/index.md)
+[Online documentation](https://2351548518.github.io/laya/) · [Documentation source](docs/index.md)
 
 | Output | What it returns |
 | --- | --- |
