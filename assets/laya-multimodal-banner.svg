@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1536 512" width="1536" height="512"
      role="img" aria-labelledby="title description">
   <title id="title">laya-multimodal</title>
-  <desc id="description">Colored paths connect text, image, video and audio inputs to a mint decision diamond with a check mark.</desc>
+  <desc id="description">Local System 1 decisions from text, image, video and audio. Four colored inputs converge on a checked decision node.</desc>
   <defs>
     <linearGradient id="background" x2="1" y2="1">
       <stop stop-color="#14233c"/>
@@ -27,29 +27,38 @@
 
   <rect width="1536" height="512" rx="32" fill="url(#background)"/>
   <rect width="1536" height="512" rx="32" fill="url(#grid)"/>
-  <ellipse cx="1120" cy="256" rx="380" ry="250" fill="url(#halo)"/>
+  <ellipse cx="1324" cy="256" rx="212" ry="244" fill="url(#halo)"/>
   <rect x="1" y="1" width="1534" height="510" rx="31" fill="none" stroke="#334760" stroke-width="2"/>
 
-  <g fill="none" stroke="#a0f7e4" stroke-width="2">
-    <circle cx="1120" cy="256" r="173" stroke-opacity=".13"/>
-    <circle cx="1120" cy="256" r="141" stroke-opacity=".31"/>
-    <path d="M1186.5 96.2a173 173 0 0 1 92.6 93.4M1053.5 415.8a173 173 0 0 1-92.6-93.4"
+  <g font-family="Inter, Arial, Liberation Sans, sans-serif">
+    <text x="96" y="228" fill="#f3f7ff" font-size="80" font-weight="700" letter-spacing="-2">laya-multimodal</text>
+    <text x="96" y="296" fill="#d5e3f6" font-size="46">Local System 1 decisions</text>
+    <text x="96" y="350" fill="#90a7c6" font-size="39"><tspan fill="#7bd8ff">Text</tspan> ·
+      <tspan fill="#c0acff">Image</tspan> · <tspan fill="#ffc282">Video</tspan> · <tspan fill="#60dbc0">Audio</tspan></text>
+  </g>
+
+  <g transform="translate(1324 256) scale(.75)" fill="none" stroke="#a0f7e4" stroke-width="2">
+    <circle r="173" stroke-opacity=".13"/>
+    <circle r="141" stroke-opacity=".31"/>
+    <path d="M66.5-159.8a173 173 0 0 1 92.6 93.4M-66.5 159.8a173 173 0 0 1-92.6-93.4"
           stroke-opacity=".48" stroke-linecap="round"/>
   </g>
 
   <g fill="none" stroke-width="5" stroke-linecap="round">
-    <path d="M460 96h250c170 0 165 135 345 131" stroke="#7bd8ff"/>
-    <path d="M460 202h295c128 0 177 38 300 42" stroke="#c0acff"/>
-    <path d="M460 310h295c128 0 177-38 300-42" stroke="#ffc282"/>
-    <path d="M460 416h250c170 0 165-135 345-131" stroke="#60dbc0"/>
+    <path d="M1057 100h26c89 0 92 126 202 130" stroke="#7bd8ff"/>
+    <path d="M1057 204h35c80 0 110 38 193 41" stroke="#c0acff"/>
+    <path d="M1057 308h35c80 0 110-38 193-41" stroke="#ffc282"/>
+    <path d="M1057 412h26c89 0 92-126 202-130" stroke="#60dbc0"/>
   </g>
-  <circle cx="482" cy="96" r="9" fill="#7bd8ff" stroke="#122039" stroke-width="3"/>
-  <circle cx="482" cy="202" r="9" fill="#c0acff" stroke="#122039" stroke-width="3"/>
-  <circle cx="482" cy="310" r="9" fill="#ffc282" stroke="#122039" stroke-width="3"/>
-  <circle cx="482" cy="416" r="9" fill="#60dbc0" stroke="#122039" stroke-width="3"/>
+  <g stroke="#122039" stroke-width="3">
+    <circle cx="1078" cy="100" r="8" fill="#7bd8ff"/>
+    <circle cx="1078" cy="204" r="8" fill="#c0acff"/>
+    <circle cx="1078" cy="308" r="8" fill="#ffc282"/>
+    <circle cx="1078" cy="412" r="8" fill="#60dbc0"/>
+  </g>
 
   <!-- Text -->
-  <g transform="translate(184 56)">
+  <g transform="translate(836 68) scale(.8)">
     <rect width="276" height="80" rx="18" fill="url(#input)" stroke="#7bd8ff" stroke-opacity=".43" stroke-width="2"/>
     <rect x="14" y="12" width="56" height="56" rx="12" fill="#7bd8ff" fill-opacity=".13"/>
     <g fill="none" stroke="#7bd8ff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
@@ -59,7 +68,7 @@
   </g>
 
   <!-- Image -->
-  <g transform="translate(184 162)">
+  <g transform="translate(836 172) scale(.8)">
     <rect width="276" height="80" rx="18" fill="url(#input)" stroke="#c0acff" stroke-opacity=".43" stroke-width="2"/>
     <rect x="14" y="12" width="56" height="56" rx="12" fill="#c0acff" fill-opacity=".13"/>
     <rect x="26" y="27" width="32" height="25" rx="4" fill="none" stroke="#c0acff" stroke-width="3.5"/>
@@ -73,7 +82,7 @@
   </g>
 
   <!-- Video -->
-  <g transform="translate(184 270)">
+  <g transform="translate(836 276) scale(.8)">
     <rect width="276" height="80" rx="18" fill="url(#input)" stroke="#ffc282" stroke-opacity=".43" stroke-width="2"/>
     <rect x="14" y="12" width="56" height="56" rx="12" fill="#ffc282" fill-opacity=".13"/>
     <path d="m35 27 21 13-21 13z" fill="#ffc282" stroke="#ffc282" stroke-width="3" stroke-linejoin="round"/>
@@ -88,7 +97,7 @@
   </g>
 
   <!-- Audio -->
-  <g transform="translate(184 376)">
+  <g transform="translate(836 380) scale(.8)">
     <rect width="276" height="80" rx="18" fill="url(#input)" stroke="#60dbc0" stroke-opacity=".43" stroke-width="2"/>
     <rect x="14" y="12" width="56" height="56" rx="12" fill="#60dbc0" fill-opacity=".13"/>
     <g fill="none" stroke="#60dbc0" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
@@ -98,11 +107,13 @@
     </g>
   </g>
 
-  <g transform="rotate(45 1120 256)">
-    <rect x="1036" y="172" width="168" height="168" rx="35" fill="#a0f7e4" fill-opacity=".12"
-          stroke="#a0f7e4" stroke-opacity=".43" stroke-width="2"/>
-    <rect x="1050" y="186" width="140" height="140" rx="28" fill="url(#decision)" stroke="#c6fff0" stroke-width="2"/>
+  <g transform="translate(1324 256) scale(.75)">
+    <g transform="rotate(45)">
+      <rect x="-84" y="-84" width="168" height="168" rx="35" fill="#a0f7e4" fill-opacity=".12"
+            stroke="#a0f7e4" stroke-opacity=".43" stroke-width="2"/>
+      <rect x="-70" y="-70" width="140" height="140" rx="28" fill="url(#decision)" stroke="#c6fff0" stroke-width="2"/>
+    </g>
+    <path d="m-38 0 26 26 50-50" fill="none" stroke="#143045" stroke-width="19"
+          stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <path d="m1082 256 26 26 50-50" fill="none" stroke="#143045" stroke-width="19"
-        stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

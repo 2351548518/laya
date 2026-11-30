@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-<img src="assets/laya-multimodal-banner.svg" alt="文本、图片、视频和音频四路输入汇入带对勾的决策节点" width="100%">
+<img src="assets/laya-multimodal-banner.svg" alt="laya-multimodal 读取文本、图片、视频和音频，作出本地 System 1 决策" width="100%">
 
 laya-multimodal 是一个本地 System 1 决策引擎，可用于请求路由、动作选择、条件判断、等级评分和单目标定位。
 模型读取文本和原生媒体，直接返回结构化决策，生成的答案 token 数为零。
