@@ -12,6 +12,7 @@ copyright = "Apache 2.0. Developed by Convai Innovations."
 # Navigation is in docs/.nav.yml and docs_zh/.nav.yml. scripts/docs_site.py stages the site sources.
 
 [project.theme]
+custom_dir = "scripts/docs_templates"
 logo = "assets/laya-multimodal-mark.svg"
 favicon = "assets/laya-multimodal-mark.svg"
 features = [
