@@ -2225,6 +2225,7 @@
       "question_id": "decision"
     }
   ],
+  "gemma_train_sha256": "78b5421932b07f92f7305af10dce5e399ff099cb41c95be4d756f578ef7c3706",
   "gemma_audio": [
     {
       "id": "audio-jev:rlcd-ami-ES2013b-0132ddccdc9d1770deea-next_speaker",
@@ -2234,7 +2235,9 @@
       "parquet": "data/train/train-00036.parquet",
       "row_group": 2,
       "row_in_group": 1666,
-      "question_id": "decision"
+      "question_id": "decision",
+      "line_number": 908931,
+      "byte_offset": 4541704669
     },
     {
       "id": "audiomcq-v5:7abdbf61f5d1f1bfaef98a4c5b8c987ede18284744d8b092afa336c07183d341",
@@ -2244,7 +2247,9 @@
       "parquet": "data/train/train-00053.parquet",
       "row_group": 9,
       "row_in_group": 1249,
-      "question_id": "decision"
+      "question_id": "decision",
+      "line_number": 1349346,
+      "byte_offset": 6738104240
     },
     {
       "id": "speech-commands:0d6d7360:off:0d6d7360_nohash_4.wav",
@@ -2254,7 +2259,9 @@
       "parquet": "data/train/train-00021.parquet",
       "row_group": 5,
       "row_in_group": 1242,
-      "question_id": "decision"
+      "question_id": "decision",
+      "line_number": 538331,
+      "byte_offset": 2691452329
     },
     {
       "id": "audio-jev:rlcd-ami-ES2015b-f39a6b8f7c50a0593837-speech_activity",
@@ -2264,7 +2271,9 @@
       "parquet": "data/train/train-00009.parquet",
       "row_group": 2,
       "row_in_group": 963,
-      "question_id": "decision"
+      "question_id": "decision",
+      "line_number": 230852,
+      "byte_offset": 1150826905
     },
     {
       "id": "fsd50k:395407:dominant:/m/01j3sz",
@@ -2274,7 +2283,9 @@
       "parquet": "data/train/train-00012.parquet",
       "row_group": 7,
       "row_in_group": 808,
-      "question_id": "decision"
+      "question_id": "decision",
+      "line_number": 316201,
+      "byte_offset": 1580150445
     },
     {
       "id": "speech-commands:98170b49:dog:98170b49_nohash_0.wav",
@@ -2284,7 +2295,9 @@
       "parquet": "data/train/train-00031.parquet",
       "row_group": 1,
       "row_in_group": 1211,
-      "question_id": "decision"
+      "question_id": "decision",
+      "line_number": 780988,
+      "byte_offset": 3903456270
     },
     {
       "id": "audio-jev:rlcd-ami-ES2008b-9c095476614c0c1f288b-speaker_count",
@@ -2294,7 +2307,9 @@
       "parquet": "data/train/train-00049.parquet",
       "row_group": 7,
       "row_in_group": 733,
-      "question_id": "decision"
+      "question_id": "decision",
+      "line_number": 1244382,
+      "byte_offset": 6217590900
     },
     {
       "id": "meld:dia10_utt1:sentiment",
@@ -2304,7 +2319,9 @@
       "parquet": "data/train/train-00025.parquet",
       "row_group": 6,
       "row_in_group": 1893,
-      "question_id": "decision"
+      "question_id": "decision",
+      "line_number": 641382,
+      "byte_offset": 3204026216
     },
     {
       "id": "fsd50k:406720:prominence:/m/07q7njn",
@@ -2314,7 +2331,9 @@
       "parquet": "data/train/train-00014.parquet",
       "row_group": 1,
       "row_in_group": 882,
-      "question_id": "decision"
+      "question_id": "decision",
+      "line_number": 354163,
+      "byte_offset": 1770689250
     }
   ]
 }
