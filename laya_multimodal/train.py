@@ -21,7 +21,7 @@ import torch
 from torch import distributed as dist
 from torch.nn import functional as F
 
-from .training.checkpoint import load_checkpoint, save_checkpoint
+from .training.checkpoint import _atomic_json, load_checkpoint, save_checkpoint
 from .training.distributed import distributed_context
 from .training.qwen_delta import qwen_training_delta
 from .training.reporting import log_training_event
@@ -995,7 +995,7 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
             'forward_passes': forward_counts, 'execution': execution, 'optimizer_groups': optimizer_summary,
             'checkpoint': str(output / ('best' if best >= 0 or accepted else 'initial')),
             'final_decision_retention_passed': decision_ok,'final_grounding_retention_passed':geometry_ok,
-            'note': 'Development selection only; native benchmark results are separate. Failed decision or geometric retention falls back to the unchanged initial checkpoint.'}
+            'note': 'Development selection uses the best eligible checkpoint and falls back to the initial weights when none qualify.'}
         if cfg.checkpoint_every or resume_from is not None:
             report["resume"] = {"starting_step": starting_step,
                                 "latest": str(output / "checkpoint_latest.json") if cfg.checkpoint_every else None}
@@ -1112,9 +1112,9 @@ def main(argv=None):
         raise ValueError('expected compact single-box head')
     if args.require_original_base and inherited_adapters:
         raise ValueError('inherited adapters forbidden')
-    if ctx.main:
-        out = Path(args.out)
-        out.mkdir(parents=True, exist_ok=True)
+    initialization_path = Path(args.out) / 'initialization.json'
+    if ctx.main and (args.resume is None or not initialization_path.exists()):
+        initialization_path.parent.mkdir(parents=True, exist_ok=True)
         initialization = {
             'model': str(model_dir.resolve()),
             'seed_before_head_construction': config.seed,
@@ -1127,7 +1127,7 @@ def main(argv=None):
             'world_size': ctx.world_size,
             **agent._training_variant,
         }
-        (out / 'initialization.json').write_text(json.dumps(initialization, indent=2) + '\n')
+        _atomic_json(initialization_path, initialization)
     reporter = None
     if ctx.main and args.swanlab:
         from .training.reporting import SwanLabReporter

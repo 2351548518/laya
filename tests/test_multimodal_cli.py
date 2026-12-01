@@ -46,8 +46,8 @@ def test_checkout_script_uses_the_packaged_entrypoint():
     assert validate_visual_training is train.validate_visual_training
 
 
-@pytest.mark.parametrize("merged", [False, True])
-def test_train_command_dispatches_to_joint_trainer(tmp_path, monkeypatch, merged):
+@pytest.mark.parametrize(("merged", "resume"), [(False, False), (True, False), (False, True)])
+def test_train_command_dispatches_to_joint_trainer(tmp_path, monkeypatch, merged, resume):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -74,15 +74,27 @@ def test_train_command_dispatches_to_joint_trainer(tmp_path, monkeypatch, merged
     monkeypatch.setattr(train, "finetune_grounding", run)
 
     flags = [] if merged else ["--require-original-base"]
-    cli.main(["train", "--model", str(model), "--data", str(data), "--out", str(out),
-              "--config", str(config), "--train-split", "warmup", *flags])
+    args = ["train", "--model", str(model), "--data", str(data), "--out", str(out),
+            "--config", str(config), "--train-split", "warmup", *flags]
+    initialization = out / "initialization.json"
+    if resume:
+        out.mkdir()
+        original = b'{"fresh_optimizer":true,"world_size":4}\n'
+        initialization.write_bytes(original)
+        run.side_effect = ValueError("resume checkpoint does not match")
+        with pytest.raises(ValueError, match="resume checkpoint does not match"):
+            cli.main([*args, "--resume", str(out)])
+        assert initialization.read_bytes() == original
+    else:
+        cli.main(args)
 
     run.assert_called_once()
     assert run.call_args.args == (data / "warmup.jsonl", data / "dev.jsonl", str(out))
     assert run.call_args.kwargs["decision_dev_data"] == data / "decision_dev.jsonl"
     assert run.call_args.kwargs["config"].train_readout_in_warmup
     assert run.call_args.kwargs["agent"] is agent
-    assert (out / "initialization.json").is_file()
+    assert initialization.is_file()
+    assert run.call_args.kwargs["resume_from"] == (str(out) if resume else None)
 
 
 def test_prediction_cli_loads_the_native_lane_for_text_and_media(tmp_path, monkeypatch, capsys):
