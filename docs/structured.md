@@ -200,7 +200,7 @@ if result.answer_confidence["department"] < 0.6:
 probability. Reading it as "about c of the answers returned at c are correct" holds only after
 temperatures have been fitted and validated on held-out data for that checkpoint and question shape.
 Fit and validate the checkpoint's decision temperatures on separate data before using a
-threshold in the workflow. [Native calibration](multimodal.md#calibration-and-evaluation)
+threshold in the workflow. [Native calibration](benchmarks.md#calibrate-confidence)
 
 ## How it maps internally
 

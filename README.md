@@ -4,19 +4,19 @@
 
 <img src="assets/laya-multimodal-banner.svg" alt="laya-multimodal makes local System 1 decisions from text, images, video and audio" width="100%">
 
-A local System 1 decision engine for routing, action selection, checks, ratings and single-object
-localization. It reads text and native media, and returns typed decisions with zero generated
-answer tokens.
+A local System 1 decision runtime for routing, action selection, binary judgments, ratings and
+single-box localization. Each named question returns a structured answer from a trained head,
+with zero generated answer tokens.
 
-[Install](#installation) · [Directory structure](#directory-structure) · [Model architecture](#model-architecture) · [Inference](#local-inference) · [Training](#training) · [Evaluation and tests](#evaluation-and-tests) · [Deployment](#deployment)
+[Install](#installation) · [Inference](#local-inference) · [Model architecture](#model-architecture) · [Directory structure](#directory-structure) · [Training](#training) · [Evaluation and tests](#evaluation-and-tests) · [Deployment](#deployment)
 
 [Online documentation](https://2351548518.github.io/laya/) · [Repository docs](docs/index.md)
 
-| Output | What it returns |
+| Decision primitive | What it returns |
 | --- | --- |
 | `choice` | The selected candidate and a probability distribution over the options |
 | `noul` | The probability that the condition is true |
-| `score` | The probability distribution over ordered levels and its expected level index |
+| `score` | Probabilities over ordered levels and the expected level index, starting from zero |
 | `box` | One image box with normalized `left`, `top`, `right` and `bottom` coordinates and localization confidence |
 
 | Backbone | Supported inputs | Checkpoint |
@@ -40,6 +40,77 @@ Import `laya_multimodal` in Python and run `laya-multimodal` from a terminal.
 The same command provides the `train` and `eval` subcommands. On Linux and Apple silicon,
 `./setup_laya.sh` creates `.venv-mm` and downloads the merged checkpoint.
 Pass `--skip-models` to use an existing checkpoint. [Host setup](LOCAL_SETUP.md)
+
+## Local inference
+
+Download the published native decision checkpoint.
+
+```bash
+hf download ZeeoRe/jev-multimodal-qwen3.5-4b --local-dir models/jev-multimodal-qwen3.5-4b
+```
+
+Run a text decision and localize the cup in the bundled photo with the same agent. Run the
+example from the repository root.
+
+```python
+from laya_multimodal import MultimodalAgent
+
+agent = MultimodalAgent("models/jev-multimodal-qwen3.5-4b", device="cpu")
+result = agent.predict(
+    "I was charged twice for the same invoice.",
+    {"team": {
+        "type": "choice",
+        "instructions": "Which team should handle this request?",
+        "criteria": {"billing": "invoices and refunds", "support": "product help"},
+    }},
+)
+print(result["answers"]["team"])
+
+location = agent.predict(
+    image="docs/project-readme/assets/recorded-examples/coffee.png",
+    questions={"target": {"type": "box", "instructions": "the white cup filled with coffee"}},
+)
+print(location["answers"]["target"]["box"])
+```
+
+Select `device="cuda:0"` for GPU inference. Pass a local video as
+`{"text": "Inspect the clip", "video": "clip.mp4", "video_audio": False}` for visual-only Qwen input.
+With a trained audio-capable Gemma checkpoint, pass `audio="clip.wav"` or a waveform and
+`sampling_rate`. [Input formats and budgets](docs/multimodal.md#local-prediction)
+
+The first command inspects routing. The second runs a decision against the selected checkpoint.
+
+```bash
+laya-multimodal --explain --json "I was charged twice."
+laya-multimodal --multimodal models/jev-multimodal-qwen3.5-4b \
+  --preset triage --json "I was charged twice."
+```
+
+[Recorded requests, predictions and images](docs/project-readme/recorded-inference.md) ·
+[Runnable examples](examples/README.md) · [Notebook](notebooks/laya_native_multimodal.ipynb)
+
+## Model architecture
+
+![A state and question enter the multimodal backbone. Its hidden states feed either the candidate scorer or the single-box head.](assets/model-architecture.en.svg)
+
+The published v1 Qwen3.5-4B checkpoint and the v6 run both use the v2 candidate prompt,
+the candidate scorer and the `single-v1` box head. A question selects one head. `B` is the batch
+size, `L` the processed sequence length, `H` the backbone width (2,560 for Qwen3.5-4B), and
+`K` the candidate count.
+
+1. `MultimodalAgent` renders each question and runs the backbone processor. Qwen3.5 uses video
+   frames without audio. A trained Gemma 4 checkpoint can also process waveforms. [Input preparation](laya_multimodal/models/multimodal.py)
+2. `CandidateScorer` compares the final valid token state with the states at option markers. Two
+   256-dimensional projections and a scaled normalized dot product yield one logit per candidate.
+   Decoding restores the original option order. A `score` is the expected zero-based level index.
+   [Candidate readout](laya_multimodal/models/readout.py)
+3. `GroundingHead` reads the final valid token state for one search image. It orders four normalized coordinates
+   and returns a localization confidence. The raw confidence estimates IoU. A fitted Box
+   calibration estimates the probability of IoU ≥ 0.5 on positive targets.
+   [Box readout](laya_multimodal/models/grounding.py) · [Confidence semantics](docs/grounding.md#prediction-contract)
+
+The detailed v6 diagram shows how image patches and video frames enter the language backbone.
+[Architecture and tensor dimensions](docs/project-readme/architecture.md)
 
 ## Directory structure
 
@@ -68,129 +139,25 @@ The checkout stores local weights in `models/`, prepared datasets in `multimodal
 checkpoints and reports in `multimodal-runs/`, and temporary experiments in `_local/`.
 Git ignores these top-level directories.
 
-## Model architecture
-
-![A state and question enter the multimodal backbone. Its hidden states feed either the candidate scorer or the single-box head.](assets/model-architecture.en.svg)
-
-The published v1 Qwen3.5-4B checkpoint and the v6 run both use the v2 candidate prompt,
-the candidate scorer and the `single-v1` box head. A question selects one head. `B` is the batch
-size, `L` the processed sequence length, `H` the backbone width (2,560 for Qwen3.5-4B), and
-`K` the candidate count.
-
-1. `MultimodalAgent` renders each question and runs the backbone processor. Qwen3.5 uses video
-   frames without audio. A trained Gemma 4 checkpoint can also process waveforms. [Input preparation](laya_multimodal/models/multimodal.py)
-2. `CandidateScorer` compares the final token state with the states at option markers. Two
-   256-dimensional projections and a scaled normalized dot product yield one logit per candidate.
-   Decoding restores the original option order. A `score` is the expected zero-based level index.
-   [Candidate readout](laya_multimodal/models/readout.py)
-3. `GroundingHead` reads the last valid state for one image. It orders four normalized coordinates
-   and returns a localization confidence. The raw confidence estimates IoU. A fitted Box
-   calibration estimates the probability of IoU ≥ 0.5 on positive targets.
-   [Box readout](laya_multimodal/models/grounding.py) · [Confidence semantics](docs/grounding.md#prediction-contract)
-
-The detailed v6 diagram shows how image patches and video frames enter the language backbone.
-[Tensor dimensions and worked losses](docs/project-readme/multimodal-current.md#architecture)
-
-## Local inference
-
-Download the published native decision checkpoint.
-
-```bash
-hf download ZeeoRe/jev-multimodal-qwen3.5-4b --local-dir models/jev-multimodal-qwen3.5-4b
-```
-
-Run a text decision and a box prediction with the same agent. For the box example, put a photo
-containing a red cup at `scene.jpg`.
-
-```python
-from laya_multimodal import MultimodalAgent
-
-agent = MultimodalAgent("models/jev-multimodal-qwen3.5-4b", device="cpu")
-result = agent.predict(
-    "I was charged twice for the same invoice.",
-    {"team": {
-        "type": "choice",
-        "instructions": "Which team should handle this request?",
-        "criteria": {"billing": "invoices and refunds", "support": "product help"},
-    }},
-)
-print(result["answers"]["team"])
-
-location = agent.predict(
-    image="scene.jpg",
-    questions={"target": {"type": "box", "instructions": "the red cup"}},
-)
-print(location["answers"]["target"]["box"])
-```
-
-Select `device="cuda:0"` for GPU inference. Pass a local video as
-`{"text": "Inspect the clip", "video": "clip.mp4", "video_audio": False}` for visual-only Qwen input.
-With a trained audio-capable Gemma checkpoint, pass `audio="clip.wav"` or a waveform and
-`sampling_rate`. [Input formats and budgets](docs/multimodal.md#local-prediction)
-
-The CLI can route a request or run a prediction against a selected checkpoint.
-
-```bash
-laya-multimodal --explain --json "I was charged twice."
-laya-multimodal --multimodal models/jev-multimodal-qwen3.5-4b \
-  --preset triage --json "I was charged twice."
-```
-
-[Runnable examples](examples/README.md) · [Notebook](notebooks/laya_native_multimodal.ipynb)
-
 ## Training
 
 ### Prepare separate JSONL splits
 
-Start with local JSONL containing one question per row under `questions`, with its input under
-`state`. Use `expected` for a label, Boolean or score, and `gold` for an annotated probability
-distribution. The example below supplies a label for `team`.
-
-```json
-{"id":"billing-1","state":"I was charged twice.","questions":{"team":{"type":"choice","instructions":"Which team should handle this request?","criteria":{"billing":"invoices and refunds","support":"product help"}}},"expected":{"team":"billing"}}
-```
-
-For localization, put the image path in `state` and the normalized box
-`[left, top, right, bottom]` in `grounding.boxes`. Relative media paths start at the source JSONL
-file's directory.
-
-```json
-{"id":"cup-1","state":{"image":"scene.jpg"},"questions":{"target":{"type":"box","instructions":"the red cup"}},"grounding":{"task":"single","boxes":[[0.2,0.3,0.7,0.8]]}}
-```
-
-Convert those rows into a new output directory for training, head warmup, development and
-held-out test files.
-Put localization examples in `dev` and decision examples in `decision_dev`.
-The `train`, `warmup` and `test` files can include both.
-
-```bash
-data=multimodal-data/example/native
-python scripts/multimodal/prepare_dataset.py --training \
-  --split train=path/to/train.jsonl --split warmup=path/to/warmup.jsonl \
-  --split dev=path/to/box-dev.jsonl --split decision_dev=path/to/decision-dev.jsonl \
-  --split test=path/to/test.jsonl --out "$data"
-```
-
-The prepared rows use a System One `request` envelope with supervision alongside it.
-The converter's default `"model":"multimodal"` labels local records. For HTTP calls, use the
-deployed alias such as `jev-mm-latest`. Image rows bind named assets under `request.assets`
-and resolve their local files through `media_files`.
-
-```json
-{"id":"billing-1","request":{"model":"multimodal","state":"I was charged twice.","questions":{"team":{"type":"choice","instructions":"Which team should handle this request?","criteria":{"billing":"invoices and refunds","support":"product help"}}}},"expected":{"team":"billing"}}
-```
-
-Use visual-only media rows for Qwen, with `video_audio: false` for video. Keep the final
-test set separate from training, checkpoint selection and calibration.
-[Data contracts and examples](docs/multimodal.md#local-jsonl-data-loading)
+Use one question per training row. Store the input and questions in the request and the labels
+in `expected` or `gold`. The trainer reads `warmup.jsonl` and `train.jsonl`, with Box and
+decision development data in `dev.jsonl` and `decision_dev.jsonl`. Prepare separate calibration
+and held-out test files. The data guide includes runnable conversion commands and labeled text,
+image and Box examples. [Training data format and preparation](docs/finetune.md#prepare-jsonl)
 
 ### Warm up the heads and fine-tune
 
-The first stage freezes the original backbone and trains the candidate and single-box readouts.
+The first stage freezes the original backbone and trains the decision and single-box heads.
 The second stage starts from the selected warmup checkpoint with a new optimizer and LoRA adapters.
 For Qwen, the starter LoRA recipe updates language adapters, the visual merger and both readouts
 while the visual encoder stays frozen. The joint objective combines supervised decision losses
 with coordinate L1, GIoU and box quality losses.
+[Trainable weights, batch shapes and worked losses](docs/project-readme/training-method.md) ·
+[Original JSONL rows and media](docs/project-readme/multimodal-current-examples.md)
 
 The following example uses four available NVIDIA GPUs and the splits prepared above. Select the
 four GPUs with `CUDA_VISIBLE_DEVICES`. Download the original Qwen backbone once. The starter recipes
@@ -246,7 +213,8 @@ calibration on separate calibration data before running the final test.
 The offline report's `harmonic_accuracy` combines overall decision accuracy with single-box
 Acc@IoU≥0.5. The SFT recipe's checkpoint selection uses modality-macro decision accuracy,
 giving each input modality equal weight.
-[Evaluation protocol and release metrics](BENCHMARKS.md) · [Text evaluation and baseline comparison](docs/evals.md)
+[Evaluation protocol and calibration](docs/benchmarks.md) · [Release metrics](BENCHMARKS.md) ·
+[Text evaluation and baseline comparison](docs/evals.md)
 
 Use the latency benchmark to record the first call, median and P95 on fixed requests. Use the
 smoke checker to verify the local checkpoint's answer structure and token accounting.

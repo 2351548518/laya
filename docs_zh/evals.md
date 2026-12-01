@@ -2,9 +2,9 @@
 
 [English](../docs/evals.md) · **简体中文**
 
-`laya_multimodal.evaluation.evaluator` 对有标签的文本决策评分，支持按切片查看指标，与已审核的基线做
-回归比较。解析、指标计算和报告比较可离线运行。实际预测需要可用的检查点或调用方提供的 runner。
-图片、音视频与单框标签使用原生评测器。 [原生评测](benchmarks.md)
+文本评测器对有标签的决策评分，并按已保存的基线做回归比较。数据校验和报告比较只需读取数据或报告文件。
+生成预测还需要检查点或调用方提供的 runner。媒体和 Box 标注使用多模态检查点评测器。
+[多模态评测](benchmarks.md)
 
 <a name="quickstart"></a>
 
@@ -14,8 +14,9 @@
 # check the format without a model
 laya-multimodal eval validate research/evals/fixture.jsonl
 
-# score a labelled set on one checkpoint, with thresholds and a baseline
+# score a labelled set on the selected checkpoint
 laya-multimodal eval run data.jsonl --model multimodal --device cpu \
+    --checkpoint models/jev-multimodal-qwen3.5-4b \
     --min-accuracy 0.8 --max-ece 0.05 --score-within 0.25 --slice language \
     --json report.json --markdown report.md
 
@@ -26,142 +27,12 @@ laya-multimodal eval compare report.json --baseline baseline.json --tolerance ch
 成功退出码为 `0`，指标或基线门槛未通过为 `1`，参数和数据用法错误为 `2`。
 用 `--json` 保存完整报告，用 `--markdown` 保存摘要。终端显示总体及请求的切片。
 
-<a name="comparing-a-student-with-repeated-teacher-decisions"></a>
-
-## 比较学生与教师的重复决策
-
-用一次教师观察作固定参考。第二次教师独立作答，学生也单独作答。`agreement` 用三个已保存的
-运行计算相对于同一参考的一致率。复采样种子只控制置信区间。
-
-```bash
-laya-multimodal eval agreement reference.json repeat.json student.json \
-    --bootstrap-samples 2000 --seed 0 --json agreement.json
-```
-
-输入的 JSON 结构如下。
-
-```json
-{
-  "schema": "laya-agreement-run/1",
-  "run_id": "teacher-reference",
-  "provenance": {
-    "model": "teacher-checkpoint",
-    "revision": null,
-    "settings": {"temperature": 0.7, "prompt_template": "Choose one label."},
-    "seed": 42
-  },
-  "cases": [{
-    "id": "ticket-001",
-    "state": "I was charged twice.",
-    "questions": {"route": {
-      "type": "choice",
-      "instructions": "Select the team responsible for this request.",
-      "criteria": ["billing", "support"]
-    }},
-    "answers": {"route": "billing"},
-    "language": "en",
-    "tags": ["duplicate-charge"]
-  }]
-}
-```
-
-为每次观察提供不同 `run_id`。三份文件须包含相同的样本 ID、状态、问题及其选项顺序、语言和
-标签，可改变记录行顺序。每道题都有答案。教师给出合法标签，学生可用 `null` 表示暂缓回答。
-两次教师观察使用相同模型、revision 和 `settings`，采样种子单独记录。来源未知时用 `null`。
-
-也可校验教师记录后直接运行本地学生。
-
-```python
-import json
-import laya_multimodal
-from laya_multimodal.evaluation.evaluator import evaluate_agreement
-
-with open("reference.json", encoding="utf-8") as handle:
-    reference = json.load(handle)
-with open("repeat.json", encoding="utf-8") as handle:
-    repeat = json.load(handle)
-revision = "YOUR_CHECKPOINT_COMMIT"
-with laya_multimodal.Router(device="cpu", revision=revision) as runner:
-    report = evaluate_agreement(
-        runner, reference, repeat, model="multimodal",
-        student_provenance={
-            "model": "ZeeoRe/jev-multimodal-qwen3.5-4b", "revision": revision,
-            "settings": {"device": "cpu"},
-        },
-    )
-print(report["overall"])
-```
-
-`evaluate_agreement` 使用 `predict(state, questions, model=...)`。运行器错误会上报。
-标为 `abstained` 的有效答案记为 `null`。`laya-agreement-report/1` 保留来源、输入哈希、
-逐题结果及按题目、语言和标签的切片。两组一致率的分母均包括未作答项，覆盖率单独报告。
-95% 分位区间按完整样本 ID 重采样，保留同一记录中的所有题。少于两个样本时区间为 `null`。
-一致率反映当前配对观测，正确性和校准仍使用有真值的评测。
-[教师一致性代码](https://github.com/2351548518/laya/blob/main/examples/evals/teacher_agreement.py)
-
-<a name="attributing-shortlist-errors"></a>
-
-## 诊断候选缩减
-
-`evaluate_shortlist` 把候选筛选与最后的选择分别统计。
-
-```python
-import laya_multimodal
-from laya_multimodal.evaluation.evaluator import Dataset
-from laya_multimodal.evaluation.choice import evaluate_shortlist
-from laya_multimodal.decisions.shortlist import embed_fn_from_agent
-
-agent = laya_multimodal.load()  # use the native checkpoint input embeddings
-dataset_path = "intents.jsonl"
-dataset = Dataset.from_jsonl(dataset_path)
-report = evaluate_shortlist(
-    agent, dataset, embed_fn_from_agent(agent), k=20,
-    checkpoint_id="my-checkpoint@revision", embedder_id="my-encoder@revision",
-    dataset_path=dataset_path,
-)
-print(report.overall)
-print(report.cases[0]["shortlist_status"])
-```
-
-每题为 `correct`、`retrieval_miss` 或 `decision_miss`。
-`shortlist_recall_at_k` 是正确标签进入候选的比例，`shortlist_accuracy_on_recalled`
-是保留下正确标签的样本中选对的比例。`choice_accuracy` 仍覆盖全部样本。`k >= n` 时保留
-原题，召回为 1。延迟包含候选嵌入与决策。使用部署实际的嵌入函数与检查点，在
-`checkpoint_id`、`embedder_id` 中记录修订，并用 `dataset_path` 保存数据 SHA-256。
-
-<a name="attributing-tournament-errors"></a>
-
-## 诊断分组淘汰
-
-```python
-import laya_multimodal
-from laya_multimodal.evaluation.evaluator import Dataset
-from laya_multimodal.evaluation.choice import evaluate_tournament
-
-agent = laya_multimodal.load()
-dataset_path = "intents.jsonl"
-report = evaluate_tournament(
-    agent, Dataset.from_jsonl(dataset_path), group_size=16,
-    checkpoint_id="my-checkpoint@revision", dataset_path=dataset_path,
-)
-print(report.overall)
-print(report.cases[0]["tournament_status"])
-```
-
-报告列出决赛选项和轮数，区分 `correct`、`elimination_miss` 与 `final_choice_miss`。
-`tournament_survival_rate` 按全部选择题计算正确标签进入决赛的比例。
-`tournament_accuracy_on_survivors` 仅计算正确标签进决赛的题，在没有此类样本时留空。
-`choice_accuracy` 保留端到端结果，延迟计入全部轮次。
-
-在开发集比较 `group_size`，再选定设置做最终测试。末轮概率只覆盖入围选项。
-`laya-tournament-evals-report/1` 与分组大小用于核对基线的评测策略。
-
 <a name="native-checkpoint"></a>
 
 ## 选择原生检查点
 
-用 `laya-multimodal eval run bench.jsonl --checkpoint /path/to/checkpoint` 评测有标签的
-文本。媒体和单框使用 `scripts/multimodal/evaluate.py`。 [原生评测流程](benchmarks.md)
+`--checkpoint` 将原生权重交给路由器，`--model multimodal` 为每条记录选择该权重。要复现对比，
+记录检查点版本，并固定问题、阈值配置和数据。
 
 <a name="dataset-format"></a>
 
@@ -199,7 +70,7 @@ print(report.cases[0]["tournament_status"])
 | `latency_p50_ms`、`latency_p95_ms` | 每条请求等待的整次调用时间 |
 | `cost_per_decision_p50_ms`、`cost_per_decision_p95_ms` | 一次调用耗时除以其处理的记录数 |
 
-置信度与正确性的联合指标使用可得到布尔正确性和置信度的选择或是非题。纯评分数据可计算
+衡量置信度与正确性的指标使用有候选标签的 Choice 和有布尔标签的 Noul。纯 Score 数据可计算
 MAE 和容差命中率，`--max-ece` 会因缺少 `ece` 而失败。可重复传 `--score-within`，
 或用 Python 的 `ScoreWithin(0.25)` 注册容差指标。数据里没有评分题时，容差指标缺失，
 以该指标设定门槛会明确失败。
@@ -208,11 +79,13 @@ MAE 和容差命中率，`--max-ece` 会因缺少 `ece` 而失败。可重复传
 
 ## 指标读取哪种置信度
 
-`laya_multimodal.evaluation.evaluator._answer_confidence` 优先读 `answer["answer_confidence"]`，
-再依次读取 `confidence`、是非题的 `max(p, 1 - p)`、`max(probabilities)`。
+ECE、Brier、AURC、选择性准确率和平均置信度使用同一套取值规则。评测器优先读取最大候选概率
+`answer_confidence`，再依次读取 `confidence`、Noul 的 `max(p, 1 - p)`、`max(probabilities)`。
+同一置信度分组内，若平均置信度高于实际准确率，说明模型在该组预测上过度自信。使用留出集衡量校准效果，
+并比较不同覆盖率阈值对应的准确率。
 扩展决策的选择和评分 `confidence` 使用归一化熵，单条 System One 严格响应使用 TypeSafe
 公式。`LAYA_JEV_STRICT` 省略 `answer_confidence`，因此对照实验应固定响应格式。
-[HTTP 置信度](http-api.md#confidence-three-numbers-not-interchangeable) · [原生校准](multimodal.md#calibration-and-evaluation)
+[HTTP 置信度](http-api.md#confidence-fields) · [概率校准](benchmarks.md#calibrate-confidence)
 
 <a name="coverage-cuts-and-ties"></a>
 
@@ -335,3 +208,135 @@ laya-multimodal eval evidence --checkpoint ./my-checkpoint --report report.json
 校准记录可为 `PRESENT`、`MISSING`、`INSUFFICIENT` 或 `UNKNOWN`，取决于样本数和
 已保存问题。已知的数据摘要或问题摘要冲突会给出 `INCOMPARABLE`。缺少共享证据时，
 检查点与报告的关系为 `UNKNOWN`。命令在本地检查文件，无需加载模型。
+
+## 诊断不同评测结果
+
+<a name="comparing-a-student-with-repeated-teacher-decisions"></a>
+
+### 比较学生与教师的重复决策
+
+用一次教师观察作固定参考。第二次教师独立作答，学生也单独作答。`agreement` 用三个已保存的
+运行计算相对于同一参考的一致率。复采样种子只控制置信区间。
+
+```bash
+laya-multimodal eval agreement reference.json repeat.json student.json \
+    --bootstrap-samples 2000 --seed 0 --json agreement.json
+```
+
+输入的 JSON 结构如下。
+
+```json
+{
+  "schema": "laya-agreement-run/1",
+  "run_id": "teacher-reference",
+  "provenance": {
+    "model": "teacher-checkpoint",
+    "revision": null,
+    "settings": {"temperature": 0.7, "prompt_template": "Choose one label."},
+    "seed": 42
+  },
+  "cases": [{
+    "id": "ticket-001",
+    "state": "I was charged twice.",
+    "questions": {"route": {
+      "type": "choice",
+      "instructions": "Select the team responsible for this request.",
+      "criteria": ["billing", "support"]
+    }},
+    "answers": {"route": "billing"},
+    "language": "en",
+    "tags": ["duplicate-charge"]
+  }]
+}
+```
+
+为每次观察提供不同 `run_id`。三份文件须包含相同的样本 ID、状态、问题及其选项顺序、语言和
+标签，可改变记录行顺序。每道题都有答案。教师给出合法标签，学生可用 `null` 表示暂缓回答。
+两次教师观察使用相同模型、revision 和 `settings`，采样种子单独记录。来源未知时用 `null`。
+
+也可校验教师记录后直接运行本地学生。
+
+```python
+import json
+import laya_multimodal
+from laya_multimodal.evaluation.evaluator import evaluate_agreement
+
+with open("reference.json", encoding="utf-8") as handle:
+    reference = json.load(handle)
+with open("repeat.json", encoding="utf-8") as handle:
+    repeat = json.load(handle)
+revision = "YOUR_CHECKPOINT_COMMIT"
+with laya_multimodal.Router(device="cpu", revision=revision) as runner:
+    report = evaluate_agreement(
+        runner, reference, repeat, model="multimodal",
+        student_provenance={
+            "model": "ZeeoRe/jev-multimodal-qwen3.5-4b", "revision": revision,
+            "settings": {"device": "cpu"},
+        },
+    )
+print(report["overall"])
+```
+
+`evaluate_agreement` 使用 `predict(state, questions, model=...)`。运行器错误会上报。
+标为 `abstained` 的有效答案记为 `null`。`laya-agreement-report/1` 保留来源、输入哈希、
+逐题结果及按题目、语言和标签的切片。两组一致率的分母均包括未作答项，覆盖率单独报告。
+95% 分位区间按完整样本 ID 重采样，保留同一记录中的所有题。少于两个样本时区间为 `null`。
+一致率反映当前配对观测，正确性和校准仍使用有真值的评测。
+[教师一致性代码](https://github.com/2351548518/laya/blob/main/examples/evals/teacher_agreement.py)
+
+<a name="attributing-shortlist-errors"></a>
+
+### 诊断候选缩减
+
+`evaluate_shortlist` 把候选筛选与最后的选择分别统计。
+
+```python
+import laya_multimodal
+from laya_multimodal.evaluation.evaluator import Dataset
+from laya_multimodal.evaluation.choice import evaluate_shortlist
+from laya_multimodal.decisions.shortlist import embed_fn_from_agent
+
+agent = laya_multimodal.load()  # use the native checkpoint input embeddings
+dataset_path = "intents.jsonl"
+dataset = Dataset.from_jsonl(dataset_path)
+report = evaluate_shortlist(
+    agent, dataset, embed_fn_from_agent(agent), k=20,
+    checkpoint_id="my-checkpoint@revision", embedder_id="my-encoder@revision",
+    dataset_path=dataset_path,
+)
+print(report.overall)
+print(report.cases[0]["shortlist_status"])
+```
+
+每题为 `correct`、`retrieval_miss` 或 `decision_miss`。
+`shortlist_recall_at_k` 是正确标签进入候选的比例，`shortlist_accuracy_on_recalled`
+是保留下正确标签的样本中选对的比例。`choice_accuracy` 仍覆盖全部样本。`k >= n` 时保留
+原题，召回为 1。延迟包含候选嵌入与决策。使用部署实际的嵌入函数与检查点，在
+`checkpoint_id`、`embedder_id` 中记录修订，并用 `dataset_path` 保存数据 SHA-256。
+
+<a name="attributing-tournament-errors"></a>
+
+### 诊断分组淘汰
+
+```python
+import laya_multimodal
+from laya_multimodal.evaluation.evaluator import Dataset
+from laya_multimodal.evaluation.choice import evaluate_tournament
+
+agent = laya_multimodal.load()
+dataset_path = "intents.jsonl"
+report = evaluate_tournament(
+    agent, Dataset.from_jsonl(dataset_path), group_size=16,
+    checkpoint_id="my-checkpoint@revision", dataset_path=dataset_path,
+)
+print(report.overall)
+print(report.cases[0]["tournament_status"])
+```
+
+报告列出决赛选项和轮数，区分 `correct`、`elimination_miss` 与 `final_choice_miss`。
+`tournament_survival_rate` 按全部选择题计算正确标签进入决赛的比例。
+`tournament_accuracy_on_survivors` 仅计算正确标签进决赛的题，在没有此类样本时留空。
+`choice_accuracy` 保留端到端结果，延迟计入全部轮次。
+
+在开发集比较 `group_size`，再选定设置做最终测试。末轮概率只覆盖入围选项。
+`laya-tournament-evals-report/1` 与分组大小用于核对基线的评测策略。

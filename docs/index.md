@@ -2,32 +2,30 @@
 
 **English** · [简体中文](../docs_zh/index.md)
 
-laya-multimodal runs local System One decisions on text and supported image, video and audio
-inputs. Each question returns a typed `choice`, `noul`, `score` or `box` answer with zero
-generated tokens. Qwen3.5 handles text and vision. Use an audio-capable Gemma 4 checkpoint for
-waveform input.
+laya-multimodal is a local System 1 decision model runtime. Give it an input (`state`) and
+named questions. Read each structured answer under its question ID. The model reads its
+hidden states through a decision head or a single-box head, so the runtime reports zero
+generated answer tokens. [Question types and confidence](questions-and-answers.md)
 
 ## Start in the repository root
 
-Install the project and download the published Qwen checkpoint. Run a text decision first, then
-use the same Python agent with an image or a visual video. The recorded examples include the
-input files and responses from CPU inference. [English README](https://github.com/2351548518/laya#installation) ·
-[Native inference](multimodal.md) · [Replay recorded examples](project-readme/recorded-inference.md)
+Use the published Qwen3.5-4B v1 checkpoint to run the Python example on a text request and
+a bundled photo. The replay guide includes the original requests, media and responses from CPU
+inference. For waveform audio, use a trained Gemma 4 checkpoint with audio support.
+[Local inference quickstart](multimodal.md) · [Replay recorded predictions](project-readme/recorded-inference.md)
 
 ## Read by task
 
-| Goal | Guides |
+| Task | Start here |
 | --- | --- |
-| Design a question and interpret probabilities | [Questions and answers](questions-and-answers.md) · [Structured outputs](structured.md) |
-| Localize a referred object and map the coordinates to pixels | [Photo and predicted box](grounding.md) |
-| Select a checkpoint or run a terminal command | [Routing](routing.md) · [CLI and MCP](cli-mcp.md) |
-| Reproduce v6 or train on your own JSONL | [v6 tutorial](project-readme/index.md) · [Fine-tuning](finetune.md) · [Dataset format](multimodal.md#local-jsonl-data-loading) |
-| Compare accuracy, calibration and latency | [Native benchmarks](benchmarks.md) · [Text evaluation](evals.md) |
-| Serve to Python, TypeScript or another local process | [System One HTTP](http-api.md) · [Media clients](multimodal-clients.md) |
-| Deploy with Docker or run a smaller quantized model | [Docker](docker.md) · [GGUF deployment](multimodal-release.md) · [Checkpoint integrity](security.md) |
-| Integrate into an application | [Decision workflows](use-cases.md) · [Prediction hooks](hooks/index.md) · [Staged adoption](staged-adoption.md) |
-| Look up a Python call | [Python API](reference/index.md) |
+| Write a question or draw a predicted box | [Question types](questions-and-answers.md) · [Single-box grounding](grounding.md) |
+| Prepare JSONL, train or resume | [Joint training](finetune.md) · [Reproduce the v6 run](project-readme/index.md) |
+| Compare checkpoints or measure latency | [Model evaluation](benchmarks.md) · [Text decision evaluation](evals.md) |
+| Call a local model over HTTP | [HTTP quickstart and request contract](http-api.md) · [Python and TypeScript clients](multimodal-clients.md) |
+| Deploy a checkpoint | [Docker](docker.md) · [GGUF with llama.cpp-jev](multimodal-release.md) · [Checkpoint integrity](security.md) |
+| Integrate decisions into an application | [Decision workflows](use-cases.md) · [Routing](routing.md) · [Prediction hooks](hooks/index.md) |
+| Look up a command or signature | [CLI and MCP](cli-mcp.md) · [Python API](reference/index.md) |
 
-The v6 tutorial includes diagrams with tensor shapes, exact training recipes and original sample
-indexes. Its recorded measurements identify the data splits and checkpoints they used.
-[Architecture and objectives](project-readme/multimodal-current.md) · [Examples by modality](project-readme/multimodal-current-io-examples.md)
+The v6 case study traces a training record through the processor, backbone, head and loss. Its
+diagrams label tensor dimensions, and its evaluation tables name the checkpoint and data split
+for every result. [Model architecture](project-readme/architecture.md) · [Training method](project-readme/training-method.md)

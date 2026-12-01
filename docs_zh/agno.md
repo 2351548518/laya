@@ -99,7 +99,7 @@ for message in (safe_query, adversarial_query):
 
 `LayaAgnoRouter` 用 `answer_confidence` 检查门槛。`fallback_agent_index` 指定回退成员，
 `raise_on_low_confidence=True` 可在低置信度时抛出 `LayaLowConfidenceError`。
-在独立业务数据上拟合阈值。 [校准](multimodal.md#calibration-and-evaluation)
+在独立业务数据上拟合阈值。 [校准](benchmarks.md#calibrate-confidence)
 
 <a name="4-remote-http-server-deployments"></a>
 

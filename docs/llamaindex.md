@@ -126,7 +126,7 @@ Like Laya's LangChain integration, `LayaSingleSelector` and `LayaQueryRouter` re
 
 Use `answer_confidence` for thresholding. Fit and validate the threshold with held-out
 decisions at the option counts you expect in production.
-[Native calibration](multimodal.md#calibration-and-evaluation)
+[Native calibration](benchmarks.md#calibrate-confidence)
 
 ---
 

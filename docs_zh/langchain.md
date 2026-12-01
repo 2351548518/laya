@@ -76,7 +76,7 @@ print(result["response"])
 ```
 
 `confidence_threshold` 优先使用 `answer_confidence`，缺少时读取 `confidence`。
-在与部署相同的问题与检查点上拟合阈值。 [原生校准](multimodal.md#calibration-and-evaluation)
+在与部署相同的问题与检查点上拟合阈值。 [原生校准](benchmarks.md#calibrate-confidence)
 
 <a name="following-the-backends-native-review-policy"></a>
 

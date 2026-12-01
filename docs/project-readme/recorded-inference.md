@@ -77,6 +77,8 @@ The input is a generated 320 × 192 clip with a blue square moving from left to 
 `video_audio: false` selects the visual input path. The request asks which direction the square
 moves over the clip, with candidates `right` and `left`.
 
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input clip for motion direction" src="assets/recorded-examples/moving-square.mp4"></video>
+
 ![The four frames from moving-square.mp4 at 0.25, 0.75, 1.25 and 1.75 seconds.](assets/recorded-examples/video-frames.png)
 
 | Field | Recorded value |

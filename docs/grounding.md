@@ -2,11 +2,9 @@
 
 **English** · [简体中文](../docs_zh/grounding.md)
 
-The single-box head reads the same backbone used for typed decisions. It takes the last valid
-hidden state and applies layer normalization, a linear projection, GELU and a final linear layer.
-The five outputs encode four coordinates and one localization quality logit.
-
-The starter recipes use the compact `single-v1` head for one referred object.
+Use a Box question to localize one referred object in one image. The `single-v1` head reads the
+final valid token state from the shared backbone and predicts four box coordinates plus a
+localization quality logit. [Head architecture](project-readme/architecture.md)
 
 ## Prediction contract
 
@@ -64,7 +62,7 @@ coordinates by 600 and vertical ones by 400 to reproduce the figure.
 
 The raw `confidence` is an estimate of intersection over union (IoU) with the target. With
 a fitted Box calibration, this field estimates the probability that IoU reaches 0.5 on images
-with a labelled target. [Box calibration](multimodal.md#calibration-and-evaluation) ·
+with a labelled target. [Box calibration](benchmarks.md#calibrate-confidence) ·
 [All captured answers](project-readme/assets/recorded-examples/responses.json)
 
 Each box question uses one backbone pass and returns zero generated tokens.
@@ -100,7 +98,7 @@ combines L1 coordinate error, generalized IoU (GIoU) and quality supervision fro
 IoU. During development, joint selection can combine box accuracy with macro decision accuracy
 across modalities.
 
-[Joint fine-tuning](finetune.md) · [Architecture with tensor dimensions](project-readme/multimodal-current.md#architecture)
+[Joint fine-tuning](finetune.md) · [Architecture with tensor dimensions](project-readme/architecture.md)
 
 ## Evaluation and scope
 

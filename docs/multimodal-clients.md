@@ -1,23 +1,16 @@
-# Native media from Python and TypeScript
+# Python and TypeScript HTTP clients
 
 **English** · [简体中文](../docs_zh/multimodal-clients.md)
 
-Run `laya-multimodal-serve` with a trained native checkpoint. The Python and TypeScript SDKs send file
-bytes to `POST /v1/multimodal`. Their image asset methods use `POST /v1/systemone`.
+Use the Python or TypeScript SDK from the application process. The service loads the checkpoint.
+Send inline image, audio or video files through `POST /v1/multimodal`. To reference named images
+in state or questions, use the System One asset methods.
 
 ## Start the service
 
-Use the downloaded checkpoint and run these commands from the repository root.
-[Native checkpoint download](multimodal-release.md)
-
-```sh
-python -m pip install -e '.[multimodal,serve]'
-LAYA_HOST=127.0.0.1 LAYA_PRELOAD=0 \
-  LAYA_MULTIMODAL_MODEL="$PWD/models/jev-multimodal-qwen3.5-4b" laya-multimodal-serve
-```
-
-The first request loads the checkpoint when `LAYA_PRELOAD=0`. If you set `LAYA_API_KEY`,
-pass that bearer token to the SDK as `api_key` or `apiKey`. [Server settings](http-api.md)
+Start the service with a checkpoint that supports the requested media. If the server uses
+`LAYA_API_KEY`, pass the bearer token as `api_key` in Python or `apiKey` in TypeScript.
+[Start the HTTP service](http-api.md#start-the-service)
 
 On Windows PowerShell, select your checkpoint and start the launcher.
 

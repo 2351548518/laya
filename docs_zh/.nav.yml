@@ -2,33 +2,35 @@ nav:
   - index.md
   - 模型推理:
       - multimodal.md
-      - project-readme/recorded-inference.md
       - questions-and-answers.md
       - grounding.md
-      - routing.md
-      - structured.md
+      - project-readme/recorded-inference.md
       - cli-mcp.md
-      - vegaml.md
   - 训练与评测:
       - finetune.md
-      - project-readme
       - benchmarks.md
+      - v6 复现教程: project-readme
       - evals.md
-  - 部署:
+      - guardrail-limitations.md
+  - 服务与部署:
       - http-api.md
       - multimodal-clients.md
-      - typescript-sdk.md
       - docker.md
       - multimodal-release.md
       - security.md
   - 应用集成:
       - use-cases.md
-      - staged-adoption.md
-      - guardrail-limitations.md
-      - hooks
+      - routing.md
+      - structured.md
       - tools.md
-      - langchain.md
-      - llamaindex.md
-      - crewai.md
-      - agno.md
-  - API 参考: reference
+      - hooks
+      - staged-adoption.md
+      - 框架适配器:
+          - langchain.md
+          - llamaindex.md
+          - crewai.md
+          - agno.md
+  - 参考:
+      - Python API: reference
+      - typescript-sdk.md
+      - vegaml.md

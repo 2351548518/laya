@@ -70,6 +70,8 @@ Python 输出的 `answers.target.box` 是相对原图归一化的坐标。换算
 输入是一段 320 × 192 的生成视频，蓝色方块从左向右移动。请求设 `video_audio: false`，
 把画面交给模型，请它在 `right` 和 `left` 中选择整个片段里的移动方向。
 
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="移动方向题的输入视频" src="../../docs/project-readme/assets/recorded-examples/moving-square.mp4"></video>
+
 ![从 moving-square.mp4 在 0.25、0.75、1.25 和 1.75 秒采样的四张帧。](../../docs/project-readme/assets/recorded-examples/video-frames.png)
 
 | 字段 | 实测值 |

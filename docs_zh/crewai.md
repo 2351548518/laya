@@ -99,7 +99,7 @@ for task in (safe_task, adversarial_task):
 
 `confidence_threshold` 读取 `answer_confidence`。可用 `fallback_agent_index` 指定
 低置信度时的负责人，或用 `raise_on_low_confidence=True` 抛出 `LayaLowConfidenceError`。
-按实际候选数在独立集上验证阈值。 [校准](multimodal.md#calibration-and-evaluation)
+按实际候选数在独立集上验证阈值。 [校准](benchmarks.md#calibrate-confidence)
 
 <a name="4-remote-http-server-deployments"></a>
 

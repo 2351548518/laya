@@ -1,37 +1,39 @@
 nav:
   - English:
       - index.md
-      - Run a model:
+      - Inference:
           - multimodal.md
-          - project-readme/recorded-inference.md
           - questions-and-answers.md
           - grounding.md
-          - routing.md
-          - structured.md
+          - project-readme/recorded-inference.md
           - cli-mcp.md
-          - vegaml.md
-      - Train and evaluate:
+      - Training and evaluation:
           - finetune.md
-          - project-readme
           - benchmarks.md
+          - v6 reproduction: project-readme
           - evals.md
-      - Deploy:
+          - guardrail-limitations.md
+      - Serving and deployment:
           - http-api.md
           - multimodal-clients.md
-          - typescript-sdk.md
           - docker.md
           - multimodal-release.md
           - security.md
-      - Integrate:
+      - Application integration:
           - use-cases.md
-          - staged-adoption.md
-          - guardrail-limitations.md
-          - hooks
+          - routing.md
+          - structured.md
           - tools.md
-          - langchain.md
-          - llamaindex.md
-          - crewai.md
-          - agno.md
-      - API reference: reference
+          - hooks
+          - staged-adoption.md
+          - Framework adapters:
+              - langchain.md
+              - llamaindex.md
+              - crewai.md
+              - agno.md
+      - Reference:
+          - Python API: reference
+          - typescript-sdk.md
+          - vegaml.md
   # The site builder stages the root docs_zh/ directory at zh-CN/.
   - 简体中文: zh-CN

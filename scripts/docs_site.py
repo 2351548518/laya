@@ -10,7 +10,9 @@ from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CROSS_LANGUAGE_LINK = re.compile(r"(?<=\]\()(?:\.\./)+(?P<root>docs(?:_zh)?)/(?P<target>[^\s)]+)")
+CROSS_LANGUAGE_LINK = re.compile(
+    r'(?:(?<=\]\()|(?<=\bsrc="))(?:\.\./)+(?P<root>docs(?:_zh)?)/(?P<target>[^\s)"]+)'
+)
 
 
 def stage_docs(destination: Path) -> None:

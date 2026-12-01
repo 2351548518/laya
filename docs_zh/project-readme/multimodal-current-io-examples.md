@@ -2,7 +2,9 @@
 
 [English](../../docs/project-readme/multimodal-current-io-examples.md) · **简体中文**
 
-v6 的每个有数据的「模态 × 输出类型」组合各取三条训练记录，共 30 条。代码块展示请求与监督目标。媒体路径用示意文件名替换，原始记录可以用 ID 或样例索引定位。音频参考样例取自 Gemma 训练集。
+v6 的每个有数据的「模态 × 输出类型」组合各取三条训练记录，共 30 条。代码块展示请求与监督目标，
+媒体用简短的示意文件名表示。完整样例页可查看原始 JSON、图像和视频。音频参考样例取自 Gemma 训练集。
+[完整记录与媒体](multimodal-current-examples.md)
 
 本页的 `expected` 和 `gold` 是数据集监督。需要查看可下载媒体与模型实测响应时，使用
 [CPU 推理样例](recorded-inference.md)。
@@ -39,11 +41,8 @@ with (data / "train.jsonl").open("rb") as stream:
     stream.seek(entry["byte_offset"])
     record = json.loads(stream.readline())
 assert record["id"] == entry["id"]
-qid = entry["question_id"]
 print("Row:", entry["line_number"], "Source:", entry["source"])
-print(json.dumps(record["request"]["questions"][qid], ensure_ascii=False, indent=2))
-targets = {key: record[key][qid] for key in ("expected", "gold") if qid in record.get(key, {})}
-print(json.dumps(targets, ensure_ascii=False, indent=2))
+print(json.dumps(record, ensure_ascii=False, indent=2))
 for part, path in record.get("media_files", {}).items():
     print(part, (data / path).resolve())
 PY

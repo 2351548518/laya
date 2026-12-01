@@ -85,7 +85,7 @@ that block is `null`. Calibration method and owner are the application's to reco
 and a candidate.
 
 Review irreversible or high-cost actions before execution even at high model confidence.
-[Confidence fields](questions-and-answers.md#reading-confidence) · [Native calibration](multimodal.md#calibration-and-evaluation)
+[Confidence fields](questions-and-answers.md#reading-confidence) · [Native calibration](benchmarks.md#calibrate-confidence)
 
 ### Attacker-controlled context
 

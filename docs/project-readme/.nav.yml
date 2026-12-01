@@ -1,7 +1,9 @@
 nav:
   - index.md
-  - multimodal.md
+  - architecture.md
+  - training-method.md
   - multimodal-current.md
-  - multimodal-release.md
   - multimodal-current-io-examples.md
   - multimodal-current-examples.md
+  - multimodal.md
+  - multimodal-release.md

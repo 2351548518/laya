@@ -2,9 +2,8 @@
 
 [English](../docs/grounding.md) · **简体中文**
 
-单框头与其他决策共享骨干。读取最后一个有效隐藏状态，依次执行层归一化、线性投影、GELU
-和末级线性层。五个输出分别编码四个坐标和一个定位质量 logit。训练配方中的 `single-v1` 头
-为每道题定位一个被指代的物体。
+用 Box 问题定位指定图片中被指代的物体。`single-v1` 定位头读取共享基座模型中最后一个有效 token 的
+隐藏状态，预测四项边界坐标和一个定位质量 logit。[定位头架构](project-readme/architecture.md)
 
 <a name="prediction-contract"></a>
 
@@ -60,7 +59,7 @@ print(json.dumps(target, indent=2))
 | 右下 | `(right × 600, bottom × 400)` | `(420, 307)` |
 
 原始分数估计预测框与标注框的交并比（IoU）。应用 Box 校准后，该字段估计图像有标注目标时
-IoU 达到 0.5 的概率。 [Box 校准](multimodal.md#calibration-and-evaluation) ·
+IoU 达到 0.5 的概率。 [Box 校准](benchmarks.md#calibrate-confidence) ·
 [全部实测响应](../docs/project-readme/assets/recorded-examples/responses.json)
 
 每道定位题执行一次骨干前向，生成 token 数为零。
@@ -91,7 +90,7 @@ IoU 达到 0.5 的概率。 [Box 校准](multimodal.md#calibration-and-evaluatio
 
 `finetune_grounding` 可将定位行与 `choice`、`noul`、`score` 混合训练。框损失包含坐标 L1、
 广义 IoU（GIoU）和以实测 IoU 为监督的质量损失。开发集选模可以组合框命中率与按模态宏平均的决策准确率。
-[联合训练](finetune.md) · [张量维度](project-readme/multimodal-current.md#architecture)
+[联合训练](finetune.md) · [张量维度](project-readme/architecture.md)
 
 <a name="evaluation-and-scope"></a>
 

@@ -81,7 +81,7 @@ print(result["response"])
 `confidence_threshold` reads `answer_confidence`, the `max(p)` confidence the calibration figures
 are computed on, when the answer carries it, and falls back to the entropy `confidence` otherwise.
 Fit and validate thresholds on held-out data from the checkpoint and question types you deploy.
-[Native calibration](multimodal.md#calibration-and-evaluation)
+[Native calibration](benchmarks.md#calibrate-confidence)
 
 ### Following the backend's native review policy
 

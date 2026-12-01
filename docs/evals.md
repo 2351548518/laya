@@ -2,15 +2,10 @@
 
 **English** · [简体中文](../docs_zh/evals.md)
 
-For native multimodal accuracy and single-box geometry, use the local checkpoint evaluator.
-[Native benchmarks](benchmarks.md)
-
-`laya_multimodal.evaluation.evaluator` turns a labelled dataset into a repeatable score, and a baseline into a
-pass/fail gate, so a quality change is a reviewable diff instead of a hand-check.
-
-The metric math and the dataset parser are pure Python plus numpy and never import torch, so
-they run with no weights. Running a dataset against a checkpoint needs the checkpoint and
-takes its normal load time.
+Use the text evaluator to score labelled decisions and compare saved reports against a baseline.
+Validation and report comparison can run with the dataset and report files alone. A prediction run
+also needs a checkpoint or a supplied runner. For media and Box targets, use the local checkpoint
+evaluator. [Multimodal evaluation](benchmarks.md)
 
 ## Quickstart
 
@@ -18,8 +13,9 @@ takes its normal load time.
 # check the format without a model
 laya-multimodal eval validate research/evals/fixture.jsonl
 
-# score a labelled set on one checkpoint, with thresholds and a baseline
+# score a labelled set on the selected checkpoint
 laya-multimodal eval run data.jsonl --model multimodal --device cpu \
+    --checkpoint models/jev-multimodal-qwen3.5-4b \
     --min-accuracy 0.8 --max-ece 0.05 --score-within 0.25 --slice language \
     --json report.json --markdown report.md
 
@@ -27,211 +23,15 @@ laya-multimodal eval run data.jsonl --model multimodal --device cpu \
 laya-multimodal eval compare report.json --baseline baseline.json --tolerance choice_accuracy=0.02
 ```
 
-Exit codes: `0` on success, `1` when a threshold or a baseline tolerance fails, `2` on a
-usage error. `run` prints the overall metrics and any requested slices to stdout, and writes
-the full report and a Markdown summary when `--json` / `--markdown` are given.
-
-## Comparing a student with repeated teacher decisions
-
-When a teacher gives different answers to the same input, a single saved answer
-does not describe its repeatability. `compare_agreement` compares a student and
-an independent teacher repeat against one fixed reference teacher observation.
-It takes three saved runs and needs no model weights or teacher service:
-
-```bash
-laya-multimodal eval agreement reference.json repeat.json student.json \
-    --bootstrap-samples 2000 --seed 0 --json agreement.json
-```
-
-Without `--json`, the command writes the report to stdout. `--seed` controls only
-the bootstrap, not model generation. Success exits `0`; malformed or misaligned
-runs exit `2`. This command does not apply a replacement or quality gate.
-
-Each input is a JSON object with the following shape:
-
-```json
-{
-  "schema": "laya-agreement-run/1",
-  "run_id": "teacher-reference",
-  "provenance": {
-    "model": "teacher-checkpoint",
-    "revision": null,
-    "settings": {"temperature": 0.7, "prompt_template": "Choose one label."},
-    "seed": 42
-  },
-  "cases": [{
-    "id": "ticket-001",
-    "state": "I was charged twice.",
-    "questions": {"route": {
-      "type": "choice",
-      "instructions": "Select the team responsible for this request.",
-      "criteria": ["billing", "support"]
-    }},
-    "answers": {"route": "billing"},
-    "language": "en",
-    "tags": ["duplicate-charge"]
-  }]
-}
-```
-
-Use a distinct `run_id` for each observation run. All three runs must contain
-exactly the same unique case IDs, states, question definitions, language and tags;
-row order may differ. A state must be non-null JSON. Question definitions preserve option order and accept
-non-empty criteria dictionaries or lists of distinct string labels. Answers must
-cover every question. A student answer may be `null` for abstention; teacher
-answers must be labels. Missing cases, unknown labels, non-finite JSON values and
-duplicate JSON object keys in CLI inputs are errors, rather than omitted samples.
-
-The two teacher runs must declare identical model, revision and settings. Put
-sampling parameters and the prompt template in `settings`, and repetition seeds
-outside it. Other metadata, such as the dataset revision and generation script,
-is preserved. Record immutable model revisions when available; explicitly use
-`null` when unknown. The report flags unknown revisions but cannot verify that
-the recorded provenance is accurate or that the teacher calls were independent.
-Input object order is significant, matching Laya's serialization of structured
-states and questions; keep it identical across the runs.
-
-To run a local student after validating the teacher records:
-
-```python
-import json
-import laya_multimodal
-from laya_multimodal.evaluation.evaluator import evaluate_agreement
-
-with open("reference.json", encoding="utf-8") as handle:
-    reference = json.load(handle)
-with open("repeat.json", encoding="utf-8") as handle:
-    repeat = json.load(handle)
-revision = "YOUR_CHECKPOINT_COMMIT"
-with laya_multimodal.Router(device="cpu", revision=revision) as runner:
-    report = evaluate_agreement(
-        runner, reference, repeat, model="multimodal",
-        student_provenance={
-            "model": "ZeeoRe/jev-multimodal-qwen3.5-4b", "revision": revision,
-            "settings": {"device": "cpu"},
-        },
-    )
-print(report["overall"])
-```
-
-The runner uses the same `predict(state, questions, model=...)` protocol as the
-labelled harness (for example, `laya_multimodal.Router`). Inputs are
-copied before inference. Runner failures propagate; invalid or incomplete outputs
-raise `EvalError`. A choice flagged `abstention="abstained"` becomes a null
-observation, while its underlying choice must still be a valid label.
-
-The separate `laya-agreement-report/1` report records provenance, input hashes,
-individual paired decisions and rates sliced by question ID, language and tag.
-For every decision, teacher repeat agreement is `repeat == reference`, student
-agreement is `student == reference`, and the paired delta is their difference.
-All rates use the full decision count: abstentions contribute zero agreement and
-reduce `student_coverage`. The 95% percentile interval resamples whole case IDs,
-keeping their questions together, and recomputes the ratio of decision sums. It
-is deterministic for fixed inputs, seed and bootstrap count (100–100000). With
-fewer than two cases the interval is `null`. Slice rates have no intervals.
-
-Agreement is not accuracy, and teacher repeatability is not a theoretical ceiling.
-Both models can agree on a wrong answer. The interval describes variation across
-the supplied cases with their saved observations; it does not capture additional
-teacher generations. An interval containing zero does not establish equivalence.
-Inspect slices and individual decisions for label skew, and use labelled evals
-for correctness or calibration claims.
-
-[`examples/evals/teacher_agreement.py`](https://github.com/NandhaKishorM/laya/blob/main/examples/evals/teacher_agreement.py)
-replays two published teacher observations from a pinned public dataset against
-a local Laya checkpoint, saving the three runs and their report. Its small fixed
-sample demonstrates the workflow, not deployment readiness.
-
-## Attributing shortlist errors
-
-For a labelled high-cardinality choice set, `laya_multimodal.evaluation.choice.evaluate_shortlist`
-uses the existing `predict_shortlist` path and the regular evaluation harness. It
-answers two separate questions: did retrieval keep the gold label, and did Laya
-choose it when it was present? This is an opt-in Python API for choice labels;
-ordinary `laya-multimodal eval run` reports are unchanged.
-
-```python
-import laya_multimodal
-from laya_multimodal.evaluation.evaluator import Dataset
-from laya_multimodal.evaluation.choice import evaluate_shortlist
-from laya_multimodal.decisions.shortlist import embed_fn_from_agent
-
-agent = laya_multimodal.load()  # use the native checkpoint input embeddings
-dataset_path = "intents.jsonl"
-dataset = Dataset.from_jsonl(dataset_path)
-report = evaluate_shortlist(
-    agent, dataset, embed_fn_from_agent(agent), k=20,
-    checkpoint_id="my-checkpoint@revision", embedder_id="my-encoder@revision",
-    dataset_path=dataset_path,
-)
-print(report.overall)
-print(report.cases[0]["shortlist_status"])
-```
-
-Use the same embedding function and checkpoint as the deployment being measured.
-The two identifiers are supplied by the caller and should name immutable revisions;
-the report cannot infer the weights behind an arbitrary callable. `dataset_path`
-records the file's SHA256 alongside the existing question fingerprint. Each case
-keeps the actual shortlist labels and one of `correct`, `retrieval_miss`, or
-`decision_miss`. `shortlist_recall_at_k` is the fraction of gold labels retained.
-`shortlist_accuracy_on_recalled` is correct decisions divided by retained cases;
-it is omitted when none were retained. The existing `choice_accuracy` remains
-end-to-end accuracy over all cases, including retrieval misses. The shortlist
-metrics appear in the same language, model, question and tag slices. Request
-latency includes embedding and the decision call; the report does not isolate
-stage timings. With `k >= n`, the original question passes through and retrieval
-recall is 1 without calling the embedder.
-
-This does not reproduce the BANKING77 results in [issue #102](https://github.com/NandhaKishorM/laya/issues/102):
-those numbers depend on its dataset, checkpoint and bi-encoder. This API makes the
-same kind of diagnosis repeatable on a caller's own labelled set.
-
-## Attributing tournament errors
-
-For a labelled many-option choice set, `laya_multimodal.evaluation.choice.evaluate_tournament`
-runs the existing `predict_tournament` path and keeps its finalist metadata in the
-regular evaluation report:
-
-```python
-import laya_multimodal
-from laya_multimodal.evaluation.evaluator import Dataset
-from laya_multimodal.evaluation.choice import evaluate_tournament
-
-agent = laya_multimodal.load()
-dataset_path = "intents.jsonl"
-report = evaluate_tournament(
-    agent, Dataset.from_jsonl(dataset_path), group_size=16,
-    checkpoint_id="my-checkpoint@revision", dataset_path=dataset_path,
-)
-print(report.overall)
-print(report.cases[0]["tournament_status"])
-```
-
-Each choice case records its finalists and number of elimination rounds, and is
-classified as `correct`, `elimination_miss` (the gold label did not reach the
-final call), or `final_choice_miss` (it survived, but the final call chose another
-label). `tournament_survival_rate` is the fraction of all choices whose gold label
-reached the final call; choices needing no elimination are included. Conditional
-`tournament_accuracy_on_survivors` is omitted when none survived. Ordinary
-`choice_accuracy` remains end-to-end accuracy, and all three metrics appear in the
-existing language, model, question and tag slices. Request latency includes every
-tournament round; the report does not time rounds separately.
-
-Use the checkpoint and group size you intend to deploy. The caller supplies the
-checkpoint identifier, ideally an immutable revision; the report cannot inspect
-the weights. Passing `dataset_path` records a SHA256 of the JSONL bytes. The
-`laya-tournament-evals-report/1` schema and group size prevent a baseline gate
-from comparing different strategies as though they were the same measurement.
-Compare group sizes side by side on development data, then evaluate the chosen
-size once on held-out data. The runtime's final probabilities and confidence are
-over finalists, not over the original labels. The metadata identifies whether
-elimination lost the gold label, but not which round lost it.
+Exit code `0` means success, `1` means a threshold or baseline tolerance failed, and `2` means
+a usage error. The `run` command prints overall metrics and requested breakdowns. Use `--json`
+for the full report and `--markdown` for the human-readable summary.
 
 ## Native checkpoint
 
-Use `laya-multimodal eval run bench.jsonl --checkpoint /path/to/checkpoint` for labelled text decisions.
-For native media and single-box labels, use `scripts/multimodal/evaluate.py`.
-[Native evaluation](multimodal.md#calibration-and-evaluation)
+`--checkpoint` supplies the native weights to the router. `--model multimodal` selects those
+weights for every row. For reproducible comparisons, record the checkpoint revision and keep the
+decision prompts, threshold settings and data fixed.
 
 ## Dataset format
 
@@ -272,21 +72,17 @@ Each metric is computed per answer where it applies and aggregated over the data
 | `latency_p50_ms`, `latency_p95_ms` | per request | wall time each request waited, informational -- see [batching](#batching-and-timing) |
 | `cost_per_decision_p50_ms`, `cost_per_decision_p95_ms` | per decision | a call's wall time divided by the rows it carried, informational |
 
-A "known label" is one `_correct` can judge: a `choice` answer against a string label, or a `noul`
-answer against a boolean. A `score` answer has no `correct` value at any tolerance, so it is left out
-of all five of those metrics -- `ece` included, because `ece`, `brier`, `aurc` and both
-`selective_accuracy@*` read one and the same `(confidence, correct)` column. A `score`-only dataset
-therefore publishes no `ece` however confident its answers are, and `--max-ece` over it fails with
-`metric 'ece' is not in the report` rather than passing on a number that was never computed.
+Confidence-versus-correctness metrics use Choice answers with a label and Noul answers with a
+Boolean target. For a Score-only dataset, use MAE or a tolerance metric such as
+`score_within_0.25`. An ECE threshold on that dataset fails with `metric 'ece' is not in the report`.
 
 ## Which confidence a metric reads
 
-Every row above that takes a confidence (`ece`, `brier`, `aurc`, both `selective_accuracy@*`,
-`mean_confidence`) gets its column from `laya_multimodal.evaluation.evaluator._answer_confidence`, which prefers
-`answer["answer_confidence"]` -- the probability of the answer being reported, the quantity temperature
-scaling fits. Predictions are over-confident when their confidence exceeds observed accuracy.
-Use ECE and the coverage metrics to check confidence on a held-out split.
-[Native calibration](multimodal.md#calibration-and-evaluation)
+The evaluator uses the same confidence lookup for ECE, Brier, AURC, selective accuracy and
+mean confidence. It prefers `answer_confidence`, the maximum candidate probability. Predictions
+are over-confident in a confidence group when its mean confidence exceeds its observed accuracy.
+Use a held-out split to measure calibration and accuracy at different coverage thresholds.
+[Native calibration](benchmarks.md#calibrate-confidence)
 
 An answer that carries no `answer_confidence` falls through, in order, to `confidence`, then
 `max(p, 1 - p)` for a `noul`, then `max(probabilities)`. For `choice` and `score`,
@@ -515,3 +311,201 @@ are reported with the same semantics as `run`. The checkpoint↔report relations
 as a deterministic conflict: if both artifacts expose the same `dataset_sha256`/`questions_sha256`
 with different values, it is `INCOMPARABLE`. Everything else is `UNKNOWN` — matching `laya_version`
 alone never proves a match, and differing `laya_version` alone never proves a conflict.
+
+## Diagnose differences between runs
+
+### Comparing a student with repeated teacher decisions
+
+When a teacher gives different answers to the same input, a single saved answer
+does not describe its repeatability. `compare_agreement` compares a student and
+an independent teacher repeat against one fixed reference teacher observation.
+It takes three saved runs and needs no model weights or teacher service:
+
+```bash
+laya-multimodal eval agreement reference.json repeat.json student.json \
+    --bootstrap-samples 2000 --seed 0 --json agreement.json
+```
+
+Without `--json`, the command writes the report to stdout. `--seed` controls only
+the bootstrap, not model generation. Success exits `0`; malformed or misaligned
+runs exit `2`. This command does not apply a replacement or quality gate.
+
+Each input is a JSON object with the following shape:
+
+```json
+{
+  "schema": "laya-agreement-run/1",
+  "run_id": "teacher-reference",
+  "provenance": {
+    "model": "teacher-checkpoint",
+    "revision": null,
+    "settings": {"temperature": 0.7, "prompt_template": "Choose one label."},
+    "seed": 42
+  },
+  "cases": [{
+    "id": "ticket-001",
+    "state": "I was charged twice.",
+    "questions": {"route": {
+      "type": "choice",
+      "instructions": "Select the team responsible for this request.",
+      "criteria": ["billing", "support"]
+    }},
+    "answers": {"route": "billing"},
+    "language": "en",
+    "tags": ["duplicate-charge"]
+  }]
+}
+```
+
+Use a distinct `run_id` for each observation run. All three runs must contain
+exactly the same unique case IDs, states, question definitions, language and tags;
+row order may differ. A state must be non-null JSON. Question definitions preserve option order and accept
+non-empty criteria dictionaries or lists of distinct string labels. Answers must
+cover every question. A student answer may be `null` for abstention; teacher
+answers must be labels. Missing cases, unknown labels, non-finite JSON values and
+duplicate JSON object keys in CLI inputs are errors, rather than omitted samples.
+
+The two teacher runs must declare identical model, revision and settings. Put
+sampling parameters and the prompt template in `settings`, and repetition seeds
+outside it. Other metadata, such as the dataset revision and generation script,
+is preserved. Record immutable model revisions when available; explicitly use
+`null` when unknown. The report flags unknown revisions but cannot verify that
+the recorded provenance is accurate or that the teacher calls were independent.
+Input object order is significant, matching Laya's serialization of structured
+states and questions; keep it identical across the runs.
+
+To run a local student after validating the teacher records:
+
+```python
+import json
+import laya_multimodal
+from laya_multimodal.evaluation.evaluator import evaluate_agreement
+
+with open("reference.json", encoding="utf-8") as handle:
+    reference = json.load(handle)
+with open("repeat.json", encoding="utf-8") as handle:
+    repeat = json.load(handle)
+revision = "YOUR_CHECKPOINT_COMMIT"
+with laya_multimodal.Router(device="cpu", revision=revision) as runner:
+    report = evaluate_agreement(
+        runner, reference, repeat, model="multimodal",
+        student_provenance={
+            "model": "ZeeoRe/jev-multimodal-qwen3.5-4b", "revision": revision,
+            "settings": {"device": "cpu"},
+        },
+    )
+print(report["overall"])
+```
+
+The runner uses the same `predict(state, questions, model=...)` protocol as the
+labelled harness (for example, `laya_multimodal.Router`). Inputs are
+copied before inference. Runner failures propagate; invalid or incomplete outputs
+raise `EvalError`. A choice flagged `abstention="abstained"` becomes a null
+observation, while its underlying choice must still be a valid label.
+
+The separate `laya-agreement-report/1` report records provenance, input hashes,
+individual paired decisions and rates sliced by question ID, language and tag.
+For every decision, teacher repeat agreement is `repeat == reference`, student
+agreement is `student == reference`, and the paired delta is their difference.
+All rates use the full decision count: abstentions contribute zero agreement and
+reduce `student_coverage`. The 95% percentile interval resamples whole case IDs,
+keeping their questions together, and recomputes the ratio of decision sums. It
+is deterministic for fixed inputs, seed and bootstrap count (100–100000). With
+fewer than two cases the interval is `null`. Slice rates have no intervals.
+
+Agreement is not accuracy, and teacher repeatability is not a theoretical ceiling.
+Both models can agree on a wrong answer. The interval describes variation across
+the supplied cases with their saved observations; it does not capture additional
+teacher generations. An interval containing zero does not establish equivalence.
+Inspect slices and individual decisions for label skew, and use labelled evals
+for correctness or calibration claims.
+
+[`examples/evals/teacher_agreement.py`](https://github.com/NandhaKishorM/laya/blob/main/examples/evals/teacher_agreement.py)
+replays two published teacher observations from a pinned public dataset against
+a local Laya checkpoint, saving the three runs and their report. Its small fixed
+sample demonstrates the workflow, not deployment readiness.
+
+### Attributing shortlist errors
+
+For a labelled high-cardinality choice set, `laya_multimodal.evaluation.choice.evaluate_shortlist`
+uses the existing `predict_shortlist` path and the regular evaluation harness. It
+answers two separate questions: did retrieval keep the gold label, and did Laya
+choose it when it was present? This is an opt-in Python API for choice labels;
+ordinary `laya-multimodal eval run` reports are unchanged.
+
+```python
+import laya_multimodal
+from laya_multimodal.evaluation.evaluator import Dataset
+from laya_multimodal.evaluation.choice import evaluate_shortlist
+from laya_multimodal.decisions.shortlist import embed_fn_from_agent
+
+agent = laya_multimodal.load()  # use the native checkpoint input embeddings
+dataset_path = "intents.jsonl"
+dataset = Dataset.from_jsonl(dataset_path)
+report = evaluate_shortlist(
+    agent, dataset, embed_fn_from_agent(agent), k=20,
+    checkpoint_id="my-checkpoint@revision", embedder_id="my-encoder@revision",
+    dataset_path=dataset_path,
+)
+print(report.overall)
+print(report.cases[0]["shortlist_status"])
+```
+
+Use the same embedding function and checkpoint as the deployment being measured.
+The two identifiers are supplied by the caller and should name immutable revisions;
+the report cannot infer the weights behind an arbitrary callable. `dataset_path`
+records the file's SHA256 alongside the existing question fingerprint. Each case
+keeps the actual shortlist labels and one of `correct`, `retrieval_miss`, or
+`decision_miss`. `shortlist_recall_at_k` is the fraction of gold labels retained.
+`shortlist_accuracy_on_recalled` is correct decisions divided by retained cases;
+it is omitted when none were retained. The existing `choice_accuracy` remains
+end-to-end accuracy over all cases, including retrieval misses. The shortlist
+metrics appear in the same language, model, question and tag slices. Request
+latency includes embedding and the decision call; the report does not isolate
+stage timings. With `k >= n`, the original question passes through and retrieval
+recall is 1 without calling the embedder.
+
+This does not reproduce the BANKING77 results in [issue #102](https://github.com/NandhaKishorM/laya/issues/102):
+those numbers depend on its dataset, checkpoint and bi-encoder. This API makes the
+same kind of diagnosis repeatable on a caller's own labelled set.
+
+### Attributing tournament errors
+
+For a labelled many-option choice set, `laya_multimodal.evaluation.choice.evaluate_tournament`
+runs the existing `predict_tournament` path and keeps its finalist metadata in the
+regular evaluation report:
+
+```python
+import laya_multimodal
+from laya_multimodal.evaluation.evaluator import Dataset
+from laya_multimodal.evaluation.choice import evaluate_tournament
+
+agent = laya_multimodal.load()
+dataset_path = "intents.jsonl"
+report = evaluate_tournament(
+    agent, Dataset.from_jsonl(dataset_path), group_size=16,
+    checkpoint_id="my-checkpoint@revision", dataset_path=dataset_path,
+)
+print(report.overall)
+print(report.cases[0]["tournament_status"])
+```
+
+Each choice case records its finalists and number of elimination rounds, and is
+classified as `correct`, `elimination_miss` (the gold label did not reach the
+final call), or `final_choice_miss` (it survived, but the final call chose another
+label). `tournament_survival_rate` is the fraction of all choices whose gold label
+reached the final call; choices needing no elimination are included. Conditional
+`tournament_accuracy_on_survivors` is omitted when none survived. Ordinary
+`choice_accuracy` remains end-to-end accuracy, and all three metrics appear in the
+existing language, model, question and tag slices. Request latency includes every
+tournament round; the report does not time rounds separately.
+
+Use the checkpoint and group size you intend to deploy. The caller supplies the
+checkpoint identifier, ideally an immutable revision; the report cannot inspect
+the weights. Passing `dataset_path` records a SHA256 of the JSONL bytes. The
+`laya-tournament-evals-report/1` schema and group size prevent a baseline gate
+from comparing different strategies as though they were the same measurement.
+Compare group sizes side by side on development data, then evaluate the chosen
+size once on held-out data. The runtime's final probabilities and confidence are
+over finalists, not over the original labels. The metadata identifies whether
+elimination lost the gold label, but not which round lost it.

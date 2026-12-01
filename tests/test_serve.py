@@ -3647,7 +3647,7 @@ def test_http_api_page_documents_exactly_the_health_fields():
     assert returned, "health() returns no literal keys; retarget this"
 
     page = open(os.path.join(ROOT, "docs", "http-api.md"), encoding="utf-8").read()
-    section = page[page.index("### `GET /health`"):page.index("### `POST")]
+    section = page.split("### `GET /health`\n", 1)[1].split("\n### ", 1)[0]
     sample = json.loads(section.split("```json", 1)[1].split("```", 1)[0])
 
     assert sorted(sample) == sorted(returned), "the sample says %s, health() returns %s" % (

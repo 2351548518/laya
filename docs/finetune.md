@@ -1,25 +1,73 @@
-# Joint fine-tuning
+# Train a multimodal decision model
 
 **English** · [简体中文](../docs_zh/finetune.md)
 
-Adapt an original local Qwen3.5 or Gemma 4 backbone for typed decisions and one box per image
-question. The joint recipe has two stages. Head warmup freezes the backbone. LoRA fine-tuning
-starts from the selected warmup checkpoint, creates an optimizer and adds low-rank adapters.
-[Data format](multimodal.md#local-jsonl-data-loading) · [v6 shapes and objectives](project-readme/multimodal-current.md#training)
+Use `laya-multimodal train` to train a decision head and a single-box localization head on one
+backbone. First fit the heads with the backbone frozen. Then start joint LoRA fine-tuning from the
+selected warmup checkpoint with a new optimizer. The examples here use the repository's starter
+recipes. The v6 reproduction guide records the settings and data of that specific experiment.
+[v6 architecture and objectives](project-readme/training-method.md)
 
 ![The recorded v6 run warms up the readout heads, adds LoRA adapters, then selects a checkpoint using separate decision and box development data.](project-readme/assets/training.en.png)
 
-The diagram describes the recorded v6 run. The starter commands below use `configs/head.json`
-and `configs/sft.json` for their batch size, evaluation cadence and learning rates.
+The diagram follows the recorded v6 run. The commands below read their batch sizes, learning
+rates and evaluation intervals from `configs/head.json` and `configs/sft.json`.
+
+## Prepare JSONL
+
+Use one question per row for joint training. Keep related records in the same split by group
+and media identity. Resolve each relative media path from the JSONL file's directory.
+
+| File | Role |
+| --- | --- |
+| `warmup.jsonl` | Examples for head warmup. This split can be drawn from the training data. |
+| `train.jsonl` | Decision and single-box examples for joint fine-tuning. |
+| `dev.jsonl` | Single-box development data for checkpoint selection. |
+| `decision_dev.jsonl` | Decision development data for checkpoint selection. |
+| `calibration.jsonl` | Separate labeled data to fit decision probabilities. |
+| `test.jsonl` | Held-out decisions and boxes for the final evaluation. |
+
+A prepared text or image row has a System One-shaped `request` and its supervision beside it.
+The example binds the `scene` asset in `request.state` to a local file using the `picture` part.
+The same question ID `action` identifies the question and its expected answer.
+
+```json
+{"id":"scene-1","group":"episode-1","request":{"model":"multimodal","state":["scene","Current scene"],"assets":{"scene":{"type":"image","part":"picture"}},"questions":{"action":{"type":"choice","instructions":"Choose the next action.","criteria":{"continue":"continue normally","inspect":"inspect the situation"}}}},"media_files":{"picture":"images/scene.jpg"},"expected":{"action":"inspect"}}
+```
+
+`multimodal` labels a local record. Use the deployed model alias when sending the request to an
+HTTP service. `expected` accepts a Choice key, a Noul Boolean, a zero-based Score level or a typed
+Box target. Put annotated distributions in `gold[question_id].probabilities`. A Box target uses
+normalized edges and `confidence: null`. The loader also accepts flat native records and
+Kev text questions with a `label`. Audio and video rows use the local media fields in `state`.
+[Annotated examples](project-readme/multimodal-current-io-examples.md) · [Box target format](grounding.md#training-records)
+
+Run the converter from the checkout root after installing `.[multimodal]`. Supply the input files
+that you prepared for each split. Choose a new output directory.
+
+```bash
+data=multimodal-data/example/native
+python scripts/multimodal/prepare_dataset.py --training \
+  --split train=path/to/train.jsonl --split warmup=path/to/warmup.jsonl \
+  --split dev=path/to/box-dev.jsonl --split decision_dev=path/to/decision-dev.jsonl \
+  --split calibration=path/to/calibration.jsonl --split test=path/to/test.jsonl \
+  --out "$data"
+```
+
+Prepared rows can include `option_orders` to preserve the intended option order. Qwen training
+can also validate an existing `training_admission` receipt against the run's processor and `max_len`.
+Use the native record format for audio, video and Score rubrics with more than ten levels. Use
+`prepare_systemone.py` to export text and image requests for System One HTTP evaluation.
+The converter writes the prepared split files and a manifest for later evaluation.
+[Dataset command reference](https://github.com/2351548518/laya/tree/main/scripts/multimodal) ·
+[Published dataset and provenance](https://huggingface.co/datasets/ZeeoRe/open-jev-omni-public)
 
 <a name="run-the-joint-trainer"></a>
 
-## Prepare data and run both stages
+## Run both stages
 
-Install `.[multimodal]` and run from the checkout root. Prepare `train.jsonl`, `warmup.jsonl`,
-`dev.jsonl` for box selection and `decision_dev.jsonl` for decision selection. Keep calibration
-and final test samples separate by group and media identity. The prepared directory must match
-the processor and `max_len` used for training.
+Run both commands from the checkout root. The second command reads the selected warmup checkpoint
+from the training report. Set `base` to the original backbone and `data` to the prepared directory.
 
 ```bash
 base=models/pretrained/Qwen3.5-4B
@@ -38,15 +86,16 @@ laya-multimodal train --model "$warmup_checkpoint" --data "$data" \
   --out "$run/sft" --config configs/sft.json --visual-only --allow-unadmitted
 ```
 
-This example allows ordinary local JSONL without saved processor admission. With processor
-receipts, omit `--allow-unadmitted`. For an audio-capable Gemma 4 backbone, omit `--visual-only`
-and use the appropriate audio or video records. Select GPUs through `CUDA_VISIBLE_DEVICES`. For
-four processes, replace `laya-multimodal train` in each command with
+`--allow-unadmitted` accepts ordinary Qwen JSONL without a saved processor receipt. Input checks
+still enforce the modality and context budget. Use Qwen with `--visual-only` and use the Gemma 4
+recipe for waveform audio. Select GPUs through `CUDA_VISIBLE_DEVICES`. For four processes,
+replace `laya-multimodal train` in each command with
 `torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train` or follow the
 recorded v6 launch example. [v6 two-stage example](project-readme/multimodal.md#reproduce)
 
-A merged checkpoint with the candidate readout and v2 prompt includes the backbone configuration
-needed to start a new run. Head-only and LoRA checkpoints also need their original backbone.
+`--require-original-base` checks for fresh initialization in the warmup command. A separate
+fine-tuning run can start from a compatible trained checkpoint. Head-only and LoRA checkpoints
+reference the original backbone weights.
 
 ## Targets and losses
 
@@ -74,7 +123,7 @@ A hard `expected` label `"inspect"` becomes `[0, 1]` for the candidate order
 loss helps shape probabilities, and ranked probability score (RPS) supervises ordinal
 questions. For a box, use coordinate L1, generalized IoU (GIoU) and the quality loss, which
 uses the model's observed IoU against the target.
-[Worked losses](project-readme/multimodal-current.md#worked-losses) · [Box target](grounding.md#training-records)
+[Worked losses](project-readme/training-method.md#worked-losses) · [Box target](grounding.md#training-records)
 
 ## Batch and memory settings
 
@@ -96,25 +145,28 @@ For Qwen LoRA, the visual encoder stays frozen. The default recipe trains langua
 the visual merger and both readouts. Gradient checkpointing, group learning rates and cosine
 decay after warmup are available through the recipe.
 
+Set `box_small_scale` above 1 to try full-image enlargement for targets below 2% of the image
+area. After the first third of the run, seeded sampling selects roughly half of eligible Box
+examples. Normalized edges still describe the enlarged image. The processor falls back to its
+usual image input when enlargement exceeds the context budget. Evaluation uses the usual
+processor settings.
+
 ## Resume and monitor
 
-Use the selected path in `training_report.json` for export or final evaluation. The LoRA
-recipe ranks eligible checkpoints by the harmonic mean of single-box Acc@IoU≥0.5 and the
-unweighted average of decision accuracy across the available development modalities. The
-retention limits apply before selection. The offline evaluator's `harmonic_accuracy` uses
-overall decision accuracy across examples in place of the modality average.
-[Evaluation metrics](benchmarks.md)
+For export and final evaluation, read `checkpoint` from `training_report.json`. The report also
+records the last saved weights. The starter LoRA recipe applies the regression limits, then ranks
+eligible checkpoints by the harmonic mean of single-box Acc@IoU ≥ 0.5 and modality-macro decision
+accuracy. [Checkpoint selection and test metrics](benchmarks.md)
 
-The report distinguishes the selected checkpoint from the last saved weights.
-
-Enable `checkpoint_every` to save recoverable optimizer snapshots. Resume with
+Set `checkpoint_every` to save optimizer snapshots. `checkpoint_latest.json` points to the
+latest recoverable snapshot. Resume with
 `--resume RUN_DIRECTORY` and the original model, data, configuration, GPU count and deterministic
 settings. The snapshot restores the optimizer, sample order and rank RNG state at the saved step.
 [Resume tutorial](project-readme/multimodal.md#resume)
 
 Install `.[multimodal,swanlab]` and set `--swanlab local` for runs under `OUT/swanlog`,
 or authenticate and use `--swanlab online --swanlab-project PROJECT`. Rank zero records optimizer
-steps, losses, gradient norms, learning rates and later development metrics.
+steps, losses, gradient norms, learning rates and development metrics.
 [SwanLab](project-readme/multimodal.md#swanlab)
 
 For Python calls use `GroundingTrainConfig` and `finetune_grounding` in `laya_multimodal.train`.

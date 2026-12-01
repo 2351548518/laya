@@ -1,23 +1,70 @@
-# 联合微调
+# 训练多模态决策模型
 
 [English](../docs/finetune.md) · **简体中文**
 
-从本地原始 Qwen3.5 或 Gemma 4 基座开始，让模型学习类型化决策和每道图像题的单框定位。
-联合配方分两阶段。预热先冻结骨干，训练两个头。LoRA 微调从选中的预热检查点出发，创建
-新的优化器并加上低秩适配器。 [数据格式](multimodal.md#local-jsonl-data-loading) · [v6 维度与目标](project-readme/multimodal-current.md#training)
+使用 `laya-multimodal train` 在同一个基座模型上训练决策头和单框定位头。预热阶段冻结基座模型，
+只拟合两个模型头。联合 LoRA 微调从选中的预热检查点开始，并重新初始化优化器。下文使用仓库的
+入门配置。v6 复现教程提供该次实验的具体数据和参数。[v6 架构与训练目标](project-readme/training-method.md)
 
 ![记录中的 v6 先预热两个读出头，再用 LoRA 联合微调，最后用分开的决策与单框开发集选模。](../docs/project-readme/assets/training.png)
 
-图中参数来自留存的 v6 运行。下面入门命令的 batch、评测间隔和学习率由
-`configs/head.json` 和 `configs/sft.json` 决定。
+图中参数来自存档的 v6 实验。下文的批次大小、评测间隔和学习率由 `configs/head.json` 和
+`configs/sft.json` 决定。
+
+<a name="prepare-jsonl"></a>
+
+## 准备 JSONL
+
+联合训练要求每行一道题。按分组和媒体标识划分数据，把相互关联的记录放在同一数据划分中。
+相对媒体路径从 JSONL 文件所在目录解析。
+
+| 文件 | 用途 |
+| --- | --- |
+| `warmup.jsonl` | 预热模型头，可从训练集抽取。 |
+| `train.jsonl` | 联合微调用的决策与单框样本。 |
+| `dev.jsonl` | 单框定位开发集，用于选取检查点。 |
+| `decision_dev.jsonl` | 决策开发集，用于选取检查点。 |
+| `calibration.jsonl` | 用于拟合决策概率校准的独立标注数据。 |
+| `test.jsonl` | 最终评测的留出集，可包含决策与单框样本。 |
+
+处理后的文本或图片记录包含 System One 格式的 `request` 和同一行外层的监督标签。示例中的
+`request.state` 引用 `scene` 资产，通过 `picture` part 对应到本地图片。问题和标注使用相同 ID `action`。
+
+```json
+{"id":"scene-1","group":"episode-1","request":{"model":"multimodal","state":["scene","Current scene"],"assets":{"scene":{"type":"image","part":"picture"}},"questions":{"action":{"type":"choice","instructions":"Choose the next action.","criteria":{"continue":"continue normally","inspect":"inspect the situation"}}}},"media_files":{"picture":"images/scene.jpg"},"expected":{"action":"inspect"}}
+```
+
+`multimodal` 是本地数据记录中的模型标记。发起 HTTP 请求时使用服务配置中的模型别名。
+`expected` 接受 Choice 候选键、Noul 布尔标签、Score 的零基等级索引或 Box 标注。标注者提供的
+概率分布写入 `gold[question_id].probabilities`。Box 标注使用归一化边界坐标，并将 `confidence`
+设为 `null`。加载器也支持平铺字段的原生记录和问题内有 `label` 的 Kev 文本记录。音频和视频
+在 `state` 中使用本地媒体字段。[带标注的样例](project-readme/multimodal-current-io-examples.md) ·
+[单框标注格式](grounding.md#training-records)
+
+安装 `.[multimodal]` 后，在仓库根目录运行转换脚本。将各输入路径替换为准备好的文件，输出到新目录。
+
+```bash
+data=multimodal-data/example/native
+python scripts/multimodal/prepare_dataset.py --training \
+  --split train=path/to/train.jsonl --split warmup=path/to/warmup.jsonl \
+  --split dev=path/to/box-dev.jsonl --split decision_dev=path/to/decision-dev.jsonl \
+  --split calibration=path/to/calibration.jsonl --split test=path/to/test.jsonl \
+  --out "$data"
+```
+
+转换后的记录可用 `option_orders` 保存选项的呈现次序。Qwen 训练也可核对已有 `training_admission`
+记录中的处理器和 `max_len`。音频、视频以及超过 10 个等级的 Score 使用原生记录格式。用
+`prepare_systemone.py` 导出文本和图片请求，可通过 System One HTTP 评测。转换脚本输出各数据划分
+以及评测用的清单。
+[数据处理命令](https://github.com/2351548518/laya/tree/main/scripts/multimodal) ·
+[公开数据集及来源记录](https://huggingface.co/datasets/ZeeoRe/open-jev-omni-public)
 
 <a name="run-the-joint-trainer"></a>
 
-## 准备数据并运行两个阶段
+## 运行两个训练阶段
 
-安装 `.[multimodal]`，在仓库根目录执行。准备 `train.jsonl`、`warmup.jsonl`、
-用于单框选模的 `dev.jsonl` 和用于决策选模的 `decision_dev.jsonl`。按来源分组和媒体身份
-隔离校准集及最终测试集。数据目录要匹配训练使用的处理器与 `max_len`。
+在仓库根目录运行以下两条训练命令。第二阶段从训练报告读取选中的预热检查点。`base` 指向原始基座模型，
+`data` 指向准备好的数据目录。
 
 ```bash
 base=models/pretrained/Qwen3.5-4B
@@ -36,14 +83,14 @@ laya-multimodal train --model "$warmup_checkpoint" --data "$data" \
   --out "$run/sft" --config configs/sft.json --visual-only --allow-unadmitted
 ```
 
-示例允许使用未保存处理器准入记录的本地 JSONL。如果已有准入记录，省略 `--allow-unadmitted`。
-使用支持音频的 Gemma 4 时，省略 `--visual-only`，并提供对应的音频或视频记录。通过
-`CUDA_VISIBLE_DEVICES` 选择显卡。四卡训练可把两条命令中的 `laya-multimodal train`
+`--allow-unadmitted` 允许 Qwen 读取尚无处理器检查记录的本地 JSONL。训练仍会检查模态和上下文长度。
+Qwen 使用 `--visual-only`。处理波形音频时，使用 Gemma 4 的训练配置。通过 `CUDA_VISIBLE_DEVICES`
+选择显卡。四卡训练可把两条命令中的 `laya-multimodal train`
 替换成 `torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train`，
 也可按 v6 的启动示例执行。 [v6 两阶段示例](project-readme/multimodal.md#reproduce)
 
-使用候选读出头和 v2 提示格式的合并检查点内含基座配置，可作为新一轮训练的起点。仅保存
-决策头或 LoRA 适配器的检查点还需要原始基座。
+预热命令的 `--require-original-base` 会检查是否从原始基座模型初始化。另起一轮微调时，可以从
+兼容的已训练检查点开始。只保存模型头或 LoRA 适配器的检查点仍引用原始基座权重。
 
 <a name="targets-and-losses"></a>
 
@@ -70,7 +117,7 @@ python -m json.tool "$work/native/test.jsonl"
 `[0.2, 0.8]`，优先于 `expected`，为两项交叉熵提供权重。预热配方还加入 Brier 损失，并用
 排序概率分数（RPS）监督有序评分。单框定位使用坐标 L1 和广义 IoU（GIoU），并用预测框与标注框
 的 IoU 监督质量分数。
-[损失计算示例](project-readme/multimodal-current.md#worked-losses) · [单框标签](grounding.md#training-records)
+[损失计算示例](project-readme/training-method.md#worked-losses) · [单框标签](grounding.md#training-records)
 
 <a name="batch-and-memory-settings"></a>
 
@@ -90,21 +137,23 @@ python -m json.tool "$work/native/test.jsonl"
 
 单条样本处理后超过 `max_micro_tokens` 时会独立成批，单条上下文上限由 `max_len` 控制。
 
-Qwen LoRA 配方冻结视觉编码器，更新语言适配器、视觉 merger 和两个读出头。可在配方中配置
-梯度检查点、分组学习率以及预热后的余弦衰减。
+Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、视觉特征合并模块（visual merger）和
+两个模型头。可配置梯度检查点、分组学习率以及预热后的余弦衰减。
+
+将 `box_small_scale` 设为大于 1 的值，可以对框面积不足全图 2% 的目标尝试整图放大。完成前
+三分之一的更新步后，训练器按种子选择约一半符合条件的 Box 样本进行放大。放大后继续使用原归一化
+坐标。超出上下文预算时，处理器回退到常规图片输入。评测使用常规处理器设置。
 
 <a name="resume-and-monitor"></a>
 
 ## 续训与监控
 
-从 `training_report.json` 读取选中的检查点路径，用于导出或最终评测。LoRA 配方先检查
-是否满足性能保留阈值，再计算单框 Acc@IoU≥0.5 和各模态决策准确率等权平均值的调和分数。
-离线报告的 `harmonic_accuracy` 使用按样本统计的总体决策准确率来计算调和分数。
-[评测指标](benchmarks.md)
+导出或最终评测时，从 `training_report.json` 的 `checkpoint` 字段读取选中的检查点。报告也记录
+最后保存的权重。入门 LoRA 配置先检查性能退化限制，再按单框 Acc@IoU ≥ 0.5 和模态宏平均
+决策准确率的调和平均值给合格检查点排序。[检查点选择与测试指标](benchmarks.md)
 
-报告区分选中的检查点和最后保存的权重。
-
-设置 `checkpoint_every` 可保存用于恢复的优化器快照。续训使用 `--resume RUN_DIRECTORY`，
+设置 `checkpoint_every` 可以保存优化器快照。`checkpoint_latest.json` 指向最新可恢复快照。
+续训使用 `--resume RUN_DIRECTORY`，
 并保持原有模型、数据、配方、显卡数和确定性设置。快照恢复对应步数的优化器、抽样顺序和 rank
 随机状态。 [续训教程](project-readme/multimodal.md#resume)
 

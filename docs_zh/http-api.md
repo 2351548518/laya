@@ -2,175 +2,55 @@
 
 [English](../docs/http-api.md) · **简体中文**
 
-`POST /v1/systemone` 按 TypeSafe System One 格式处理文本、图片决策和单框定位。默认使用
-已发布的 Qwen3.5-4B 决策检查点。设置 `LAYA_MULTIMODAL_MODEL` 可选择其他训练后的检查点，
-例如支持音频的 Gemma。音频和视频字节通过 `POST /v1/multimodal` 发送。
-[TypeSafe API](https://docs.typesafe.ai/api/system-one) · [媒体示例](multimodal-clients.md)
+本地 HTTP 服务支持 TypeSafe System One 格式的文本与图像决策。内联音频和视频使用本地媒体扩展。
+具体支持哪些输入取决于加载的检查点。[TypeSafe System One](https://docs.typesafe.ai/api/system-one) ·
+[本地模型支持的输入](multimodal.md#backbones-and-input-types)
 
-Python HTTP 客户端提供同步单条、批量、媒体推理和存活检查。应用环境可仅安装 `sdk/python`，
-由服务进程负责加载推理栈。 [Python SDK](https://github.com/2351548518/laya/tree/main/sdk/python)
+<a name="start-the-service"></a>
+
+## 启动服务
+
+在仓库根目录安装服务依赖，并指定已训练的原生检查点。下面以已发布的 Qwen3.5-4B 为例，
+服务收到首个请求时在 CPU 上加载模型。
 
 ```bash
 python -m pip install -e '.[multimodal,serve]'
-LAYA_HOST=127.0.0.1 laya-multimodal-serve
+LAYA_MULTIMODAL_MODEL="$PWD/models/jev-multimodal-qwen3.5-4b" \
+LAYA_HOST=127.0.0.1 LAYA_DEVICE=cpu LAYA_PRELOAD=0 laya-multimodal-serve
 ```
 
-通过 `laya_multimodal.serve.create_app()` 构造 FastAPI 应用，也可用 `create_app(router)`
-注入自定义路由器。
-
-<a name="configuration"></a>
-
-## 服务配置
-
-| 环境变量 | 用途 | 默认值 |
-| --- | --- | --- |
-| `LAYA_HOST` | 监听地址 | `0.0.0.0` |
-| `LAYA_PORT` | 监听端口 | `8000` |
-| `LAYA_ROOT_PATH` | 反向代理公开的 URL 前缀 | 空 |
-| `LAYA_DEVICE` | 检查点的 PyTorch 设备 | `auto` |
-| `LAYA_MULTIMODAL_MODEL` | 未加载服务配置时使用的训练后目录或 Hub ID | 已发布的 Qwen3.5-4B |
-| `LAYA_SERVE_CONFIG` | 将简短模型名映射到检查点的 JSON 文件 | 空 |
-| `LAYA_PRELOAD` | 启动时加载检查点 | `1` |
-| `LAYA_MODELS` | 逗号分隔的预加载模型名 | 已注册检查点。指定原生模型时为 `multimodal` |
-| `LAYA_THREADS` | CPU 算子线程上限，按物理核心数配置 | PyTorch 默认 |
-| `LAYA_IDLE_UNLOAD_SECONDS` | 空闲多少秒后卸载检查点，下次请求重新加载。0 关闭 | `0` |
-| `LAYA_MAX_LOADED` | 同时常驻的检查点数，预加载可按所加载的数量提高此上限 | `2` |
-| `LAYA_MAX_TOKEN_BUDGET` | 请求中 `max_len` 和 `head_max_len` 的上限。超过返回 `422` | `8192` |
-| `LAYA_DEFAULT_MODEL` | 默认检查点名，`default` 解析为 `multimodal` | `multimodal` |
-| `LAYA_EXTRA_MODELS` | 从名称到本地目录或 Hub ID 的 JSON 映射 | 空 |
-| `LAYA_API_KEY` | 要求预测和路由带 `Authorization: Bearer <key>`，限制健康详情，并关闭 `/docs`、`/redoc` 和 `/openapi.json` | 空 |
-| `LAYA_LOG_LEVEL` | Uvicorn 日志级别 | `info` |
-| `LAYA_MAX_CONCURRENT` | 同时接入的请求数。System One 超额返回 `529`，其他接口返回 `503` | `16` |
-| `LAYA_BODY_READ_TIMEOUT` | 读取请求体的秒数上限，超时返回 `408` 并释放请求名额 | `10` |
-| `LAYA_MAX_BATCH_TOKENS` | `/v1/systemone/batch` 单次前向的 token 预算，大批次可拆成多次前向 | `131072` |
-| `LAYA_JEV_STRICT` | `0` 为本地扩展文本响应。使用公开模型名或 TypeSafe 请求头时采用 System One 格式 | 单条 `1`，批量 `0` |
-| `LAYA_TOURNAMENT_GROUP` | 本地文本和批量扩展的大候选集淘汰分组，有效范围 2–100 | `0` |
-
-经反向代理公开 `/laya` 时，设 `LAYA_ROOT_PATH=/laya` 并让代理在转发前去掉该前缀。
-应用内部仍接收 `/health`、`/v1/systemone` 等原始路径。为临时使用配置空闲卸载时，
-推理结束会更新空闲计时，下一条请求承担重新加载耗时。释放检查点和设备缓存后，
-进程分配器仍可能保留部分内存。 [Docker](docker.md)
+在另一个终端发送请求。运行 `curl -fsS http://127.0.0.1:8000/health` 检查服务是否响应。
+在 ASGI 服务中嵌入 FastAPI 应用时可调用 `create_app()`，也可用 `create_app(router)` 传入
+已配置的路由器。[下载检查点](multimodal.md) · [使用 SDK](multimodal-clients.md)
 
 <a name="endpoints"></a>
 
 ## 接口
 
-| 方法和路径 | 用途 |
+| 接口 | 用途 |
 | --- | --- |
-| `GET /health` | 存活及经认证的模型状态 |
-| `GET /v1/models` | 查询已部署的模型名和公开别名 `jev-mm-latest` |
-| `POST /v1/route` | 查看路由 |
-| `POST /v1/systemone` | 文本和命名图像，包括单框 |
-| `POST /v1/systemone/batch` | 多条状态共用题目 |
-| `POST /v1/multimodal` | 一个内联媒体文件 |
-
-设置 `min_confidence` 时，扩展响应中的 `gate` 提供是否应暂缓使用答案的依据。
-
-### `GET /v1/models`
-
-服务配置了 `LAYA_API_KEY` 时，使用与推理相同的 Bearer 密钥。响应的 `models` 为每个
-已部署名称返回 `name`、`description` 和部署发布日期 `release_date`。默认名称为
-`jev-mm-qwen-4b`，公开别名 `jev-mm-latest` 指向部署的默认模型。已有 TypeSafe 客户端接入
-本地服务时可以沿用 `jev-latest`。`POST /v1/systemone` 响应中的 `model` 给出实际处理请求的模型名。
-
-设置 `LAYA_SERVE_CONFIG=configs/serve.json`，在同一服务中使用本地 Qwen 和 Gemma 检查点。
-
-```json
-{
-  "default": "jev-mm-qwen-4b",
-  "models": {
-    "jev-mm-qwen-4b": "models/releases/jev-multimodal-qwen3.5-4b/native",
-    "jev-mm-gemma-e2b": "multimodal-runs/paired-decision-v5/full/gemma/sft/best"
-  }
-}
-```
-
-将来源设为实际训练检查点，支持 Hub ID 或相对于服务工作目录的本地路径。使用这份配置时，
-服务预加载 Qwen，首次请求 Gemma 时再加载。省略服务配置时，可用 `LAYA_MULTIMODAL_MODEL`
-选择单个检查点。音频请求在 `/v1/multimodal` 中指定 `"model": "jev-mm-gemma-e2b"`。
-[TypeSafe 模型列表](https://docs.typesafe.ai/models#listing-models)
-
-### `GET /health`
-
-存活检查在推理时仍可访问。配置 Bearer 密钥时，未认证的探针收到 200 与 `{"status": "ok"}`，
-通过认证可读到完整信息。未配置认证时，所有调用者都可读到下面的结构。
-
-```json
-{"status": "ok", "loaded": ["multimodal"], "revisions": {"multimodal": "..."},
- "device": "cuda", "device_is_preference": false,
- "checkpoint_devices": {"multimodal": "cuda"},
- "cpu_fallbacks": {"multimodal": {"count": 0, "last_reason": null}}}
-```
-
-- `status` 值为 `ok` 时表示进程能应答。
-- `loaded` 列出常驻检查点，惰性加载前或空闲卸载后可为空。
-- `revisions` 对应每个常驻检查点的修订号。
-- `device` 返回常驻检查点的实际设备，未加载时返回配置偏好。
-- `device_is_preference` 为 `true` 表示当前返回的是设备偏好。
-- `checkpoint_devices` 按模型名给出实际设备。顶层 `device` 使用列表中的第一个可用值。
-- `cpu_fallbacks` 是后端的回退次数和最后原因。原生多模态后端报告 0 与 `null`。
-
-空闲卸载开启时，详情还包含 `idle_unload_seconds` 与 `idle_seconds`。健康检查和路由快照
-都不会重新开始推理空闲计时。
-
-### `POST /v1/route`
-
-查看服务器当前的检查点选择，无需执行模型前向或加载检查点。
-
-```bash
-curl -s localhost:8000/v1/route -H 'content-type: application/json' -d '{
-  "state": {"message": "Turn lights off"},
-  "questions": {},
-  "explain": true
-}'
-```
-
-```json
-{"model": "multimodal", "repo": "ZeeoRe/jev-multimodal-qwen3.5-4b",
- "reason": "default native checkpoint",
- "diagnostic": {"stage": "whole_state", "reason": "insufficient_words", "source": null}}
-```
-
-请求需要 `state`、`questions`，题目可以为空对象。可选 `model`、`task`、`lang`、
-`lang_guess` 遵循预测接口的规则。`explain` 默认 `false`，显式提供时须为 JSON 布尔值。
-路由接口拒绝 token 预算、置信度、批量控制和钩子参数，返回 `422`。这些控制有各自的预测接口
-或部署配置。
-
-默认返回 `model`、`repo` 与 `reason`。`explain: true` 还返回最终 `on_route`
-结果的 `diagnostic`，其中 `stage`、`reason` 和 `source` 描述定位。没有诊断时为 `null`。
-`source.path` 可能含调用方的字段名，路由理由可能包含请求值。应用按实际内容处理日志。
-自定义路由器或钩子可改变选择。
-
-认证、并发名额、读取期限和大小上限与预测接口共用。路由可能等待前序推理。路由快照反映执行时
-的配置和钩子状态。对于不提供 `explain` 的自定义路由器，显式请求解释时返回 `422`。
-预料外的服务错误写入日志并返回 `500`。
-
-<a name="try-a-configuration-mismatch-locally"></a>
-
-#### 核对客户端和服务器的配置
-
-在仓库根目录执行离线示例。示例比较默认 `multimodal` 与自定义服务器的 `support` 路由，
-也检查显式指定检查点的结果。
-
-```bash
-python -m pip install -e ".[serve]" httpx
-python examples/http_route.py
-```
+| `POST /v1/systemone` | 以共享文本或命名 PNG/JPEG 资产为输入回答多道题，每道 Box 题返回一个框。 |
+| `POST /v1/systemone/batch` | 本地批量扩展，对多个输入应用同一组问题。 |
+| `POST /v1/multimodal` | 发送内联图片、音频或视频，可带上下文。 |
+| `GET /v1/models` | 查看服务配置中的模型名称和别名。 |
+| `GET /health` | 检查服务是否存活，获授权时可查看已加载检查点。 |
+| `POST /v1/route` | 查看检查点路由结果。 |
 
 ### `POST /v1/systemone`
 
-同一请求的所有问题共用 `state`。逐条处理多条状态时使用批量接口的 `states` 数组。
+在 `model` 中填写公开模型名，所有问题共用输入 `state`。`questions` 的键是问题 ID，响应沿用
+相同的键。要对多个独立输入应用同一组题，使用批量接口的 `states` 数组。
 
 ```bash
-curl -s localhost:8000/v1/systemone -H 'content-type: application/json' -d '{
+curl -fsS http://127.0.0.1:8000/v1/systemone -H 'Content-Type: application/json' -d '{
   "model": "jev-mm-latest",
   "state": "I was charged twice this month, I want my money back",
   "questions": {
     "queue":   {"type": "choice", "instructions": "Which team?",
                 "criteria": {"billing": "billing and refunds", "tech": "login and app issues",
                              "other": "everything else"}},
-    "urgency": {"type": "score",  "instructions": "How urgent?",
-                "criteria": ["calm", "firm", "angry", "furious"]}
+    "urgency": {"type": "score", "instructions": "How quickly should the team respond?",
+                "criteria": ["routine", "same-day response", "immediate intervention"]}
   }
 }'
 ```
@@ -178,25 +58,26 @@ curl -s localhost:8000/v1/systemone -H 'content-type: application/json' -d '{
 | 字段 | 必需 | 含义 |
 | --- | --- | --- |
 | `state` | 是 | 题目共用的文本、JSON 对象或数组 |
-| `questions` | 是 | 按 ID 索引的 `choice`、`score`、`noul` 或含图片的 `box` |
-| `model` | TypeSafe 请求必填 | `GET /v1/models` 返回的名称。`jev-latest` 是 `jev-mm-latest` 的兼容别名。 |
+| `questions` | 是 | 以问题 ID 为键的非空映射，可包含 Choice、Noul、Score 和 Box。Box 需要上传图片。 |
+| `model` | System One 请求必填 | `GET /v1/models` 返回的名称。`jev-mm-latest` 和 `jev-latest` 均选择服务的默认检查点。 |
 | `assets` | 否 | 内联 PNG/JPEG 或 multipart 图片的引用映射 |
 | `task` | 否 | 省略 `model` 时指定已注册名称 |
 | `lang` | 否 | 后端使用的语言信息 |
 | `lang_guess` | 否 | 路由诊断的语言提示 |
-| `max_len` | 否 | 请求 token 预算，受 `LAYA_MAX_TOKEN_BUDGET` 限制 |
+| `max_len` | 否 | 覆盖每个处理后提示的 token 上限，受 `LAYA_MAX_TOKEN_BUDGET` 约束。System One 的请求总量上限仍适用。 |
 | `head_max_len` | 否 | 支持单独候选预算的后端使用。原生检查点使用 `max_len` |
 | `min_confidence` | 否 | `[0, 1]` 的阈值，或按候选数桶的映射，例如 `{"choice:3-5": 0.9, "default": 0.4}` |
 
-省略的控制沿用部署配置。钩子参数 `hooks`、`on_predict_start`、`on_predict_end`、
-`hooks_raise`、`hooks_timeout` 由服务端管理，通过请求发送会返回 `422`。
+`model`、`task`、`lang`、`lang_guess`、`max_len`、`head_max_len` 和 `min_confidence` 用于
+控制路由和推理。省略时沿用服务配置。预测钩子在服务进程中配置。在 HTTP 请求中发送 `hooks`、
+`on_predict_start`、`on_predict_end`、`hooks_raise` 或 `hooks_timeout` 会返回 `422`。
+System One 图片使用 `assets`，内联媒体文件使用 `/v1/multimodal`。
 
-使用公开模型名启用 TypeSafe 校验和响应格式。选择题接收 1–255 个选项的映射，评分题
-接收 1–10 个有序档位，Noul 支持可选的 `true` 和 `false` 条件。Box 使用
-`instructions`。指令支持字符串、对象和数组，省略或传 `null` 时使用题型的默认指令。
-评分档位描述传 `null` 时保留档位编号，并在 `legend` 中以空字符串表示。现有本地客户端
-可省略 `model`，继续使用服务的常规路由。本地 SDK 也可发送 Choice 标签数组、决策题的
-`option_order` 和 Noul 的 `labels`。
+System One 校验接受 1–255 个 Choice 选项和 1–10 个有序 Score 等级。Noul 支持可选的
+`true` 和 `false` 条件。Box 用 `instructions` 指定定位目标。指令和各项描述可以是字符串、
+对象、数组或 `null`。省略指令或传 `null` 时使用该题型的默认指令。Score 等级描述为 `null`
+时保留索引，`legend` 对应项为空字符串。本地文本扩展可以省略 `model` 以自动路由。本地 SDK
+还可传入 Choice 标签数组、决策题的 `option_order` 或 Noul 的 `labels`。
 [TypeSafe Advanced](https://docs.typesafe.ai/primitives/advanced) · [OpenAPI](https://api.typesafe.ai/openapi.json)
 
 <a name="image-assets-and-single-box-questions"></a>
@@ -319,35 +200,42 @@ PY
 标记 `low_confidence: true`。
 
 <a name="confidence-three-numbers-not-interchangeable"></a>
+<a name="confidence-fields"></a>
 
-### 三种置信度字段
+### 置信度字段
 
 | 字段 | 含义 |
 | --- | --- |
-| `answer_confidence` | 最大候选概率 `max(p)`。在独立数据上验证温度之后用作决策门槛。 |
-| `confidence` | 扩展的 `choice`、`score` 为 `1 - H(p)/log(k)`，`noul` 为 `max(p_true, 1 - p_true)`。Box 返回[定位置信度](grounding.md#prediction-contract)。 |
-| `x_jev_confidence` | 扩展响应中按 TypeSafe 公式计算的 `choice` 或 `score` 置信度。 |
+| 扩展响应的 `answer_confidence` | 最大候选概率，Score 也按此计算。决策阈值与 ECE 使用这个值。 |
+| 扩展响应的 `confidence` | Choice 和 Score 为基于归一化熵的集中度，Noul 为条件成立与不成立概率中的较大值。 |
+| System One 的 `confidence` 或扩展响应的 `x_jev_confidence` | 按 TypeSafe 语义计算的 Choice 和 Score 置信度。 |
+| Box 的 `confidence` | 定位质量分或校准后的 IoU ≥ 0.5 概率。 |
 
-TypeSafe 的选择置信度为 `(p_max - 1/n)/(1 - 1/n)`。评分置信度是到最可能档位的概率加权
-距离，按均匀分布对应的距离缩放后用 1 减去该值。进程内可用
-`laya_multimodal.jev_confidence(answer)` 得到同一量。迁移已有 TypeSafe 阈值时，始终确认
-读的是同一公式。 [本地置信度](questions-and-answers.md#reading-confidence)
+对于有 `k` 个选项的 Choice，置信度为 `(p_max − 1/k) / (1 − 1/k)`。Score 先求各等级到
+最可能等级的概率加权距离，用均匀分布到其中心的平均距离归一化，再用 1 减去该值。实现会将
+结果的下限限制为 0，单等级时返回 1。
+
+进程内可用 `laya_multimodal.jev_confidence(answer)` 读取舍入前的值。验证阈值时，应采用业务实际
+读取的字段和检查点。[本地置信度字段](questions-and-answers.md#reading-confidence) · [校准](benchmarks.md#calibrate-confidence)
 
 <a name="strict-jev-contract-laya_jev_strict"></a>
 
-### 严格 System One 响应
+### System One 响应字段
 
-单条默认只返回 `model`、`answers` 和两项 token 计数。
+默认单条请求返回 `model`、`answers` 和 `usage`。`usage` 包含 `input_tokens` 和 `output_tokens`。
 
 - `choice` 保留 `type`、`choice`、`probabilities`、`confidence`。
 - `score` 保留 `type`、`score`、`probabilities`、`confidence`、`legend`。
 - `noul` 保留 `type`、`noul`。
 - `box` 保留 `type`、`box`、`confidence`。
 
-选择和评分用 TypeSafe 置信度。标准响应归一化候选概率，评分由同一份分布计算期望值。
-`legend` 保留结构化档位和原始图片引用。要在文本响应中看到
-路由和截断细节，用 `LAYA_JEV_STRICT=0`。批量默认是扩展响应，启用批量的严格字段投影时，
-仍沿用批量的置信度。成功响应带 `Server-Timing: inference;dur=<ms>` 和 `X-Inference-Time-Ms`。
+单条请求的字段投影使用 TypeSafe 语义的 Choice 和 Score 置信度。System One 请求还会归一化
+候选概率，并用同一分布计算期望等级 `score`。`legend` 保留结构化描述和图片引用。对自动路由的
+本地文本请求，可用 `LAYA_JEV_STRICT=0` 在响应中获取路由和截断信息。指定公开模型名或使用
+TypeSafe 图片或上下文头的请求仍返回 System One 格式。批量接口默认返回扩展字段，启用严格
+字段投影时继续使用批量接口的置信度语义。
+
+成功响应带 `Server-Timing: inference;dur=<ms>` 和 `X-Inference-Time-Ms`。
 
 <a name="large-choices-with-laya_tournament_group"></a>
 
@@ -357,6 +245,142 @@ TypeSafe 的选择置信度为 `(p_max - 1/n)/(1 - 1/n)`。评分置信度是到
 `x_tournament.finalists` 和 `x_tournament.rounds`，已淘汰候选概率为 0。批量中分别对每条
 状态执行，累计各轮 token。若淘汰流程需要移除调用方给出的顺序，返回 `option_order_dropped`。
 [分组评测](evals.md#attributing-tournament-errors)
+
+### `GET /v1/models`
+
+服务配置了 `LAYA_API_KEY` 时，使用与推理相同的 Bearer 密钥。响应的 `models` 为每个
+已部署名称返回 `name`、`description` 和部署发布日期 `release_date`。默认名称为
+`jev-mm-qwen-4b`，公开别名 `jev-mm-latest` 指向部署的默认模型。已有 TypeSafe 客户端接入
+本地服务时可以沿用 `jev-latest`。`POST /v1/systemone` 响应中的 `model` 给出实际处理请求的模型名。
+
+设置 `LAYA_SERVE_CONFIG=configs/serve.json`，在同一服务中使用本地 Qwen 和 Gemma 检查点。
+
+```json
+{
+  "default": "jev-mm-qwen-4b",
+  "models": {
+    "jev-mm-qwen-4b": "models/releases/jev-multimodal-qwen3.5-4b/native",
+    "jev-mm-gemma-e2b": "multimodal-runs/paired-decision-v5/full/gemma/sft/best"
+  }
+}
+```
+
+将来源设为实际训练检查点，支持 Hub ID 或相对于服务工作目录的本地路径。使用这份配置时，
+服务预加载 Qwen，首次请求 Gemma 时再加载。省略服务配置时，可用 `LAYA_MULTIMODAL_MODEL`
+选择单个检查点。音频请求在 `/v1/multimodal` 中指定 `"model": "jev-mm-gemma-e2b"`。
+[TypeSafe 模型列表](https://docs.typesafe.ai/models#listing-models)
+
+### `GET /health`
+
+存活检查在推理时仍可访问。配置 Bearer 密钥时，未认证的探针收到 200 与 `{"status": "ok"}`，
+通过认证可读到完整信息。未配置认证时，所有调用者都可读到下面的结构。
+
+```json
+{"status": "ok", "loaded": ["multimodal"], "revisions": {"multimodal": "..."},
+ "device": "cuda", "device_is_preference": false,
+ "checkpoint_devices": {"multimodal": "cuda"},
+ "cpu_fallbacks": {"multimodal": {"count": 0, "last_reason": null}}}
+```
+
+- `status` 值为 `ok` 时表示进程能应答。
+- `loaded` 列出常驻检查点，惰性加载前或空闲卸载后可为空。
+- `revisions` 对应每个常驻检查点的修订号。
+- `device` 返回常驻检查点的实际设备，未加载时返回配置偏好。
+- `device_is_preference` 为 `true` 表示当前返回的是设备偏好。
+- `checkpoint_devices` 按模型名给出实际设备。顶层 `device` 使用列表中的第一个可用值。
+- `cpu_fallbacks` 是后端的回退次数和最后原因。原生多模态后端报告 0 与 `null`。
+
+空闲卸载开启时，详情还包含 `idle_unload_seconds` 与 `idle_seconds`。健康检查和路由快照
+都不会重新开始推理空闲计时。
+
+### `POST /v1/route`
+
+查看服务器当前的检查点选择，无需执行模型前向或加载检查点。
+
+```bash
+curl -s localhost:8000/v1/route -H 'content-type: application/json' -d '{
+  "state": {"message": "Turn lights off"},
+  "questions": {},
+  "explain": true
+}'
+```
+
+```json
+{"model": "multimodal", "repo": "ZeeoRe/jev-multimodal-qwen3.5-4b",
+ "reason": "default native checkpoint",
+ "diagnostic": {"stage": "whole_state", "reason": "insufficient_words", "source": null}}
+```
+
+请求需要 `state`、`questions`，题目可以为空对象。可选 `model`、`task`、`lang`、
+`lang_guess` 遵循预测接口的规则。`explain` 默认 `false`，显式提供时须为 JSON 布尔值。
+路由接口拒绝 token 预算、置信度、批量控制和钩子参数，返回 `422`。这些控制有各自的预测接口
+或部署配置。
+
+默认返回 `model`、`repo` 与 `reason`。`explain: true` 还返回最终 `on_route`
+结果的 `diagnostic`，其中 `stage`、`reason` 和 `source` 描述定位。没有诊断时为 `null`。
+`source.path` 可能含调用方的字段名，路由理由可能包含请求值。应用按实际内容处理日志。
+自定义路由器或钩子可改变选择。
+
+认证、并发名额、读取期限和大小上限与预测接口共用。路由可能等待前序推理。路由快照反映执行时
+的配置和钩子状态。对于不提供 `explain` 的自定义路由器，显式请求解释时返回 `422`。
+预料外的服务错误写入日志并返回 `500`。
+
+<a name="try-a-configuration-mismatch-locally"></a>
+
+#### 核对客户端和服务器的配置
+
+在仓库根目录执行离线示例。示例比较默认 `multimodal` 与自定义服务器的 `support` 路由，
+也检查显式指定检查点的结果。
+
+```bash
+python -m pip install -e ".[serve]" httpx
+python examples/http_route.py
+```
+
+<a name="batch-and-media-requests"></a>
+
+## 批量与内联媒体
+
+`POST /v1/systemone/batch` 接收 `states` 数组和共用的 `questions`，按输入顺序给出
+`results`，并在 `total_usage` 汇总 token。设 `batch_size: 4` 可让 Qwen3.5 候选评分检查点
+将多个文本状态合批执行。`POST /v1/multimodal` 接收一个媒体文件，
+以 `{"base64": "..."}` 放在 `image`、`audio` 或 `video` 字段，可在 `state` 附加文本或 JSON 上下文。
+2 MiB 的请求体上限包含 base64 数据。
+通过 `model` 选择已部署模型，例如用 `jev-mm-gemma-e2b` 处理音频。命名 PNG 和 JPEG
+图片资产使用 `POST /v1/systemone`。 [Python、TypeScript 与 curl 示例](multimodal-clients.md)
+
+<a name="configuration"></a>
+
+## 服务配置
+
+| 环境变量 | 用途 | 默认值 |
+| --- | --- | --- |
+| `LAYA_HOST` | 监听地址 | `0.0.0.0` |
+| `LAYA_PORT` | 监听端口 | `8000` |
+| `LAYA_ROOT_PATH` | 反向代理公开的 URL 前缀 | 空 |
+| `LAYA_DEVICE` | 检查点的 PyTorch 设备 | `auto` |
+| `LAYA_MULTIMODAL_MODEL` | 未加载服务配置时使用的训练后目录或 Hub ID | 已发布的 Qwen3.5-4B |
+| `LAYA_SERVE_CONFIG` | 将简短模型名映射到检查点的 JSON 文件 | 空 |
+| `LAYA_PRELOAD` | 启动时加载检查点 | `1` |
+| `LAYA_MODELS` | 逗号分隔的预加载模型名 | 已注册检查点。指定原生模型时为 `multimodal` |
+| `LAYA_THREADS` | CPU 算子线程上限，按物理核心数配置 | PyTorch 默认 |
+| `LAYA_IDLE_UNLOAD_SECONDS` | 空闲多少秒后卸载检查点，下次请求重新加载。0 关闭 | `0` |
+| `LAYA_MAX_LOADED` | 同时常驻的检查点数，预加载可按所加载的数量提高此上限 | `2` |
+| `LAYA_MAX_TOKEN_BUDGET` | 请求中 `max_len` 和 `head_max_len` 的上限。超过返回 `422` | `8192` |
+| `LAYA_DEFAULT_MODEL` | 默认检查点名，`default` 解析为 `multimodal` | `multimodal` |
+| `LAYA_EXTRA_MODELS` | 从名称到本地目录或 Hub ID 的 JSON 映射 | 空 |
+| `LAYA_API_KEY` | 要求预测和路由带 `Authorization: Bearer <key>`，限制健康详情，并关闭 `/docs`、`/redoc` 和 `/openapi.json` | 空 |
+| `LAYA_LOG_LEVEL` | Uvicorn 日志级别 | `info` |
+| `LAYA_MAX_CONCURRENT` | 同时接入的请求数。System One 超额返回 `529`，其他接口返回 `503` | `16` |
+| `LAYA_BODY_READ_TIMEOUT` | 读取请求体的秒数上限，超时返回 `408` 并释放请求名额 | `10` |
+| `LAYA_MAX_BATCH_TOKENS` | `/v1/systemone/batch` 单次前向的 token 预算，大批次可拆成多次前向 | `131072` |
+| `LAYA_JEV_STRICT` | `0` 为本地扩展文本响应。使用公开模型名或 TypeSafe 请求头时采用 System One 格式 | 单条 `1`，批量 `0` |
+| `LAYA_TOURNAMENT_GROUP` | 本地文本和批量扩展的大候选集淘汰分组，有效范围 2–100 | `0` |
+
+经反向代理公开 `/laya` 时，设 `LAYA_ROOT_PATH=/laya` 并让代理在转发前去掉该前缀。
+应用内部仍接收 `/health`、`/v1/systemone` 等原始路径。为临时使用配置空闲卸载时，
+推理结束会更新空闲计时，下一条请求承担重新加载耗时。释放检查点和设备缓存后，
+进程分配器仍可能保留部分内存。 [Docker](docker.md)
 
 <a name="limits"></a>
 
@@ -407,15 +431,3 @@ TypeSafe 的协议上限为每题 32,768 token、每次请求 65,536 token。本
 认证通过后，服务先检查接入名额。请求体读取完毕后才进入推理队列。同步模型前向在一个
 工作线程中执行，事件循环仍可响应健康检查。读取超时会释放名额。客户端取消等待后，已开始的
 服务端工作可能继续。
-
-<a name="batch-and-media-requests"></a>
-
-## 批量与内联媒体
-
-`POST /v1/systemone/batch` 接收 `states` 数组和共用的 `questions`，按输入顺序给出
-`results`，并在 `total_usage` 汇总 token。设 `batch_size: 4` 可让 Qwen3.5 候选评分检查点
-将多个文本状态合批执行。`POST /v1/multimodal` 接收一个媒体文件，
-以 `{"base64": "..."}` 放在 `image`、`audio` 或 `video` 字段，可在 `state` 附加文本或 JSON 上下文。
-2 MiB 的请求体上限包含 base64 数据。
-通过 `model` 选择已部署模型，例如用 `jev-mm-gemma-e2b` 处理音频。命名 PNG 和 JPEG
-图片资产使用 `POST /v1/systemone`。 [Python、TypeScript 与 curl 示例](multimodal-clients.md)

@@ -131,7 +131,7 @@ if result.answer_confidence["department"] < 0.6:
     result.values["department"] = "human-review"
 ```
 
-[校准](multimodal.md#calibration-and-evaluation) · [置信度语义](questions-and-answers.md#reading-confidence)
+[校准](benchmarks.md#calibrate-confidence) · [置信度语义](questions-and-answers.md#reading-confidence)
 
 <a name="how-it-maps-internally"></a>
 

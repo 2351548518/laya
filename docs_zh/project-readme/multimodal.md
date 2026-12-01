@@ -1,4 +1,4 @@
-# 动手运行、训练与评测
+# 复现 v6 训练和评测
 
 [English](../../docs/project-readme/multimodal.md) · **简体中文**
 
@@ -14,9 +14,9 @@ python -c 'import torch, laya_multimodal; print(torch.__version__); print(laya_m
 
 <a name="cpu-walkthrough"></a>
 
-## 1. 在 CPU 上跑通两个头部
+## 在 CPU 上验证两个模型头
 
-从这个练习开始可以快速确认安装，然后对照架构图和训练图。脚本用程序生成的隐藏状态，调用实际的候选评分头、单框定位头、损失函数和反向传播。运行这一节只需代码和 Python 依赖。
+脚本生成合成隐藏状态，调用仓库中的候选评分头、单框定位头、损失函数和反向传播代码。
 
 ```bash
 CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py
@@ -28,7 +28,7 @@ CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py
 | --- | --- | --- |
 | `heads.logits_shape` | `[3, 3]` | 三条决策请求，每条在批中补齐到三个候选。 |
 | `heads.box_shape` | `[1, 1, 4]` | 一条定位请求、一个候选框、四个归一化坐标。 |
-| `worked_calculations.choice_warmup_loss` | 约 `0.4267` | 选中目标的 soft CE 与加权 Brier 之和。 |
+| `worked_calculations.choice_warmup_loss` | 约 `0.4267` | 软标签交叉熵与加权 Brier 损失之和。 |
 | `worked_calculations.score_parts.ordinal_rps` | 约 `0.005` | 评分档位的累积概率误差。 |
 | `worked_calculations.single_box_loss` | 约 `2.0132` | L1、GIoU 和定位质量项的加权和。 |
 
@@ -39,161 +39,28 @@ CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py \
   --data multimodal-data/open-jev-omni-qwen-filtered-v6/native
 ```
 
-接下来挑一条图像样本，沿图确认每个维度来自哪里，再用三个数字例子复算损失。 [样本进入模型](multimodal-current.md#input-to-model) · [模型架构](multimodal-current.md#architecture) · [损失计算](multimodal-current.md#worked-losses)
+接下来挑一条图像样本，沿图确认每个维度来自哪里，再用三个数字例子复算损失。 [样本进入模型](multimodal-current.md#input-to-model) · [模型架构](architecture.md) · [损失计算](training-method.md#worked-losses)
+
+## 训练前验证推理
 
 <a name="python-inference"></a>
 
-## 2. 运行 Python 决策与单框定位
-
-以下使用训练得到的 v6 原生检查点。也可以把 `checkpoint` 改成已发布的 v1 原生 Safetensors 目录。v6 的 LoRA 检查点还会从其配置记录的路径加载原始基座。先确认检查点里有 `multimodal_config.json`。 [检查点路径和下载方式](multimodal-release.md#native-checkpoint)
-
-```bash
-checkpoint="multimodal-runs/qwen4b-v6-fresh/sft/best"
-test -s "$checkpoint/multimodal_config.json"
-CUDA_VISIBLE_DEVICES='' python - "$checkpoint" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-from PIL import Image, ImageDraw
-from laya_multimodal import MultimodalAgent
-
-agent = MultimodalAgent(sys.argv[1], device="cpu")
-result = agent.predict(
-    "I was charged twice for the same invoice and would like a refund.",
-    {
-        "route": {
-            "type": "choice",
-            "instructions": "Which team should handle this request?",
-            "criteria": {"billing": "invoices and refunds", "technical": "software issues"},
-        },
-        "refund": {"type": "noul", "instructions": "Is the customer asking for a refund?"},
-        "urgency": {
-            "type": "score",
-            "instructions": "Rate the urgency of the request.",
-            "criteria": ["routine", "time-sensitive", "critical"],
-        },
-    },
-)
-print(json.dumps(result["answers"], indent=2))
-print("Text input tokens:", result["usage"]["input_tokens"])
-print("Generated tokens:", result["usage"]["output_tokens"])
-
-work = Path("_local/project-readme-tutorial")
-work.mkdir(parents=True, exist_ok=True)
-image = Image.new("RGB", (384, 384), "white")
-ImageDraw.Draw(image).rectangle((96, 96, 288, 288), fill="red")
-image.save(work / "scene.png")
-
-question = {"target": {"type": "box", "instructions": "the red square"}}
-target = agent.predict(image=image, questions=question)["answers"]["target"]
-print(json.dumps(target, indent=2))
-box = target["box"]
-width, height = image.size
-pixels = (box["left"] * width, box["top"] * height,
-          box["right"] * width, box["bottom"] * height)
-ImageDraw.Draw(image).rectangle(pixels, outline="blue", width=4)
-image.save(work / "prediction.png")
-PY
-```
-
-按题目 ID 对照结果。先看 `route.choice` 选中了哪个键，再读 `route.probabilities` 了解模型如何在两个选项间分配概率。`refund.noul` 是回答“是”的概率，`urgency.score` 是档位索引的期望，`urgency.legend` 给出档位含义。三档评分中，如果分布为 `[0.1, 0.5, 0.4]`，期望就是 `0×0.1 + 1×0.5 + 2×0.4 = 1.3`。`output_tokens=0` 表示模型直接从隐藏状态读出答案。
-
-用已发布的 v1 原生权重在 CPU 运行这段例子时，`route.choice` 为 `billing`，`refund.noul` 为 `0.9967`，`urgency.score` 为 `0.8301`。换用 v6 检查点时，按相同字段读取它的结果。
-
-打开 `_local/project-readme-tutorial/prediction.png`，用蓝色预测框和红色方块比较位置。`box` 的四个坐标在 `[0, 1]` 内，横坐标乘图像宽，纵坐标乘图像高。`target.confidence` 表示定位置信度。该图可用于验证输出格式，任务准确率用带标注的评测集测量。 [Python API](../reference/multimodal.md) · [单框契约](../grounding.md)
+用已发布的 v1 检查点复跑保存的文本和图片请求。样例附带原图、预测框和完整响应。
+[运行本地推理](../multimodal.md#local-prediction) · [实测请求与响应](recorded-inference.md)
 
 <a name="systemone-http"></a>
 
-## 3. 发送 System One HTTP 请求
-
-在一个终端启动服务。这里使用 CPU 和环回地址，便于在同一台机器上调用。已有 `laya-multimodal-serve` 时可从设置 `checkpoint` 开始。
-
-```bash
-python -m pip install -e '.[multimodal,serve]'
-checkpoint="multimodal-runs/qwen4b-v6-fresh/sft/best"
-CUDA_VISIBLE_DEVICES='' LAYA_HOST=127.0.0.1 LAYA_PORT=8000 LAYA_DEVICE=cpu LAYA_PRELOAD=0 \
-  LAYA_MULTIMODAL_MODEL="$PWD/$checkpoint" laya-multimodal-serve
-```
-
-另开一个终端，从仓库根目录执行健康检查和文本请求。请求里的 `"model": "multimodal"` 选中刚才配置的原生模型。首次请求会加载检查点。
-
-```bash
-curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:8000/health
-curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:8000/v1/systemone \
-  -H 'Content-Type: application/json' --data-binary @- <<'JSON'
-{
-  "model": "multimodal",
-  "state": "I was charged twice for the same invoice.",
-  "questions": {
-    "route": {
-      "type": "choice",
-      "instructions": "Which team should handle this request?",
-      "criteria": {"billing": "invoices and refunds", "technical": "software issues"}
-    }
-  }
-}
-JSON
-```
-
-根对象中的 `model` 告诉你服务使用的模型，`answers.route` 对应请求中的同名题目，`usage` 记录输入和输出 token。单条请求默认使用 TypeSafe 输出。`choice` 和 `score` 的 `confidence` 按 TypeSafe 的定义计算，`noul` 直接返回真值概率。 [完整响应字段](../http-api.md#strict-jev-contract-laya_jev_strict)
-
-图片还是发到 `/v1/systemone`。用第二步生成的 PNG，把 `state` 中的 `scene` 引用绑定至 `assets.scene`，再把它的 `part` 与 multipart 字段 `photo` 对应起来。
-
-```bash
-curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:8000/v1/systemone \
-  -H 'TypeSafe-Danger-Zone-Images: true' \
-  -F 'request={"model":"multimodal","state":["scene","Find the object"],"assets":{"scene":{"type":"image","part":"photo"}},"questions":{"target":{"type":"box","instructions":"the red square"}}};type=application/json' \
-  -F 'photo=@_local/project-readme-tutorial/scene.png;type=image/png'
-```
-
-查看 `answers.target.box`、`answers.target.confidence` 和 `usage.output_tokens`。单框请求引用一张图片，PNG 或 JPEG 的边长需在 280 至 1,568 像素之间。启用鉴权的服务还需要按配置发送 Bearer 凭据。 [图片资产协议](../http-api.md#image-assets-and-single-box-questions) · [客户端示例](../multimodal-clients.md)
+验证服务时，对同一组问题发送本地 System One 请求。HTTP 指南提供启动命令、文本请求与命名图片上传示例。
+[HTTP 快速入门](../http-api.md#start-the-service) · [单框响应](../http-api.md#image-assets-and-single-box-questions)
 
 <a name="audio-and-video"></a>
 
-## 4. 换成视频或音频
-
-v6 Qwen3.5 读取视频的画面和时间戳。将本地短视频路径传给 `video`，设置 `video_audio=False`。在 Python 里可以调整 `video_frames`。把以下片段中的检查点和视频路径改成自己的本地文件。
-
-```python
-from laya_multimodal import MultimodalAgent
-
-agent = MultimodalAgent("multimodal-runs/qwen4b-v6-fresh/sft/best", device="cpu")
-result = agent.predict(
-    {"text": "A workbench recording", "video": "clips/workbench.mp4",
-     "video_audio": False, "video_frames": 8, "video_encoding": "native"},
-    {"event": {"type": "noul", "instructions": "Is a package opened during the clip?"}},
-)
-print(result["answers"]["event"]["noul"])
-print(result["media"]["video"]["frame_times"])
-```
-
-第一行结果是真值概率，第二行记录实际采样时间。对视频输出有疑问时，先核对画面中的关键事件是否落在采样帧附近。
-
-HTTP 视频或音频使用 `POST /v1/multimodal`。JSON 中将本地文件字节编码后放进 `video.base64` 或 `audio.base64`，同一请求提供 `state` 与 `questions`。例如向已启动的 Qwen 服务提交一段视觉视频。
-
-```bash
-python - clips/workbench.mp4 <<'PY' | curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:8000/v1/multimodal \
-    -H 'Content-Type: application/json' --data-binary @-
-import base64
-import json
-from pathlib import Path
-import sys
-
-video = base64.b64encode(Path(sys.argv[1]).read_bytes()).decode("ascii")
-print(json.dumps({
-    "state": "A workbench recording",
-    "video": {"base64": video},
-    "questions": {"event": {"type": "noul", "instructions": "Is a package opened?"}},
-}))
-PY
-```
-
-HTTP 的采样帧数和音轨策略取自服务加载的检查点。做音频决策时，用训练过的 Gemma 4 等音频检查点，Python 传 `audio="clips/speech.wav"` 或传波形和 `sampling_rate`。HTTP 把文件放在 `audio.base64`。先做一道“是否有人说话”的 `noul` 判断，再依照相同契约尝试单选或评分。 [音频真实样例](multimodal-current-io-examples.md#gemma-audio) · [原生媒体客户端](../multimodal-clients.md)
+Qwen3.5 读取采样后的画面。处理音频波形时，使用已训练且支持音频的 Gemma 检查点。实测样例注明各次
+推理使用的检查点和预处理方式。[视频和音频样例](recorded-inference.md#video-decision) · [媒体请求](../multimodal-clients.md)
 
 <a name="reproduce"></a>
 
-## 5. 复现 v6 两阶段训练
+## 复现 v6 两阶段训练
 
 联合训练实现位于 `laya_multimodal/train.py`。仓库训练脚本和
 `laya-multimodal train` 共用同一个命令入口。
@@ -233,7 +100,7 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --config "$recipes/head-config.json" --out "$run/head" 2>&1 | tee "$run/head.log"
 ```
 
-这一步从原始基座创建候选评分头和单框头，冻结骨干。全局 batch 为 64，共 480 个更新步。开始时查看 `head/initialization.json`，其中 `original_base` 为 `true`，`world_size` 为 4。完成后应看到 `head/best/multimodal_config.json`，这是下一阶段的起点。 [预热配置](../../docs/project-readme/assets/head-config.json) · [训练方式](multimodal-current.md#training)
+这一步从原始基座创建候选评分头和单框头，冻结骨干。全局 batch 为 64，共 480 个更新步。开始时查看 `head/initialization.json`，其中 `original_base` 为 `true`，`world_size` 为 4。完成后应看到 `head/best/multimodal_config.json`，这是下一阶段的起点。 [预热配置](../../docs/project-readme/assets/head-config.json) · [训练方式](training-method.md)
 
 ### 阶段 B：联合 LoRA 微调
 
@@ -246,11 +113,11 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --config "$recipes/sft-config.json" --out "$run/sft" 2>&1 | tee "$run/sft.log"
 ```
 
-此阶段使用新优化器更新语言 LoRA、视觉 merger 和两个头。开始时 `sft/initialization.json` 应指向 `head/best`。训练中查看 `sft/best` 的选模结果和 `checkpoint_latest.json` 的恢复点。结束后 `sft/training_report.json` 的 `status` 为 `complete`，`sft/last` 是最后一次保存的模型，`sft/best` 是按开发集规则选中的模型。 [SFT 配置](../../docs/project-readme/assets/sft-config.json) · [一次参数更新](multimodal-current.md#optimizer-step) · [当前训练入口](../reference/train.md)
+此阶段使用新优化器更新语言 LoRA、视觉 merger 和两个头。开始时 `sft/initialization.json` 应指向 `head/best`。训练中查看 `sft/best` 的选模结果和 `checkpoint_latest.json` 的恢复点。结束后 `sft/training_report.json` 的 `status` 为 `complete`，`sft/last` 是最后一次保存的模型，`sft/best` 是按开发集规则选中的模型。 [SFT 配置](../../docs/project-readme/assets/sft-config.json) · [一次参数更新](training-method.md#optimizer-step) · [当前训练入口](../reference/train.md)
 
 <a name="resume"></a>
 
-## 6. 读进度、选检查点和续训
+## 查看进度与续训
 
 要查看正式 v6 的进度，给 `active_run` 使用以下目录。查看你复现的运行时，将它替换为自己的输出目录。
 
@@ -337,7 +204,7 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 
 <a name="evaluate"></a>
 
-## 7. 评测并读结果
+## 评测并解读结果
 
 以下命令同时评测决策验证集和完整单框验证集。使用第五步定义的 `data` 和 `run`。如需评测正式运行，`run` 可指向该运行。完整定位分片有 23,269 条，CPU 评测适合低资源验证，完整横评需为推理时间留出预算。
 
@@ -357,7 +224,7 @@ python scripts/multimodal/evaluate.py \
 | `harmonic_accuracy` | 全体决策准确率与单框 `acc_iou50` 的调和平均。SFT 在线选模的决策项用按模态宏平均。 |
 | `datasets`、`max_len`、`video_audio` | 保存输入分片哈希和相关推理条件，便于同集横评。 |
 
-决策准确率检查预测概率最大的选项是否属于目标分布的最高概率档。评分题额外查看 `score_mae`，它衡量预测等级期望与目标等级期望的差。比如预测分布 `[0.1, 0.5, 0.4]` 和目标 `[0, 0.6, 0.4]` 都以等级 1 为最高概率档，这一题在准确率中计为正确，期望分数分别为 `1.3` 和 `1.4`，这一题的绝对误差为 `0.1`。概率质量可结合 NLL、Brier 和 ECE 判断。 [评分损失例子](multimodal-current.md#worked-losses)
+决策准确率检查预测概率最大的选项是否属于目标分布的最高概率档。评分题额外查看 `score_mae`，它衡量预测等级期望与目标等级期望的差。比如预测分布 `[0.1, 0.5, 0.4]` 和目标 `[0, 0.6, 0.4]` 都以等级 1 为最高概率档，这一题在准确率中计为正确，期望分数分别为 `1.3` 和 `1.4`，这一题的绝对误差为 `0.1`。概率质量可结合 NLL、Brier 和 ECE 判断。 [评分损失例子](training-method.md#worked-losses)
 
 在线选模的定位分片固定抽取 512 条。完整分片和抽样分片分别报告。若比较两个模型，把上述命令中的 `--model` 和 `--out` 换成另一个检查点及另一个报告路径，保持数据、采样范围、推理预算和聚合方法一致。v6 的冻结测试分片与来源记录在数据根目录的 `evaluation/manifest.json`。 [同集结果](multimodal-current.md#matched-development) · [基准评测](../benchmarks.md)
 

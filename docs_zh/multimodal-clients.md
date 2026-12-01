@@ -1,24 +1,16 @@
-# 从 Python 与 TypeScript 发送原生媒体
+# Python 和 TypeScript HTTP 客户端
 
 [English](../docs/multimodal-clients.md) · **简体中文**
 
-启动加载了训练后检查点的 `laya-multimodal-serve`。Python 与 TypeScript SDK
-通过 `POST /v1/multimodal` 发送文件字节，通过 `POST /v1/systemone` 发送命名图像资产。
+应用进程使用 Python 或 TypeScript SDK，服务进程负责加载检查点。内联图片、音频和视频文件通过
+`POST /v1/multimodal` 发送。要在输入或问题中引用命名图片，使用 System One 的资产上传方法。
 
 <a name="start-the-service"></a>
 
 ## 启动服务
 
-下载检查点后，在仓库根目录运行。 [检查点下载](multimodal-release.md)
-
-```sh
-python -m pip install -e '.[multimodal,serve]'
-LAYA_HOST=127.0.0.1 LAYA_PRELOAD=0 \
-  LAYA_MULTIMODAL_MODEL="$PWD/models/jev-multimodal-qwen3.5-4b" laya-multimodal-serve
-```
-
-`LAYA_PRELOAD=0` 让第一条请求触发加载。配置 `LAYA_API_KEY` 时，请把同一 Bearer 密钥设置为
-SDK 的 `api_key` 或 `apiKey`。 [服务参数](http-api.md)
+使用支持所需媒体的检查点启动服务。配置 `LAYA_API_KEY` 时，请在 Python SDK 中传入 `api_key`，
+或在 TypeScript SDK 中传入 `apiKey`。[启动 HTTP 服务](http-api.md#start-the-service)
 
 在 Windows PowerShell 中设置检查点路径后启动服务。
 

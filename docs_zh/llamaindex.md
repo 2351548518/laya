@@ -115,7 +115,7 @@ print(response)
 `LayaSingleSelector` 和 `LayaQueryRouter` 使用 `answer_confidence`。通过
 `fallback_index` 或 `fallback_key` 选择回退引擎。`LayaSingleSelector` 可配置
 `raise_on_low_confidence=True`。阈值按实际问题和候选数校准。
-[原生校准](multimodal.md#calibration-and-evaluation)
+[原生校准](benchmarks.md#calibrate-confidence)
 
 <a name="5-remote-http-deployments"></a>
 

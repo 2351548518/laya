@@ -1,14 +1,17 @@
-# Benchmark native decisions
+# Evaluate a multimodal checkpoint
 
 **English** · [简体中文](../docs_zh/benchmarks.md)
 
-Use a frozen labelled split that was held out from training, checkpoint selection and calibration.
-Compare models on identical rows, media budgets and targets. Record the checkpoint revision,
-suite checksum, frame sampling and context limit with each result.
+Choose the checkpoint on development data, fit any calibration on separate labelled data, then
+freeze the model for the held-out test. Compare checkpoints on the same requests, annotations,
+frame sampling and context budget. Record the checkpoint revision and dataset checksums with
+each result. [Training data splits](finetune.md#prepare-jsonl)
 
 ## Accuracy and calibration
 
-Run the native evaluator with the manifest generated during data preparation.
+Use `scripts/multimodal/evaluate.py` to score a prepared test suite. `--suite-manifest` takes
+the manifest from `prepare_dataset.py` and verifies the selected JSONL's checksum. For existing
+split files, pass `--decisions` for decision records and `--grounding` for single-box records.
 
 ```bash
 model=models/jev-multimodal-qwen3.5-4b
@@ -17,29 +20,55 @@ data=multimodal-data/example/native
 python scripts/multimodal/evaluate.py --model "$model" \
   --suite-manifest "$data/manifest.json" --suite test \
   --device cuda:0 --out multimodal-runs/eval/test.json
-
-python benchmarks/bench_multimodal.py --help
 ```
 
 | Output | Read in the report |
 | --- | --- |
-| `choice` and `noul` | Accuracy and probability metrics such as NLL, Brier and ECE |
-| `score` | Accuracy, level error (MAE), normalized MAE and RPS |
-| Single positive `box` | Mean IoU and accuracy at IoU ≥ 0.5 and ≥ 0.75, with breakdowns by source and target area |
-| Both decisions and positive boxes | Harmonic mean of overall decision accuracy and box Acc@IoU≥0.5 |
+| `choice` and `noul` | Accuracy from the most probable label, plus negative log-likelihood (NLL), Brier score and expected calibration error (ECE). |
+| `score` | Exact-level accuracy from the most probable level. MAE measures error in expected level, and the ranked probability score (RPS) compares cumulative distributions. |
+| Positive `box` | Mean intersection over union (IoU) and fractions at IoU ≥ 0.5 and ≥ 0.75. The denominator is the number of annotated target boxes. |
 
 The area slices use the target box's share of the full image. Small is below 2%, medium is 2%
 to below 10%, and large is 10% or more.
 
-Read per-modality, task and source slices where the report includes their labels. Check sample
-counts alongside each percentage. For model selection on the development set, record the
-configured score and its denominator. Report final test scores separately. Use the text
-harness to compare probabilities from a published decision API on the same text cases.
-[Text evaluator](evals.md) · [v6 matched development comparison](project-readme/multimodal-current.md#matched-development)
+Read sample counts alongside the modality, type, source and task breakdowns. A question that
+references a named image is grouped using the media actually passed to that question.
+The native Brier score compares the full predicted and target distributions. The text harness's
+binary Brier metric uses confidence and correctness. Use the same estimator for comparisons.
+[Text metrics](evals.md#metrics)
+
+Both of these scores take the harmonic mean `2 × A × B / (A + B)`, with `B` equal to
+single-box Acc@IoU ≥ 0.5. Record the definition of `A` when comparing scores.
+
+| Score | Decision accuracy `A` |
+| --- | --- |
+| `selection_metric: "harmonic"` during training | Modality-macro accuracy, giving each evaluated input modality equal weight. |
+| Offline evaluator's `harmonic_accuracy` | Overall accuracy, giving each evaluated decision equal weight. This field appears when both decisions and positive boxes are present. |
+
+[Text evaluator](evals.md) · [v6 matched development results](project-readme/multimodal-current.md#matched-development)
+
+## Calibrate confidence
+
+Use a labelled calibration split to fit decision probabilities and a separate validation split to
+check the fit. Save the result to a new checkpoint directory and read `calibration_report.json`
+for the acceptance decision and metrics.
+
+```bash
+python scripts/multimodal/calibrate.py --model "$model" \
+  --calibration "$data/calibration.jsonl" --validation "$data/decision_dev.jsonl" \
+  --out multimodal-runs/eval/calibrated
+```
+
+Decision calibration retains the original probabilities if the validation checks reject the fit.
+For Box confidence, use `--kind box` and two disjoint single-box files. The fit estimates the
+probability of IoU ≥ 0.5 on positive targets and is kept when the validation Brier score improves.
+Export GGUF from the checkpoint before Box calibration, since the GGUF runtime reads the raw
+quality score. [Box confidence semantics](grounding.md#prediction-contract)
 
 ## Latency
 
 Measure text, image, video and audio separately on hardware capable of the selected inputs.
+Run `python benchmarks/bench_multimodal.py --help` for the latency options.
 Report device, precision, checkpoint, input length, cold first prediction, median and P95.
 Record request counts and whether the decoder caches repeated clips. Use fixed media and
 questions when comparing runtimes.

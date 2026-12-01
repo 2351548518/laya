@@ -3,9 +3,9 @@
 **English** · [简体中文](../../docs_zh/project-readme/multimodal-current-io-examples.md)
 
 The v6 snapshot supplies three rows for each populated modality and output-type combination,
-30 requests in all. The blocks show the request and its supervision. Example filenames stand
-for local media. The source and record ID identify each original row. Audio examples come
-from the Gemma training split.
+30 requests in all. The blocks show the request and its supervision, with shorter example
+filenames for media. The full-record gallery shows source JSON and playable media.
+Audio examples come from the Gemma training split. [Original rows and media](multimodal-current-examples.md)
 
 The `expected` and `gold` fields below are dataset targets. For paired files and predictions,
 see the [recorded CPU inference examples](recorded-inference.md).
@@ -46,11 +46,8 @@ with (data / "train.jsonl").open("rb") as stream:
     stream.seek(entry["byte_offset"])
     record = json.loads(stream.readline())
 assert record["id"] == entry["id"]
-qid = entry["question_id"]
 print("Row:", entry["line_number"], "Source:", entry["source"])
-print(json.dumps(record["request"]["questions"][qid], ensure_ascii=False, indent=2))
-targets = {key: record[key][qid] for key in ("expected", "gold") if qid in record.get(key, {})}
-print(json.dumps(targets, ensure_ascii=False, indent=2))
+print(json.dumps(record, ensure_ascii=False, indent=2))
 for part, path in record.get("media_files", {}).items():
     print(part, (data / path).resolve())
 PY

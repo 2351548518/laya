@@ -1,4 +1,4 @@
-# Run inference, training and evaluation
+# Reproduce and evaluate v6
 
 **English** · [简体中文](../../docs_zh/project-readme/multimodal.md)
 
@@ -18,10 +18,10 @@ Start with the CPU exercise, then try Python and HTTP with a real checkpoint.
 
 <a name="cpu-walkthrough"></a>
 
-## 1. Exercise both heads on CPU
+## Exercise both heads on CPU
 
-The script constructs hidden states and runs the actual candidate scorer, box head, losses
-and backpropagation. It needs the Python dependencies and source checkout.
+The script constructs synthetic hidden states, then runs the model heads, loss functions and
+backpropagation from the repository code.
 
 ```bash
 CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py
@@ -44,178 +44,31 @@ CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py \
   --data multimodal-data/open-jev-omni-qwen-filtered-v6/native
 ```
 
-[Follow a row](multimodal-current.md#input-to-model) · [Tensor shapes](multimodal-current.md#architecture) · [Worked losses](multimodal-current.md#worked-losses)
+[Follow a row](multimodal-current.md#input-to-model) · [Tensor shapes](architecture.md) · [Worked losses](training-method.md#worked-losses)
+
+## Check inference before training
 
 <a name="python-inference"></a>
 
-## 2. Predict text and a single box in Python
-
-Set `checkpoint` to a trained local v6 directory or the merged v1 safetensors. Confirm
-`multimodal_config.json` is present. A LoRA directory reads the original backbone from the path
-recorded in that file. [Checkpoint paths](multimodal-release.md#native-checkpoint)
-
-```bash
-checkpoint="multimodal-runs/qwen4b-v6-fresh/sft/best"
-test -s "$checkpoint/multimodal_config.json"
-CUDA_VISIBLE_DEVICES='' python - "$checkpoint" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-from PIL import Image, ImageDraw
-from laya_multimodal import MultimodalAgent
-
-agent = MultimodalAgent(sys.argv[1], device="cpu")
-result = agent.predict(
-    "I was charged twice for the same invoice and would like a refund.",
-    {
-        "route": {
-            "type": "choice",
-            "instructions": "Which team should handle this request?",
-            "criteria": {"billing": "invoices and refunds", "technical": "software issues"},
-        },
-        "refund": {"type": "noul", "instructions": "Is the customer asking for a refund?"},
-        "urgency": {
-            "type": "score",
-            "instructions": "Rate the urgency of the request.",
-            "criteria": ["routine", "time-sensitive", "critical"],
-        },
-    },
-)
-print(json.dumps(result["answers"], indent=2))
-print("Text input tokens:", result["usage"]["input_tokens"])
-print("Generated tokens:", result["usage"]["output_tokens"])
-
-work = Path("_local/project-readme-tutorial")
-work.mkdir(parents=True, exist_ok=True)
-image = Image.new("RGB", (384, 384), "white")
-ImageDraw.Draw(image).rectangle((96, 96, 288, 288), fill="red")
-image.save(work / "scene.png")
-
-question = {"target": {"type": "box", "instructions": "the red square"}}
-target = agent.predict(image=image, questions=question)["answers"]["target"]
-print(json.dumps(target, indent=2))
-box = target["box"]
-width, height = image.size
-pixels = (box["left"] * width, box["top"] * height,
-          box["right"] * width, box["bottom"] * height)
-ImageDraw.Draw(image).rectangle(pixels, outline="blue", width=4)
-image.save(work / "prediction.png")
-PY
-```
-
-Look at the answer for each question ID. `route.choice` is the selected key, `route.probabilities`
-gives its distribution, and `refund.noul` is P(true). `urgency.score` is an expected level
-index. For probabilities `[0.1, 0.5, 0.4]`, it is `0×0.1 + 1×0.5 + 2×0.4 = 1.3`.
-`usage.output_tokens` is zero. A recorded CPU run using v1 returned `billing`, `0.9967`
-and `0.8301` for the route, refund and urgency respectively.
-
-Open `_local/project-readme-tutorial/prediction.png` to compare the blue box with the red square.
-The box is normalized to the image. Multiply x coordinates by width and y by height.
-`target.confidence` gives the localization confidence. Use a labelled suite for accuracy.
-[Box confidence](../grounding.md#prediction-contract)
-[Python API](../reference/multimodal.md) · [Single-box contract](../grounding.md)
+Replay the published v1 checkpoint with the stored text and photo requests. The example includes
+the original photo, the predicted box and the full response.
+[Run local inference](../multimodal.md#local-prediction) · [Recorded requests and responses](recorded-inference.md)
 
 <a name="systemone-http"></a>
 
-## 3. Send a System One request
-
-Start the service on the loopback address with the chosen checkpoint.
-
-```bash
-python -m pip install -e '.[multimodal,serve]'
-checkpoint="multimodal-runs/qwen4b-v6-fresh/sft/best"
-CUDA_VISIBLE_DEVICES='' LAYA_HOST=127.0.0.1 LAYA_PORT=8000 LAYA_DEVICE=cpu LAYA_PRELOAD=0 \
-  LAYA_MULTIMODAL_MODEL="$PWD/$checkpoint" laya-multimodal-serve
-```
-
-From a second terminal, check liveness and send a text decision. The first prediction loads
-the checkpoint when lazy loading is enabled.
-
-```bash
-curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:8000/health
-curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:8000/v1/systemone \
-  -H 'Content-Type: application/json' --data-binary @- <<'JSON'
-{
-  "model": "multimodal",
-  "state": "I was charged twice for the same invoice.",
-  "questions": {
-    "route": {
-      "type": "choice",
-      "instructions": "Which team should handle this request?",
-      "criteria": {"billing": "invoices and refunds", "technical": "software issues"}
-    }
-  }
-}
-JSON
-```
-
-Read `model`, `answers.route` and `usage`. Single requests default to the TypeSafe response
-shape, with TypeSafe confidence for Choice and Score and P(true) for Noul.
-[Response format](../http-api.md#strict-jev-contract-laya_jev_strict)
-
-Use the generated PNG in a multipart request. The `scene` reference in the state resolves to
-`assets.scene.part` and then the file part named `photo`.
-
-```bash
-curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:8000/v1/systemone \
-  -H 'TypeSafe-Danger-Zone-Images: true' \
-  -F 'request={"model":"multimodal","state":["scene","Find the object"],"assets":{"scene":{"type":"image","part":"photo"}},"questions":{"target":{"type":"box","instructions":"the red square"}}};type=application/json' \
-  -F 'photo=@_local/project-readme-tutorial/scene.png;type=image/png'
-```
-
-Check `answers.target.box`, `answers.target.confidence` and `usage.output_tokens`. Each PNG or
-JPEG side must be between 280 and 1,568 pixels. Send a bearer token on a configured deployment.
-[Image assets](../http-api.md#image-assets-and-single-box-questions) · [SDK examples](../multimodal-clients.md)
+To check a service, use the same named requests with the local System One endpoint. Follow the
+HTTP guide for the startup command, text payload and named image upload.
+[HTTP quickstart](../http-api.md#start-the-service) · [Single-box response](../http-api.md#image-assets-and-single-box-questions)
 
 <a name="audio-and-video"></a>
 
-## 4. Use video or audio
-
-Qwen3.5 reads visual frames and timestamps. Set `video_audio=False` and adjust `video_frames`.
-Use your own short clip and checkpoint paths.
-
-```python
-from laya_multimodal import MultimodalAgent
-
-agent = MultimodalAgent("multimodal-runs/qwen4b-v6-fresh/sft/best", device="cpu")
-result = agent.predict(
-    {"text": "A workbench recording", "video": "clips/workbench.mp4",
-     "video_audio": False, "video_frames": 8, "video_encoding": "native"},
-    {"event": {"type": "noul", "instructions": "Is a package opened during the clip?"}},
-)
-print(result["answers"]["event"]["noul"])
-print(result["media"]["video"]["frame_times"])
-```
-
-The answer is a probability. Inspect the sampled frame times when a relevant event is brief.
-To send a clip via HTTP, put base64 file bytes in `video.base64` on `POST /v1/multimodal`.
-
-```bash
-python - clips/workbench.mp4 <<'PY' | curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:8000/v1/multimodal \
-    -H 'Content-Type: application/json' --data-binary @-
-import base64
-import json
-from pathlib import Path
-import sys
-
-video = base64.b64encode(Path(sys.argv[1]).read_bytes()).decode("ascii")
-print(json.dumps({
-    "state": "A workbench recording",
-    "video": {"base64": video},
-    "questions": {"event": {"type": "noul", "instructions": "Is a package opened?"}},
-}))
-PY
-```
-
-The service uses its checkpoint's frame and audio settings. For waveform decisions, load a
-trained Gemma audio checkpoint. In Python pass `audio="clips/speech.wav"` or a waveform and
-`sampling_rate`. In HTTP pass `audio.base64`. Start with a Noul question about speech, then try
-a choice or rating. [Audio examples](multimodal-current-io-examples.md#gemma-audio) · [Media clients](../multimodal-clients.md)
+Use Qwen3.5 with sampled video frames. Use a trained audio-capable Gemma checkpoint for waveform
+audio. The replay guide identifies the checkpoint and preprocessing for each recording.
+[Video and audio examples](recorded-inference.md#video-decision) · [Client media requests](../multimodal-clients.md)
 
 <a name="reproduce"></a>
 
-## 5. Reproduce the two v6 stages
+## Reproduce the two v6 stages
 
 The packaged `laya-multimodal train` and the repository training script use
 `laya_multimodal/train.py`. [Training API](../reference/train.md)
@@ -261,7 +114,7 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 The original backbone stays frozen. A global batch of 64 makes 480 optimizer updates.
 Check `head/initialization.json` for `original_base: true` and `world_size: 4`.
 The recorded run uses the selected `head/best` checkpoint for the next stage.
-[Warmup recipe](assets/head-config.json) · [Training diagram](multimodal-current.md#training)
+[Warmup recipe](assets/head-config.json) · [Training diagram](training-method.md)
 
 ### Stage B · Joint LoRA fine-tuning
 
@@ -279,11 +132,11 @@ The optimizer updates language adapters, the visual merger and both heads.
 `sft/initialization.json` records the warmup source. `checkpoint_latest.json` points to
 recoverable training state. After completion, use `sft/training_report.json` to identify the
 selected checkpoint. `sft/last` holds the final update.
-[SFT recipe](assets/sft-config.json) · [One update](multimodal-current.md#optimizer-step)
+[SFT recipe](assets/sft-config.json) · [One update](training-method.md#optimizer-step)
 
 <a name="resume"></a>
 
-## 6. Read a run and resume training
+## Read a run and resume training
 
 Set `active_run` to the run you want to inspect.
 
@@ -383,7 +236,7 @@ network recovery. [Local dashboard](https://docs.swanlab.cn/en/api/cli-swanlab-w
 
 <a name="evaluate"></a>
 
-## 7. Evaluate and read results
+## Evaluate and read results
 
 Use the same `data` and `run` paths to evaluate the decision development split and the complete
 box development split. The latter contains 23,269 records. Use an appropriate device for the
@@ -401,7 +254,7 @@ python scripts/multimodal/evaluate.py \
 | --- | --- |
 | `decisions.overall.accuracy` | Decision accuracy pooled across rows |
 | `decisions.by_modality` and `decisions.by_type` | Per-input and per-output slices, with counts |
-| `grounding.single_n`, `miou` and `acc_iou50` | Positive boxes, mean IoU and share above the 0.5 IoU threshold |
+| `grounding.single_n`, `miou` and `acc_iou50` | Number of positive boxes, mean IoU and the fraction with IoU ≥ 0.5 |
 | `harmonic_accuracy` | Harmonic mean of pooled decision accuracy and box Acc@IoU≥0.5 |
 | `datasets`, `max_len` and `video_audio` | Split hashes and inference conditions |
 
@@ -410,8 +263,8 @@ levels or options. Score MAE compares expected indexes. A prediction `[0.1, 0.5,
 target `[0, 0.6, 0.4]` both peak at 1, and their expected indexes 1.3 and 1.4 differ by 0.1.
 Check NLL, Brier and ECE alongside accuracy.
 
-Online selection uses a fixed 512-row grounding subset and modality-macro decision accuracy.
-Report those measurements separately from full-split evaluation. For final testing, keep the
+During training, checkpoint selection uses a fixed 512-record grounding subset and modality-macro
+decision accuracy. The command above evaluates the full development files. For final testing, keep the
 rows, sampling, budget and aggregation fixed for all models. The frozen v6 suites are listed
 under the dataset root's `evaluation/manifest.json`.
 [Matched measurements](multimodal-current.md#matched-development) · [Benchmark protocol](../benchmarks.md)
