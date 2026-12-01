@@ -148,8 +148,8 @@ Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、�
 
 ## 续训与监控
 
-导出或最终评测时，从 `training_report.json` 的 `checkpoint` 字段读取选中的检查点。报告也记录
-最后保存的权重。入门 LoRA 配置先检查性能退化限制，再按单框 Acc@IoU ≥ 0.5 和模态宏平均
+导出或最终评测时，从 `training_report.json` 的 `checkpoint` 字段读取选中的检查点。`after` 字段记录
+`last/` 所保存末步模型的开发集指标。入门 LoRA 配置先检查性能退化限制，再按单框 Acc@IoU ≥ 0.5 和模态宏平均
 决策准确率的调和平均值给合格检查点排序。[检查点选择与测试指标](benchmarks.md)
 
 设置 `checkpoint_every` 可以保存优化器快照。`checkpoint_latest.json` 指向最新可恢复快照。

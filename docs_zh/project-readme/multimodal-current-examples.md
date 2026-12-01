@@ -1,4 +1,4 @@
-# v6 训练样例与原始数据
+# v6 训练样例（按任务）
 
 [English](../../docs/project-readme/multimodal-current-examples.md) · **简体中文**
 

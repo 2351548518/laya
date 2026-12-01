@@ -1,4 +1,4 @@
-# 复现 v6 实验
+# v6 实验指南
 
 [English](../../docs/project-readme/index.md) · **简体中文**
 
@@ -21,8 +21,8 @@ v6 数据包含文本、图片和视频帧。文本与视觉的实测推理使�
 | 想做什么 | 从这里开始 | 需要准备 |
 | --- | --- | --- |
 | 复跑推理或画出预测框 | [实测推理](recorded-inference.md) | 已训练的检查点和仓库提供的媒体文件。 |
-| 对照数据集中的请求与监督标签 | [按模态与题型查看样本](multimodal-current-io-examples.md) | 对照 Choice、Noul、Score 和 Box 的输入与标签字段。 |
-| 查看任务来源、原始记录及媒体 | [64 个模态与任务组合的 192 条完整记录](multimodal-current-examples.md) | 展开样例即可查看来源、图像或视频和完整 JSON。 |
+| 对照不同输入模态与题型 | [按模态与题型查看 39 条训练样例](multimodal-current-io-examples.md) | Qwen v6 文本、图像和视频，以及 Gemma 音频。 |
+| 浏览 v6 的训练任务 | [按任务查看 192 条训练样例](multimodal-current-examples.md) | 64 个模态与任务组合的来源、媒体与完整 JSON。 |
 | 启动四卡训练或查看已有训练 | [复现两阶段训练](multimodal.md#reproduce) · [读日志与续训](multimodal.md#resume) · [SwanLab 实时曲线](multimodal.md#swanlab) | 原始 Qwen3.5-4B、v6 数据和可用 GPU。查看已有训练时使用它的日志。 |
 | 解释指标、比较检查点 | [评测与校准](multimodal.md#evaluate) · [同集结果](multimodal-current.md#matched-development) | 相同的分片、样本范围和指标定义。 |
 | 合并 LoRA、转 GGUF、选择量化版本 | [导出与部署](multimodal-release.md) | 本地训练检查点或已发布权重。 |

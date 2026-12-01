@@ -1,4 +1,4 @@
-# 按模态与输出类型查看原始训练样例
+# 按模态与题型查看训练样例
 
 [English](../../docs/project-readme/multimodal-current-io-examples.md) · **简体中文**
 

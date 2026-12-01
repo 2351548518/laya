@@ -100,20 +100,28 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --config "$recipes/head-config.json" --out "$run/head" 2>&1 | tee "$run/head.log"
 ```
 
-这一步从原始基座创建候选评分头和单框头，冻结骨干。全局 batch 为 64，共 480 个更新步。开始时查看 `head/initialization.json`，其中 `original_base` 为 `true`，`world_size` 为 4。完成后应看到 `head/best/multimodal_config.json`，这是下一阶段的起点。 [预热配置](../../docs/project-readme/assets/head-config.json) · [训练方式](training-method.md)
+这一步从原始基座创建候选评分头和单框头，冻结骨干。全局 batch 为 64，共 480 次更新。开始时查看
+`head/initialization.json`，其中 `original_base` 为 `true`，`world_size` 为 4。预热结束后，从
+`head/training_report.json` 读取下一阶段的起点。实际运行选中的是 `head/best`。
+[预热配置](../../docs/project-readme/assets/head-config.json) · [训练方式](training-method.md)
 
 ### 阶段 B：联合 LoRA 微调
 
 在阶段 A 成功完成后运行。全局样本数除以 batch 后向上取整，计划共 23,438 步。四个 rank 负责同一个全局窗口，分别累积本卡微批的梯度。
 
 ```bash
+warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
+  < "$run/head/training_report.json")
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
-  --model "$run/head/best" --data "$data" \
+  --model "$warmup_checkpoint" --data "$data" \
   --config "$recipes/sft-config.json" --out "$run/sft" 2>&1 | tee "$run/sft.log"
 ```
 
-此阶段使用新优化器更新语言 LoRA、视觉 merger 和两个头。开始时 `sft/initialization.json` 应指向 `head/best`。训练中查看 `sft/best` 的选模结果和 `checkpoint_latest.json` 的恢复点。结束后 `sft/training_report.json` 的 `status` 为 `complete`，`sft/last` 是最后一次保存的模型，`sft/best` 是按开发集规则选中的模型。 [SFT 配置](../../docs/project-readme/assets/sft-config.json) · [一次参数更新](training-method.md#optimizer-step) · [当前训练入口](../reference/train.md)
+此阶段使用新优化器更新语言 LoRA、视觉 merger 和两个头。`sft/initialization.json` 记录预热检查点路径。
+训练中通过 `checkpoint_latest.json` 查看恢复点。结束后 `sft/training_report.json` 的 `status` 为
+`complete`，其中 `checkpoint` 指向选中的模型，`sft/last` 保存末步模型。
+[SFT 配置](../../docs/project-readme/assets/sft-config.json) · [一次参数更新](training-method.md#optimizer-step) · [训练入口](../reference/train.md)
 
 <a name="resume"></a>
 
@@ -163,40 +171,47 @@ else:
 PY
 ```
 
-当原运行已经停止且需续训时，使用原运行的变量、配置、设备数量和输出目录，在同一条 SFT 启动命令中加上 `--resume "$run/sft"`。恢复使用快照里的权重、优化器、采样顺序和随机状态。原 SFT 的 `--model` 仍指向它启动时的 `head/best`，用于核验起始模型。下面沿用第五步复现时设置的变量。
+继续已停止的训练时，沿用原运行的模型、数据、配置、设备数量和输出目录。以下命令恢复上面
+`active_run` 指定的运行，从 `sft/initialization.json` 读取起始模型，并从快照恢复步数、训练权重、
+优化器、采样顺序和随机状态。
 
 ```bash
+resume_model=$(python -c 'import json, sys; print(json.load(sys.stdin)["model"])' \
+  < "$active_run/sft/initialization.json")
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
-  --model "$run/head/best" --data "$data" \
-  --config "$recipes/sft-config.json" --out "$run/sft" \
-  --resume "$run/sft" 2>&1 | tee -a "$run/sft.log"
+  --model "$resume_model" --data "$data" \
+  --config "$recipes/sft-config.json" --out "$active_run/sft" \
+  --resume "$active_run/sft" 2>&1 | tee -a "$active_run/sft.log"
 ```
 
-开始后查看带时间戳的 `RESUME step=...` 记录。推理和导出选择 `sft/best` 或已完成校准的模型目录，续训选择包含优化器快照的运行目录。 [检查点用途](multimodal-release.md) · [选模与同集结果](multimodal-current.md#matched-development)
+开始后查看带时间戳的 `RESUME step=...` 记录。续训使用优化器快照，推理和导出使用训练报告选中的检查点或校准后的模型。
+[检查点用途](multimodal-release.md) · [选模与同集结果](multimodal-current.md#matched-development)
 
 <a name="swanlab"></a>
 
 ### 启动训练时直接记录到 SwanLab
 
-在训练使用的 Python 环境安装 SwanLab 可选依赖。首次连接账号时，在启动训练的目录执行 `swanlab login --local`，根据终端提示完成授权。 [SwanLab 账号设置](https://swanlab.cn/settings) · [登录命令](https://docs.swanlab.cn/en/api/cli-swanlab-login.html)
+在训练使用的 Python 环境安装 SwanLab 可选依赖，并在仓库根目录登录。`swanlab login --local` 将登录凭据
+保存在当前项目目录。[SwanLab 账号设置](https://swanlab.cn/settings) · [登录命令](https://docs.swanlab.cn/en/api/cli-swanlab-login.html)
 
 ```bash
 python -m pip install -e '.[multimodal,swanlab]'
 swanlab login --local
 ```
 
-在第五步的头部预热和联合 SFT 命令中追加 `--swanlab online --swanlab-project laya-multimodal-v6`。下面是 SFT 阶段的完整例子，沿用第五步定义的 CUDA 设备和绝对路径。 `--swanlab-name` 可为实验指定名字。
+启动任一阶段时，可追加 `--swanlab online --swanlab-project laya-multimodal-v6`。以下命令在预热结束后
+启动带在线记录的阶段 B。继续已有训练时，把同样的参数追加到上方续训命令。`--swanlab-name` 可设置实验名称。
 
 ```bash
+warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
+  < "$run/head/training_report.json")
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
-  --model "$run/head/best" --data "$data" \
+  --model "$warmup_checkpoint" --data "$data" \
   --config "$recipes/sft-config.json" --out "$run/sft" \
   --swanlab online --swanlab-project laya-multimodal-v6 2>&1 | tee "$run/sft.log"
 ```
-
-从项目根目录用 `torchrun --module laya_multimodal.train` 启动下一次训练。新建输出目录，并用绝对路径指定基座、数据和配置。若 SwanLab 已在其他目录登录，可从该目录调用当前项目的训练脚本。
 
 在终端打印的 SwanLab 实验链接中打开面板。主进程按优化器步直接记录 `train/loss`、`train/gradient_norm`、实际窗口大小、步速和预计剩余时间。`lr` 区域显示实际使用的学习率。`dev` 区域记录初始及各轮开发集评测，包含模态和题型切片、单框 IoU 和选模分。`final` 单独显示训练结束后的评测。预热和 SFT 按输出目录分组，`--resume` 时在同组创建新的续训实验，曲线沿用原优化器步数。
 
@@ -206,11 +221,14 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 
 ## 评测并解读结果
 
-以下命令同时评测决策验证集和完整单框验证集。使用第五步定义的 `data` 和 `run`。如需评测正式运行，`run` 可指向该运行。完整定位分片有 23,269 条，CPU 评测适合低资源验证，完整横评需为推理时间留出预算。
+SFT 结束后，沿用复现训练时定义的 `data` 和 `run`，从训练报告读取选中的检查点。以下命令同时评测
+决策开发集和包含 23,269 条记录的完整单框开发集。
 
 ```bash
+selected_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
+  < "$run/sft/training_report.json")
 python scripts/multimodal/evaluate.py \
-  --model "$run/sft/best" --device cpu \
+  --model "$selected_checkpoint" --device cpu \
   --decisions "$data/decision_dev.jsonl" --grounding "$data/dev.jsonl" \
   --max-len 16384 --max-micro-tokens 16384 --micro-batch 1 --grounding-micro-batch 4 \
   --out "$run/dev-metrics.json"
@@ -232,7 +250,7 @@ python scripts/multimodal/evaluate.py \
 
 ```bash
 python scripts/multimodal/calibrate.py \
-  --model "$run/sft/best" \
+  --model "$selected_checkpoint" \
   --calibration "$data/calibration.jsonl" --validation "$data/decision_dev.jsonl" \
   --out "$run/final" --device cpu
 ```

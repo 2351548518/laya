@@ -113,18 +113,21 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 
 The original backbone stays frozen. A global batch of 64 makes 480 optimizer updates.
 Check `head/initialization.json` for `original_base: true` and `world_size: 4`.
-The recorded run uses the selected `head/best` checkpoint for the next stage.
+Read the selected checkpoint from `head/training_report.json` after warmup finishes.
+The recorded run selected `head/best`.
 [Warmup recipe](assets/head-config.json) · [Training diagram](training-method.md)
 
 ### Stage B · Joint LoRA fine-tuning
 
-Start this once the warmup selection exists. The planned training budget is 23,438 updates.
+Start this after the warmup report is available. The planned training budget is 23,438 updates.
 Four ranks accumulate together over each global window.
 
 ```bash
+warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
+  < "$run/head/training_report.json")
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
-  --model "$run/head/best" --data "$data" \
+  --model "$warmup_checkpoint" --data "$data" \
   --config "$recipes/sft-config.json" --out "$run/sft" 2>&1 | tee "$run/sft.log"
 ```
 
@@ -185,15 +188,18 @@ PY
 ```
 
 To continue a stopped run, keep its original model, data, configuration, rank count and
-output directory. `--model` still points to the SFT's original `head/best`. The snapshot
-restores the actual step, model, optimizer, order and RNG states.
+output directory. The following command continues the run identified by `active_run` above.
+Read its starting model from `sft/initialization.json`. The snapshot restores the step,
+trainable weights, optimizer, sample order and RNG states.
 
 ```bash
+resume_model=$(python -c 'import json, sys; print(json.load(sys.stdin)["model"])' \
+  < "$active_run/sft/initialization.json")
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
-  --model "$run/head/best" --data "$data" \
-  --config "$recipes/sft-config.json" --out "$run/sft" \
-  --resume "$run/sft" 2>&1 | tee -a "$run/sft.log"
+  --model "$resume_model" --data "$data" \
+  --config "$recipes/sft-config.json" --out "$active_run/sft" \
+  --resume "$active_run/sft" 2>&1 | tee -a "$active_run/sft.log"
 ```
 
 Look for the timestamped `RESUME step=...` record. Use a selected checkpoint for
@@ -204,7 +210,8 @@ prediction or export, and a snapshot for continuation.
 
 ### Record metrics from the training process
 
-Install the optional extra in the training environment, then authenticate through the terminal.
+Install the optional extra in the training environment and sign in from the repository root.
+`swanlab login --local` saves the credentials for that checkout.
 [SwanLab login reference](https://docs.swanlab.cn/en/api/cli-swanlab-login.html)
 
 ```bash
@@ -212,14 +219,16 @@ python -m pip install -e '.[multimodal,swanlab]'
 swanlab login --local
 ```
 
-Add `--swanlab online --swanlab-project laya-multimodal-v6` to either stage. Here is the
-SFT command with the same absolute paths and devices as above. `--swanlab-name` sets a
-display name.
+Add `--swanlab online --swanlab-project laya-multimodal-v6` when launching either stage.
+The command below starts stage B with reporting enabled after warmup. To enable reporting for a
+continuation, add the same flags to the resume command above. `--swanlab-name` sets a display name.
 
 ```bash
+warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
+  < "$run/head/training_report.json")
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
-  --model "$run/head/best" --data "$data" \
+  --model "$warmup_checkpoint" --data "$data" \
   --config "$recipes/sft-config.json" --out "$run/sft" \
   --swanlab online --swanlab-project laya-multimodal-v6 2>&1 | tee "$run/sft.log"
 ```
@@ -238,13 +247,15 @@ network recovery. [Local dashboard](https://docs.swanlab.cn/en/api/cli-swanlab-w
 
 ## Evaluate and read results
 
-Use the same `data` and `run` paths to evaluate the decision development split and the complete
-box development split. The latter contains 23,269 records. Use an appropriate device for the
-size of the evaluation.
+After SFT finishes, use the same `data` and `run` paths and load the checkpoint selected in
+the training report. This command evaluates the decision development split and all 23,269
+records in the box development split.
 
 ```bash
+selected_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
+  < "$run/sft/training_report.json")
 python scripts/multimodal/evaluate.py \
-  --model "$run/sft/best" --device cpu \
+  --model "$selected_checkpoint" --device cpu \
   --decisions "$data/decision_dev.jsonl" --grounding "$data/dev.jsonl" \
   --max-len 16384 --max-micro-tokens 16384 --micro-batch 1 --grounding-micro-batch 4 \
   --out "$run/dev-metrics.json"
@@ -273,7 +284,7 @@ under the dataset root's `evaluation/manifest.json`.
 
 ```bash
 python scripts/multimodal/calibrate.py \
-  --model "$run/sft/best" \
+  --model "$selected_checkpoint" \
   --calibration "$data/calibration.jsonl" --validation "$data/decision_dev.jsonl" \
   --out "$run/final" --device cpu
 ```

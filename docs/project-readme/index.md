@@ -1,4 +1,4 @@
-# Reproduce the v6 experiment
+# v6 experiment guide
 
 **English** · [简体中文](../../docs_zh/project-readme/index.md)
 
@@ -24,8 +24,8 @@ Gemma checkpoint for audio. [Recorded requests and responses](recorded-inference
 | Goal | Guide | What to prepare |
 | --- | --- | --- |
 | Replay a prediction or draw a box | [Recorded inference](recorded-inference.md) | A trained checkpoint and the bundled media files |
-| Inspect the request and supervision of a dataset row | [Examples by modality and primitive](multimodal-current-io-examples.md) | Input and target fields for Choice, Noul, Score and Box |
-| Read full training rows and play their media | [192 original rows across 64 modality–task groups](multimodal-current-examples.md) | Expand a sample for its source, image or video, and complete JSON |
+| Compare input modalities and answer types | [39 training examples by modality and answer type](multimodal-current-io-examples.md) | Qwen v6 text, images and video, plus Gemma audio |
+| Browse the v6 training tasks | [192 training examples by task](multimodal-current-examples.md) | Source data and complete JSON across 64 modality–task groups |
 | Reproduce training or continue a run | [Four-GPU training](multimodal.md#reproduce) · [Resume](multimodal.md#resume) · [SwanLab](multimodal.md#swanlab) | The original Qwen backbone, v6 data and free GPUs, or the original run's snapshots |
 | Compare checkpoints | [Evaluation and calibration](multimodal.md#evaluate) · [Matched development results](multimodal-current.md#matched-development) | The same rows, input budgets and metric definitions |
 | Merge LoRA or export GGUF | [Export and deployment](multimodal-release.md) | A trained checkpoint or the published v1 files |

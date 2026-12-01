@@ -1,4 +1,4 @@
-# v6 training from labels to parameter updates
+# v6 joint training and optimizer updates
 
 **English** · [简体中文](../../docs_zh/project-readme/training-method.md)
 

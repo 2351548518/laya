@@ -1,4 +1,4 @@
-# Original training examples by modality and answer type
+# Training examples by modality and answer type
 
 **English** · [简体中文](../../docs_zh/project-readme/multimodal-current-io-examples.md)
 

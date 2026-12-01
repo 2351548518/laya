@@ -153,8 +153,8 @@ processor settings.
 
 ## Resume and monitor
 
-For export and final evaluation, read `checkpoint` from `training_report.json`. The report also
-records the last saved weights. The starter LoRA recipe applies the regression limits, then ranks
+For export and final evaluation, read `checkpoint` from `training_report.json`. The `after` field
+reports metrics for the final weights saved under `last/`. The starter LoRA recipe applies the regression limits, then ranks
 eligible checkpoints by the harmonic mean of single-box Acc@IoU ≥ 0.5 and modality-macro decision
 accuracy. [Checkpoint selection and test metrics](benchmarks.md)
 

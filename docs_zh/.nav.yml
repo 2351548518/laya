@@ -9,7 +9,7 @@ nav:
   - 训练与评测:
       - finetune.md
       - benchmarks.md
-      - v6 复现教程: project-readme
+      - v6 实验指南: project-readme
       - evals.md
       - guardrail-limitations.md
   - 服务与部署:

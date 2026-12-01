@@ -1,4 +1,4 @@
-# v6 训练方式，从标签到参数更新
+# v6 联合训练与参数更新
 
 [English](../../docs/project-readme/training-method.md) · **简体中文**
 

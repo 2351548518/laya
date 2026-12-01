@@ -1,4 +1,4 @@
-# v6 training examples and original records
+# v6 training examples by task
 
 **English** · [简体中文](../../docs_zh/project-readme/multimodal-current-examples.md)
 
