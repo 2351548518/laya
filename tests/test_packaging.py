@@ -1,6 +1,7 @@
 """Check the shipped native command targets and local documentation links."""
 
 import ast
+from html.parser import HTMLParser
 from pathlib import Path
 from posixpath import relpath
 import re
@@ -11,16 +12,35 @@ from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from scripts.docs_site import _markdown_lines
+
+
+def markup(path):
+    return "".join(line for line, outside_fence in _markdown_lines(path.read_text(encoding="utf-8"))
+                   if outside_fence)
+
+
+class Anchors(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.values = set()
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            if value and (name == "id" or tag == "a" and name == "name"):
+                self.values.add(value)
 
 
 def headings(path):
-    result = set()
-    for line in path.read_text(encoding="utf-8").splitlines():
+    source = markup(path)
+    anchors = Anchors()
+    anchors.feed(source)
+    result = anchors.values
+    for line in source.splitlines():
         match = re.match(r"^#{1,6}\s+(.+?)\s*$", line)
         if match:
             slug = re.sub(r"[^\w\s-]", "", match.group(1).lower())
             result.add(re.sub(r"\s+", "-", slug))
-        result.update(re.findall(r'<a (?:name|id)="([\w-]+)"></a>', line))
     return result
 
 
@@ -68,7 +88,7 @@ class PackagingTests(unittest.TestCase):
         missing = []
         anchors = {}
         for path in documents:
-            for link in re.findall(r"!?\[[^\]]*\]\(([^\s)]+)", path.read_text(encoding="utf-8")):
+            for link in re.findall(r"!?\[[^\]]*\]\(([^\s)]+)", markup(path)):
                 if re.match(r"[a-z]+:", link) or link.startswith("/"):
                     continue
                 name, _, fragment = unquote(link).partition("#")

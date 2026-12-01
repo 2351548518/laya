@@ -13,6 +13,29 @@ ROOT = Path(__file__).resolve().parents[1]
 CROSS_LANGUAGE_LINK = re.compile(
     r'(?:(?<=\]\()|(?<=\bsrc="))(?:\.\./)+(?P<root>docs(?:_zh)?)/(?P<target>[^\s)"]+)'
 )
+CODE_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})([^\r\n]*)")
+
+
+def _markdown_lines(source):
+    """Yield each line with a flag indicating whether it is outside a code fence."""
+    fence = None
+    for line in source.splitlines(keepends=True):
+        marker = CODE_FENCE.match(line)
+        if marker:
+            delimiter, suffix = marker.groups()
+            if fence is None:
+                fence = delimiter
+            elif delimiter.startswith(fence) and not suffix.strip():
+                fence = None
+        yield line, marker is None and fence is None
+
+
+def _rewrite_cross_language_links(source, site_link):
+    """Keep literal paths inside fenced examples while relocating linked pages and media."""
+    return "".join(
+        CROSS_LANGUAGE_LINK.sub(site_link, line) if markup else line
+        for line, markup in _markdown_lines(source)
+    )
 
 
 def stage_docs(destination: Path) -> None:
@@ -26,7 +49,7 @@ def stage_docs(destination: Path) -> None:
             target = staged[match["root"]] / match["target"]
             return os.path.relpath(target, page.parent).replace(os.sep, "/")
 
-        updated = CROSS_LANGUAGE_LINK.sub(site_link, source)
+        updated = _rewrite_cross_language_links(source, site_link)
         if updated != source:
             page.write_text(updated, encoding="utf-8")
 

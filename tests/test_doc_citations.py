@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import os
 import re
+import runpy
 import subprocess
 import sys
 from typing import Dict, List, Optional, Sequence
@@ -228,9 +229,20 @@ def landing_page() -> None:
     check_true("the landing page links native guides", guides.issubset(links), sorted(guides.difference(links)))
 
 
+def staged_links_keep_literal_paths() -> None:
+    rewrite = runpy.run_path(os.path.join(ROOT, "scripts", "docs_site.py"))["_rewrite_cross_language_links"]
+    prose = '[Guide](../../docs/index.md)\n<audio src="../../docs/audio.wav"></audio>\n'
+    fenced = '```json\n{"state":"See [Guide](../../docs/index.md)."}\n```\n'
+    source = prose + fenced + prose
+    staged_prose = prose.replace("../../docs/", "../")
+    check_true("staged links rewrite prose and leave fenced JSON intact",
+               rewrite(source, lambda match: "../" + match["target"]) == staged_prose + fenced + staged_prose)
+
+
 def main() -> int:
     positive_controls()
     landing_page()
+    staged_links_keep_literal_paths()
     files = text_files()
     expected = {"README.md", "docs/index.md", "laya_multimodal/models/multimodal.py", "scripts/multimodal/train.py",
                 "examples/native_multimodal.py", "research/README.md", "benchmarks/README.md",
