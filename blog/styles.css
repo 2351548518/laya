@@ -120,10 +120,14 @@ table .model-cell { white-space: nowrap; }
 .example-card h3, .example-card h4 { margin: 0 0 .6rem; }
 .example-card p:last-child { margin-bottom: 0; }
 .example-card blockquote { margin: .7rem 0; padding: .45rem .72rem; border-inline-start: 3px solid #229282; background: var(--teal-pale); color: #173b3a; }
-.result-list { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: .35rem .7rem; margin: .8rem 0 .3rem; font-size: .93rem; }
-.result-list dt { color: var(--subtle); }
-.result-list dd { margin: 0; color: var(--ink); font-weight: 660; overflow-wrap: anywhere; }
+.result-list { display: grid; gap: .6rem; margin: .8rem 0 .3rem; font-size: .93rem; line-height: 1.55; }
+.result-list dt { color: var(--ink); font-weight: 650; }
+.result-list dd { margin: .15rem 0 0; color: var(--subtle); overflow-wrap: anywhere; }
+.result-list strong { color: var(--ink); }
+.score-options { display: flex; flex-wrap: wrap; gap: .15rem .65rem; }
+.score-options > * { white-space: nowrap; }
 .example-pair, .video-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; margin-block: 1.3rem; align-items: start; }
+.example-pair { align-items: stretch; }
 .example-pair figure, .video-pair figure { margin: 0; }
 .video-pair .example-card { height: 100%; }
 .video-pair video { margin-bottom: .65rem; }

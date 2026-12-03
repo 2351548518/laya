@@ -11,7 +11,7 @@
   <link rel="canonical" href="https://2351548518.github.io/laya/blog/">
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
   <link rel="preload" as="image" href="assets/cover.webp">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=d83ba6ed5d">
   <script defer src="article.js"></script>
   <title>laya-multimodal | 本地多模态决策模型</title>
 </head>
@@ -218,7 +218,7 @@
           </div>
           <p class="muted">逐帧独立预测会随姿态和遮挡变化，画面保留坐标抖动。素材为 Mike's Birds 的 <a href="https://commons.wikimedia.org/wiki/File:Hummingbird_at_Flower_in_California.webm">Hummingbird at Flower in California</a>。此处截取、静音、重采样并叠加框，两个视频与封面帧均按 <a href="https://creativecommons.org/licenses/by-sa/2.0/">CC BY-SA 2.0</a> 发布。 <a href="assets/hummingbird-boxes.json">下载逐帧坐标</a></p>
 
-          <h3>一张照片与一句话</h3>
+          <h3 id="text-and-image">一张照片与一句话</h3>
           <div class="example-pair">
             <figure class="example-card">
               <h4>图像 Box · 找到咖啡杯</h4>
@@ -232,11 +232,24 @@
               <h4>文本 · 账单分流与评分</h4>
               <blockquote>发票 481 被重复扣款了，请退回多收的金额。</blockquote>
               <dl class="result-list">
-                <dt>单选</dt><dd>账单，选项概率 99.94%</dd>
-                <dt>是非判断</dt><dd>要求退款为真的概率 99.01%</dd>
-                <dt>有序评分</dt><dd>期望等级 1.0912，等级范围 0 至 2</dd>
+                <div>
+                  <dt>单选 · 由哪个团队处理这条请求？</dt>
+                  <dd><strong>账单 99.94%</strong> · 技术支持 0.06%</dd>
+                </div>
+                <div>
+                  <dt>是非判断 · 用户是否要求退款？</dt>
+                  <dd><strong>为真概率 99.01%</strong></dd>
+                </div>
+                <div>
+                  <dt>有序评分 · 这条请求有多紧急？</dt>
+                  <dd class="score-options">
+                    <span>0 常规 21.10%</span>
+                    <strong>1 需尽快处理 48.69%</strong>
+                    <span>2 紧急 30.22%</span>
+                  </dd>
+                </div>
               </dl>
-              <p class="muted">评分的最高概率档位为「需尽快处理」。</p>
+              <p class="muted"><strong>期望等级 1.0912</strong>，由等级索引按原始概率加权计算。</p>
             </div>
           </div>
 
