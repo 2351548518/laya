@@ -9,9 +9,9 @@ generated answer tokens. [Question types and confidence](questions-and-answers.m
 
 ## Start in the repository root
 
-Use the published Qwen3.5-4B checkpoint to run the Python example on a text request and
-a bundled photo. The replay guide includes the original requests, media and responses from CPU
-inference. For waveform audio, use a trained Gemma 4 checkpoint with audio support.
+Use the published Qwen3.5-4B checkpoint to run the Python examples on a text request, a photo
+and a short video. The replay guide includes the original requests, media, recorded responses
+and device settings. For waveform audio, use a trained Gemma 4 checkpoint with audio support.
 [Local inference quickstart](multimodal.md) · [Replay recorded predictions](project-readme/recorded-inference.md)
 
 ## Read by task

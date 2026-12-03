@@ -8,9 +8,9 @@ laya-multimodal 在本地运行 System 1 决策模型。请求包含输入 `stat
 
 ## 从仓库根目录开始
 
-使用已发布的 Qwen3.5-4B 检查点运行 Python 示例，先处理文本，再在附带的照片上做决策和
-单框定位。实测样例提供原始请求、媒体和 CPU 推理响应。处理音频波形时，使用具备音频能力的
-Gemma 4 检查点。[本地推理快速入门](multimodal.md) · [复现实测推理](project-readme/recorded-inference.md)
+使用已发布的 Qwen3.5-4B 检查点运行 Python 示例，体验文本决策、图像分类和单框定位，以及
+视频判断。实测指南提供原始请求、媒体、推理响应和采集设备信息。处理音频波形时，使用具备
+音频能力且已训练的 Gemma 4 检查点。[本地推理快速入门](multimodal.md) · [复现实测推理](project-readme/recorded-inference.md)
 
 ## 按任务查阅
 

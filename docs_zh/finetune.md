@@ -153,9 +153,10 @@ Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、�
 决策准确率的调和平均值给合格检查点排序。[检查点选择与测试指标](benchmarks.md)
 
 设置 `checkpoint_every` 可以保存优化器快照。`checkpoint_latest.json` 指向最新可恢复快照。
-续训使用 `--resume RUN_DIRECTORY`，
-并保持原有模型、数据、配方、显卡数和确定性设置。快照恢复对应步数的优化器、抽样顺序和 rank
-随机状态。 [续训教程](project-readme/multimodal.md#resume)
+续训使用 `--resume RUN_DIRECTORY`，并保持原有模型、数据、配方、显卡数和确定性设置。
+快照恢复对应步数的优化器、抽样顺序和各 rank 的随机状态。需要对比续训与不中断的训练时，
+在首次启动和续训时都传入 `--deterministic`，并沿用相同的显卡布局和软件版本。
+[续训教程](project-readme/multimodal.md#resume)
 
 安装 `.[multimodal,swanlab]` 后，用 `--swanlab local` 在 `OUT/swanlog` 记录日志，或在
 登录后用 `--swanlab online --swanlab-project PROJECT` 在线记录。rank 0 上报优化器步数、

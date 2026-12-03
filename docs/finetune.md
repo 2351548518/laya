@@ -162,6 +162,8 @@ Set `checkpoint_every` to save optimizer snapshots. `checkpoint_latest.json` poi
 latest recoverable snapshot. Resume with
 `--resume RUN_DIRECTORY` and the original model, data, configuration, GPU count and deterministic
 settings. The snapshot restores the optimizer, sample order and rank RNG state at the saved step.
+To compare a resumed run with an uninterrupted run, pass `--deterministic` at the start and again
+on resume. Use the same GPU layout and software versions for both runs.
 [Resume tutorial](project-readme/multimodal.md#resume)
 
 Install `.[multimodal,swanlab]` and set `--swanlab local` for runs under `OUT/swanlog`,
