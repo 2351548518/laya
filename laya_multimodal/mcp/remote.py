@@ -1,11 +1,9 @@
 """A Router that answers over HTTP from a running ``laya-multimodal-serve`` instead of loading weights.
 
-``laya-multimodal-mcp-server`` builds a ``Router`` and loads checkpoints into its own process. That is the
-right default for one agent on one machine, but it means every MCP client that opens a session
-holds its own copy of the model: two Claude sessions plus a ``laya-multimodal-serve`` for scripts is three
-times 1.3 GB for the same checkpoint. Set ``LAYA_BASE_URL`` and the MCP server uses this class
-instead: ``predict`` and ``predict_batch`` become ``POST /v1/systemone`` calls to that server,
-and the MCP process itself stays at a few tens of megabytes, with no torch import at all.
+By default, ``laya-multimodal-mcp-server`` loads checkpoints in its own process. Set
+``LAYA_BASE_URL`` to share a running inference service across MCP sessions. This router
+forwards ``predict`` and ``predict_batch`` as ``POST /v1/systemone`` requests and keeps
+the checkpoints resident in the serving process.
 
 Routing stays local and free. ``RemoteRouter`` is a ``Router``, so ``route`` / ``route_batch``
 run the same language and script detection the server runs, without a model. The server makes
@@ -27,6 +25,7 @@ import os
 import urllib.error
 import urllib.request
 import urllib.parse
+from ipaddress import ip_address
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from .. import __version__
@@ -105,12 +104,19 @@ class RemoteRouter(Router):
         headers = {"Accept": "application/json", "User-Agent": self.user_agent}
         if data is not None:
             headers["Content-Type"] = "application/json"
-        if self.api_key:
-            headers["Authorization"] = "Bearer " + self.api_key
         req = urllib.request.Request(self.base_url + path, data=data, headers=headers,
                                      method="POST" if data is not None else "GET")
+        if self.api_key:
+            req.add_unredirected_header("Authorization", "Bearer " + self.api_key)
+        host = urllib.parse.urlsplit(req.full_url).hostname
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            loopback = ip_address(host).is_loopback
+        except ValueError:
+            loopback = host in ("localhost", "localhost.")
+        open_request = (urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+                        if loopback else urllib.request.urlopen)
+        try:
+            with open_request(req, timeout=self.timeout) as resp:
                 raw = resp.read()
         except urllib.error.HTTPError as exc:
             detail = _error_detail(exc)

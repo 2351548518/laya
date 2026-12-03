@@ -1,6 +1,7 @@
 import copy
 import io
 import json
+import os
 import socket
 import unittest
 import urllib.error
@@ -39,6 +40,14 @@ class ClientTests(unittest.TestCase):
         body = json.loads(server.requests[0][3])
         self.assertEqual(body, {"state": "hello", "questions": QUESTIONS, **controls})
         self.assertNotIn("Authorization", server.requests[0][2])
+
+    def test_loopback_connects_directly_when_a_proxy_is_configured(self):
+        proxy = "http://127.0.0.1:1"
+        environment = {"http_proxy": proxy, "HTTP_PROXY": proxy, "no_proxy": "", "NO_PROXY": ""}
+        with patch.dict(os.environ, environment), Server() as server:
+            result = LayaClient(base_url=server.url).predict("hello", QUESTIONS, timeout=2)
+        self.assertEqual(result, PREDICTION)
+        self.assertEqual(len(server.requests), 1)
 
     def test_threshold_names_are_server_owned(self):
         thresholds = {"default": 0.9, "future:bucket": 0.0}

@@ -24,6 +24,8 @@ $env:LAYA_MULTIMODAL_MODEL = "$PWD\models\jev-multimodal-qwen3.5-4b"
 
 ## Python
 
+Python 客户端直接连接本机回环地址，访问其他主机时使用系统代理设置。
+
 Python 和 TypeScript 示例从仓库根目录运行，使用附件中的咖啡照片。
 [查看照片与预测框](grounding.md#prediction-contract)
 

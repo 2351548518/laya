@@ -27,9 +27,11 @@ server from your MCP client. Choose the checkpoint and device in the process env
 LAYA_MULTIMODAL_MODEL=/path/to/checkpoint LAYA_DEVICE=cpu laya-multimodal-mcp-server
 ```
 
-To share a running inference process, set `LAYA_BASE_URL=http://127.0.0.1:8000` in the MCP process.
-Set `LAYA_API_KEY` there if the service requires bearer authentication. The model stays in the
-service process. [HTTP API](http-api.md)
+Set `LAYA_BASE_URL=http://127.0.0.1:8000` in the MCP process to send prediction requests to a
+local Laya HTTP service. The HTTP service loads the model. Requests to `127.0.0.1`, `localhost`
+or `[::1]` bypass the proxy. For other server addresses, the MCP process follows proxy settings
+such as `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. If the service requires bearer authentication,
+use its final URL and set `LAYA_API_KEY`. [HTTP API](http-api.md)
 
 `LAYA_EXTRA_MODELS` accepts the same checkpoint registry as the HTTP service. Set
 `LAYA_PRELOAD=0` to load on the first prediction. For native requests use `max_len`

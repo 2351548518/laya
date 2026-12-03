@@ -19,6 +19,9 @@ dependencies and supports Python 3.10–3.13.
 Run the server in a separate environment. [Server settings](https://github.com/2351548518/laya/blob/main/docs/http-api.md) ·
 [Native media setup](https://github.com/2351548518/laya/blob/main/docs/multimodal-clients.md)
 
+The client connects directly to loopback addresses such as `127.0.0.1`, `localhost` and `[::1]`.
+Other hosts use the system proxy settings.
+
 ## Predict
 
 ```python

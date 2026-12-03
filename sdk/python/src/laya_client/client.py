@@ -1,6 +1,7 @@
 """Synchronous requests to the existing self-hosted HTTP API."""
 import base64
 import http.client
+from ipaddress import ip_address
 import json
 import urllib.error
 import urllib.parse
@@ -53,6 +54,10 @@ class LayaClient:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._timeout = timeout_value(timeout)
+        try:
+            self._loopback = ip_address(url.hostname).is_loopback
+        except ValueError:
+            self._loopback = url.hostname in ("localhost", "localhost.")
 
     def predict(self, state: State, questions: Questions, *, model: Optional[str] = None,
                 task: Optional[str] = None, lang: Optional[str] = None, lang_guess: Optional[str] = None,
@@ -189,7 +194,10 @@ class LayaClient:
                                      method="GET" if body is None else "POST")
         try:
             # A private opener avoids global changes; redirects must not replay a POST or forward its token.
-            with urllib.request.build_opener(_NoRedirect()).open(req, timeout=seconds) as response:
+            handlers = [_NoRedirect()]
+            if self._loopback:
+                handlers.append(urllib.request.ProxyHandler({}))
+            with urllib.request.build_opener(*handlers).open(req, timeout=seconds) as response:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             with exc:

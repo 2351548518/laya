@@ -26,6 +26,7 @@ creating the environment to choose a different PyTorch wheel index. Use
 ## Python
 
 Install the client with `python -m pip install ./sdk/python` in the application environment.
+The Python client connects directly to loopback addresses and uses the configured proxy for other hosts.
 The Python and TypeScript examples use the bundled photo. Run them from the repository root.
 [See the input and predicted box](grounding.md#prediction-contract)
 

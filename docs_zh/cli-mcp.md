@@ -29,8 +29,10 @@ laya-multimodal eval --help
 LAYA_MULTIMODAL_MODEL=/path/to/checkpoint LAYA_DEVICE=cpu laya-multimodal-mcp-server
 ```
 
-如果已经启动 HTTP 推理服务，在 MCP 进程中设置 `LAYA_BASE_URL=http://127.0.0.1:8000`
-即可转发请求。服务启用 Bearer 认证时，同时配置 `LAYA_API_KEY`。模型权重由 HTTP 服务持有。
+设置 `LAYA_BASE_URL=http://127.0.0.1:8000` 后，MCP 进程把推理请求发给本机 Laya HTTP 服务，
+由该服务加载模型。访问 `127.0.0.1`、`localhost` 或 `[::1]` 时直接连接。访问其他服务器时，
+根据 `HTTP_PROXY`、`HTTPS_PROXY` 和 `NO_PROXY` 等环境变量决定是否通过代理。服务启用 Bearer
+认证时，填写无需重定向的服务地址并设置 `LAYA_API_KEY`。
 [HTTP API](http-api.md)
 
 `LAYA_EXTRA_MODELS` 使用与 HTTP 服务相同的检查点注册格式。`LAYA_PRELOAD=0`

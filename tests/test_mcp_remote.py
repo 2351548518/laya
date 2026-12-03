@@ -54,6 +54,11 @@ class FakeServe(BaseHTTPRequestHandler):
     def do_GET(self):
         FakeServe.requests.append(("GET", self.path, None, dict(self.headers)))
         FakeServe.user_agents.append(self.headers.get_all("User-Agent"))
+        if self.path == "/redirect/health":
+            self.send_response(302)
+            self.send_header("Location", "/health")
+            self.end_headers()
+            return
         if self.path == "/health":
             if FakeServe.require_bearer and self.headers.get("Authorization") != "Bearer " + FakeServe.require_bearer:
                 return self._send(200, {"status": "ok"})
@@ -110,6 +115,18 @@ def test_predict_posts_the_serve_body_and_returns_it_unchanged(serve):
     assert "Authorization" not in headers
 
 
+def test_loopback_requests_bypass_the_environment_proxy(monkeypatch, serve):
+    for key in ("http_proxy", "HTTP_PROXY"):
+        monkeypatch.setenv(key, "http://127.0.0.1:1")
+    for key in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(key, raising=False)
+
+    router = RemoteRouter(serve)
+    assert router.health()["status"] == "ok"
+    assert router.predict("x", _questions()) == ANSWER
+    assert [request[:2] for request in FakeServe.requests] == [("GET", "/health"), ("POST", "/v1/systemone")]
+
+
 def test_auto_model_is_not_sent_but_a_pinned_one_is(serve):
     router = RemoteRouter(serve)
     router.predict("x", _questions(), model="auto")
@@ -126,6 +143,13 @@ def test_bearer_token_is_sent_when_configured(serve):
     with pytest.raises(RemoteError) as info:
         RemoteRouter(serve, api_key="wrong").predict("x", _questions())
     assert info.value.code == "unauthorized"
+
+
+def test_redirect_does_not_forward_bearer_token(serve):
+    assert RemoteRouter(serve + "/redirect", api_key="test-key").health() == HEALTH
+    first, second = FakeServe.requests
+    assert first[1] == "/redirect/health" and first[3]["Authorization"] == "Bearer test-key"
+    assert second[1] == "/health" and "Authorization" not in second[3]
 
 
 @pytest.mark.parametrize("source", ["default", "environment", "argument"])
@@ -503,9 +527,10 @@ def test_remote_timeout_is_forwarded_and_http_failures_are_validated(monkeypatch
     assert RemoteRouter(serve, timeout=3).timeout == 3
     from urllib.error import URLError
     import urllib.request
-    def timed_out(*args, **kwargs):
+    def timed_out(self, request, *, timeout):
+        assert timeout == 0.25
         raise URLError(TimeoutError("test timeout"))
-    monkeypatch.setattr(urllib.request, "urlopen", timed_out)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", timed_out)
     with pytest.raises(RemoteError) as info:
         router.predict("x", _questions())
     assert info.value.code == "timeout"
@@ -530,7 +555,7 @@ def test_remote_transport_reports_malformed_responses(monkeypatch, raw):
     @contextmanager
     def response(*args, **kwargs):
         yield SimpleNamespace(read=lambda: raw)
-    monkeypatch.setattr(urllib.request, "urlopen", response)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", response)
     with pytest.raises(RemoteError) as info:
         RemoteRouter("http://localhost:8000").predict("x", _questions())
     assert info.value.code == "upstream_error"
