@@ -20,8 +20,8 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/NandhaKishorM/laya"
-Issues = "https://github.com/NandhaKishorM/laya/issues"
+Repository = "https://github.com/2351548518/laya"
+Issues = "https://github.com/2351548518/laya/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

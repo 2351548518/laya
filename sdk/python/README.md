@@ -52,7 +52,7 @@ except LayaTimeoutError:
 `predict(state, questions, *, model=None, task=None, lang=None, lang_guess=None,
 max_len=None, head_max_len=None, min_confidence=None, timeout=None)` calls
 `POST /v1/systemone`. State is text, a JSON object, or an array; questions use
-the existing [HTTP contract](https://github.com/NandhaKishorM/laya/blob/main/docs/http-api.md).
+the project's [HTTP contract](https://github.com/2351548518/laya/blob/main/docs/http-api.md).
 Choice, score and noul answers are returned as ordinary dictionaries. Types are
 available in `laya_client.types`.
 
