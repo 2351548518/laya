@@ -1,14 +1,14 @@
 name: Docs
 
-# Builds the documentation site from docs/ and docs_zh/ and publishes it to GitHub Pages.
+# Builds the documentation and release blog and publishes them to GitHub Pages.
 # Enable Pages before deploying: Settings -> Pages -> Source: GitHub Actions.
 
 on:
   pull_request:
-    paths: [docs/**, docs_zh/**, scripts/docs_site.py, scripts/docs_templates/**, laya_multimodal/**, zensical.toml, requirements-docs.txt, .github/workflows/docs.yml]
+    paths: [docs/**, docs_zh/**, blog/**, scripts/docs_site.py, scripts/docs_templates/**, laya_multimodal/**, zensical.toml, requirements-docs.txt, .github/workflows/docs.yml]
   push:
     branches: [main]
-    paths: [docs/**, docs_zh/**, scripts/docs_site.py, scripts/docs_templates/**, laya_multimodal/**, zensical.toml, requirements-docs.txt, .github/workflows/docs.yml]
+    paths: [docs/**, docs_zh/**, blog/**, scripts/docs_site.py, scripts/docs_templates/**, laya_multimodal/**, zensical.toml, requirements-docs.txt, .github/workflows/docs.yml]
   workflow_dispatch:
 
 permissions:

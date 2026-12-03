@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img"
+     aria-labelledby="title description">
+  <title id="title">laya-multimodal</title>
+  <desc id="description">Four colored paths for text, images, video and audio enter a single decision node with a check mark.</desc>
+  <rect x="2" y="2" width="92" height="92" rx="22" fill="#122039" stroke="#334760" stroke-width="2"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="5">
+    <path d="M20 22h9q6 0 10 4l19 19" stroke="#7bd8ff"/>
+    <path d="M20 39h13q6 0 11 3l13 6" stroke="#c0acff"/>
+    <path d="M20 57h13q6 0 11-3l13-6" stroke="#ffc282"/>
+    <path d="M20 74h9q6 0 10-4l19-19" stroke="#60dbc0"/>
+  </g>
+  <circle cx="20" cy="22" r="4.5" fill="#7bd8ff"/>
+  <circle cx="20" cy="39" r="4.5" fill="#c0acff"/>
+  <circle cx="20" cy="57" r="4.5" fill="#ffc282"/>
+  <circle cx="20" cy="74" r="4.5" fill="#60dbc0"/>
+  <rect x="53.5" y="33.5" width="29" height="29" rx="6" fill="#a0f7e4" transform="rotate(45 68 48)"/>
+  <path d="m60 48 5.5 5.5L76 43" fill="none" stroke="#143045" stroke-width="4.5"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

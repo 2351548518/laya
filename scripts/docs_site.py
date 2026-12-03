@@ -1,4 +1,4 @@
-"""Build or preview the English and Chinese documentation together."""
+"""Build or preview the bilingual documentation and release blog."""
 import argparse
 import os
 from pathlib import Path
@@ -42,6 +42,7 @@ def stage_docs(destination: Path) -> None:
     staged = {"docs": destination, "docs_zh": destination / "zh-CN"}
     for name, directory in staged.items():
         shutil.copytree(ROOT / name, directory, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    shutil.copytree(ROOT / "blog", destination / "blog", ignore=shutil.ignore_patterns("README.md"))
     for page in destination.rglob("*.md"):
         source = page.read_text(encoding="utf-8")
 

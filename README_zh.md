@@ -9,7 +9,7 @@ laya-multimodal 是本地 System 1 决策模型运行时，可用于请求路由
 
 [安装](#安装) · [本地推理](#本地推理) · [模型架构](#模型架构) · [目录结构](#目录结构) · [训练](#训练) · [评测和测试](#评测和测试) · [部署](#部署)
 
-[在线文档](https://2351548518.github.io/laya/zh-CN/) · [仓库内文档](docs_zh/index.md)
+[在线文档](https://2351548518.github.io/laya/zh-CN/) · [发布博客](https://2351548518.github.io/laya/blog/) · [仓库内文档](docs_zh/index.md)
 
 | 决策原语 | 返回值 |
 | --- | --- |

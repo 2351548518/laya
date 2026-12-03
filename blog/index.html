@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="laya-multimodal 中文发布博客。查看本地多模态决策模型的架构、原生及 GGUF 评测、视频逐帧定位和使用方法。">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="laya-multimodal | 本地多模态决策模型">
+  <meta property="og:description" content="模型架构、27 个评测分片、实测样例与本地运行指南。">
+  <meta property="og:image" content="https://2351548518.github.io/laya/blog/assets/cover.webp">
+  <link rel="canonical" href="https://2351548518.github.io/laya/blog/">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preload" as="image" href="assets/cover.webp">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="article.js"></script>
+  <title>laya-multimodal | 本地多模态决策模型</title>
+</head>
+<body id="top">
+  <a class="skip-link" href="#intro">跳至正文</a>
+  <header class="site-header">
+    <div class="shell header-row">
+      <a class="brand" href="./"><img src="assets/mark.svg" width="34" height="34" alt="">laya-multimodal</a>
+      <nav class="site-links" aria-label="项目链接">
+        <a href="#architecture">架构</a>
+        <a href="#evaluation">评测</a>
+        <a href="#examples">样例</a>
+        <a href="../zh-CN/" class="docs-link">文档</a>
+        <a class="repository" href="https://github.com/2351548518/laya">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="page-title">
+      <div class="shell">
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <p class="dateline">模型发布 · <time datetime="2026-12-03">2026 年 12 月 3 日</time></p>
+            <h1 id="page-title">laya-multimodal</h1>
+            <p class="hero-subtitle">本地多模态决策模型</p>
+            <p class="lede">把文本、图像和视频交给模型，直接获得可供程序使用的单选、是非判断、有序评分和图像单框定位结果。</p>
+            <div class="hero-actions">
+              <a class="action primary" href="#examples">观看实测样例</a>
+              <a class="action" href="#evaluation">查看评测结果</a>
+            </div>
+          </div>
+          <video class="hero-art" poster="assets/cover.webp" width="1200" height="675"
+                 controls playsinline preload="none" aria-label="模型如何从多模态输入返回结构化答案的动画">
+            <source src="assets/decision-flow.webm" type='video/webm; codecs="vp9"'>
+            <source src="assets/decision-flow.mp4" type="video/mp4">
+            <a href="assets/decision-flow.mp4">下载模型流程动画</a>
+          </video>
+        </div>
+        <dl class="highlights" aria-label="发布概览">
+          <div><dt>基座参数规模</dt><dd>4B</dd></div>
+          <div><dt>原生评测记录</dt><dd>156,377</dd></div>
+          <div><dt>评测分片</dt><dd>27</dd></div>
+          <div><dt>答案生成 token</dt><dd>0</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <div class="shell article-grid">
+      <nav class="toc" aria-label="文章目录">
+        <strong>目录</strong>
+        <a href="#intro">介绍</a>
+        <a href="#architecture">模型架构</a>
+        <a href="#evaluation">评测结果</a>
+        <a href="#examples">实测样例</a>
+        <a href="#responsibility">伦理声明</a>
+        <a href="#usage">如何使用</a>
+        <a href="#summary">总结</a>
+        <a href="#references">资料与引用</a>
+      </nav>
+
+      <article class="article">
+        <section id="intro">
+          <h2>介绍</h2>
+          <p class="lead">laya-multimodal 是一个可在本地运行的 System 1 决策模型。应用给出共享状态和有名称的题目，模型按题目 ID 返回定型结果。应用可以用它分流请求、选择下一步动作、检查条件或定位图像中的指定目标。</p>
+          <p>本次发布的检查点基于 Qwen3.5-4B，支持文本、图像和视频画面。运行时也可以加载带训练后任务头的音频版 Gemma 4 检查点来处理波形音频。模型权重提供原生 Safetensors 和 GGUF 量化格式。 <a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b">原生模型卡</a> · <a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF">GGUF 模型卡</a></p>
+          <dl class="primitives">
+            <div><dt><code>choice</code>单选</dt><dd>返回选中的候选项及各项概率，可用于任务分流和工具选择。</dd></div>
+            <div><dt><code>noul</code>是非判断</dt><dd>返回条件为真的概率，可由应用结合阈值决定是否执行动作。</dd></div>
+            <div><dt><code>score</code>有序评分</dt><dd>返回等级分布及等级索引的期望值，索引从 0 开始。</dd></div>
+            <div><dt><code>box</code>单框定位</dt><dd>返回目标的归一化边界和定位质量分，可换算成图像像素坐标。</dd></div>
+          </dl>
+          <p class="muted">接口示例与字段定义见 <a href="../zh-CN/http-api/">System One HTTP 文档</a>。</p>
+        </section>
+
+        <section id="architecture">
+          <h2>模型架构</h2>
+          <p>处理器将状态、题目和引用的视觉内容组织为输入序列。Qwen3.5-4B 的视觉编码器把图像和视频帧拆成 patch，视觉合并层把视觉向量投影到 2,560 维，再填入语言序列中的媒体位置。共享语言骨干有 32 层，每组包含三层 Gated DeltaNet 和一层门控全注意力。</p>
+          <figure class="architecture-art">
+            <a href="assets/architecture.svg"><img src="assets/model-flow.zh.png" width="1160" height="624" loading="lazy"
+              alt="文本和媒体经处理器和共享骨干编码后分流至候选打分头与单框定位头"></a>
+            <figcaption>输入数据经过共享骨干，按题型进入两个任务头。<a href="assets/architecture.svg">打开详细张量维度图</a></figcaption>
+          </figure>
+          <p>候选打分头分别取序列末尾与候选标记位置的隐藏状态，投影到 256 维后做归一化点积，得到 Choice、Noul 和 Score 使用的候选概率。单框定位头从查询和图像位置的隐藏状态预测四个归一化边界值及质量分。运行时直接读取两个头部的输出，报告的答案生成 token 数为 0。 <a href="../zh-CN/project-readme/architecture/">架构与代码详解</a></p>
+          <h3>训练和导出</h3>
+          <p>先在 30,720 条记录上预热两个任务头，再用 150 万条记录联合微调任务头、语言 LoRA 和视觉合并层。候选任务的主要监督目标是标签分布的交叉熵，Box 使用坐标 L1、GIoU 和质量损失。正式检查点取联合训练第 23,438 步，发布时已合并语言 LoRA。 <a href="../zh-CN/project-readme/training-method/">训练方法与超参数</a> · <a href="https://huggingface.co/Qwen/Qwen3.5-4B">基座模型</a></p>
+        </section>
+
+        <section id="evaluation">
+          <h2>评测结果</h2>
+          <p class="lead">正式原生检查点在 27 个评测分片上运行，共 156,377 条记录。一条记录可以包含多个题目，因此表中分别列出记录数、决策题数和目标框数。 <a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b/blob/main/evaluation/native-v8.2.json">原生评测原始报告</a></p>
+
+          <div class="metrics-lead">
+            <h3>开发集决策准确率</h3>
+            <div class="measure-row"><span>文本</span><div class="measure-track" aria-hidden="true"><span style="--value:80.79%"></span></div><strong>80.79%</strong></div>
+            <div class="measure-row"><span>图像</span><div class="measure-track" aria-hidden="true"><span style="--value:84.77%"></span></div><strong>84.77%</strong></div>
+            <div class="measure-row"><span>视频</span><div class="measure-track" aria-hidden="true"><span style="--value:92.08%"></span></div><strong>92.08%</strong></div>
+            <p class="muted">文本 557 题、图像 499 题、视频 568 题，1,624 题整体准确率为 85.96%。定位开发集在 19,965 个标注框上的 Acc@IoU ≥ 0.5 为 76.43%。</p>
+          </div>
+
+          <h3 id="suite-results">各分片指标</h3>
+          <p>决策准确率按最高概率标签或等级计算。Acc@IoU ≥ 0.5 是达到交并比阈值的标注框比例，mIoU 是平均交并比。跨模型比较时，需使用相同的评测分片、输入模板和计分规则。</p>
+          <form id="benchmark-filters" class="table-tools" hidden aria-label="筛选原生评测分片">
+            <label>模态和任务
+              <select>
+                <option value="all">全部</option>
+                <option value="text">文本</option>
+                <option value="image">图像</option>
+                <option value="video">视频</option>
+                <option value="box">单框定位</option>
+              </select>
+            </label>
+            <label>检索分片<input type="search" placeholder="例如 MMMU 或 Agent" autocomplete="off"></label>
+            <output aria-live="polite"></output>
+          </form>
+          <div class="table-scroll limited" role="region" aria-label="27 个评测分片数据表" tabindex="0">
+            <table id="native-table" aria-labelledby="suite-results">
+              <thead>
+                <tr><th scope="col">评测分片</th><th scope="col">输入</th><th scope="col" class="num">记录数</th>
+                  <th scope="col" class="num">决策准确率</th><th scope="col" class="num">单框 Acc@0.5</th>
+                  <th scope="col" class="num"><abbr title="平均交并比">mIoU</abbr></th></tr>
+              </thead>
+              <tbody>
+                <tr data-suite="native_decision_dev" data-modality="image text video"><th scope="row">原生决策开发集</th><td>文本、图像、视频</td><td class="num">1,624</td><td class="num">85.96%<span class="count">1,624 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="native_dev" data-modality="box image"><th scope="row">原生定位开发集</th><td>图像</td><td class="num">23,269</td><td class="num">—</td><td class="num">76.43%<span class="count">19,965 框</span></td><td class="num">68.45%</td></tr>
+                <tr data-suite="native_calibration" data-modality="image text video"><th scope="row">原生校准集</th><td>文本、图像、视频</td><td class="num">2,971</td><td class="num">86.50%<span class="count">2,971 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="zh-text-benchmark" data-modality="text"><th scope="row">中文文本基准</th><td>文本</td><td class="num">193</td><td class="num">96.40%<span class="count">250 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="zh-visual-dev" data-modality="box image video"><th scope="row">中文视觉开发集</th><td>图像、视频</td><td class="num">426</td><td class="num">85.49%<span class="count">317 题</span></td><td class="num">85.32%<span class="count">109 框</span></td><td class="num">76.13%</td></tr>
+                <tr data-suite="mmlu_pro" data-modality="text"><th scope="row">MMLU-Pro</th><td>文本</td><td class="num">12,032</td><td class="num">56.64%<span class="count">12,032 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="mmmu_validation_mc" data-modality="image"><th scope="row">MMMU · validation</th><td>图像</td><td class="num">847</td><td class="num">59.62%<span class="count">847 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="agent_decision_common" data-modality="text"><th scope="row">Agent 决策 · 常见分布</th><td>文本</td><td class="num">3,939</td><td class="num">86.54%<span class="count">3,939 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="agent_decision_shift" data-modality="text"><th scope="row">Agent 决策 · 分布偏移</th><td>文本</td><td class="num">1,093</td><td class="num">79.41%<span class="count">1,093 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="agent_process_full" data-modality="text"><th scope="row">Agent 流程决策</th><td>文本</td><td class="num">9,509</td><td class="num">61.18%<span class="count">9,509 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="btzsc_pilot_v1" data-modality="text"><th scope="row">BTZSC · pilot</th><td>文本</td><td class="num">300</td><td class="num">78.67%<span class="count">300 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="helpsteer3_preference_validation" data-modality="text"><th scope="row">HelpSteer3 · 偏好评分</th><td>文本</td><td class="num">2,013</td><td class="num">46.00%<span class="count">2,013 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="nemotron_safety_test" data-modality="image text"><th scope="row">Nemotron Safety · test</th><td>文本、图像</td><td class="num">5,469</td><td class="num">85.54%<span class="count">5,469 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="nemotron_safety_validation" data-modality="image text"><th scope="row">Nemotron Safety · validation</th><td>文本、图像</td><td class="num">5,743</td><td class="num">87.52%<span class="count">5,743 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="pivot_trajectory_validation" data-modality="text"><th scope="row">PIVOT · 轨迹决策</th><td>文本</td><td class="num">942</td><td class="num">89.28%<span class="count">942 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="processbench" data-modality="text"><th scope="row">ProcessBench</th><td>文本</td><td class="num">3,400</td><td class="num">52.26%<span class="count">3,400 题</span></td><td class="num">—</td><td class="num">—</td></tr>
+                <tr data-suite="refcoco_testA" data-modality="box image"><th scope="row">RefCOCO · testA</th><td>图像</td><td class="num">5,657</td><td class="num">—</td><td class="num">93.48%<span class="count">5,657 框</span></td><td class="num">83.95%</td></tr>
+                <tr data-suite="refcoco_testB" data-modality="box image"><th scope="row">RefCOCO · testB</th><td>图像</td><td class="num">5,095</td><td class="num">—</td><td class="num">89.05%<span class="count">5,095 框</span></td><td class="num">79.47%</td></tr>
+                <tr data-suite="refcoco_val" data-modality="box image"><th scope="row">RefCOCO · val</th><td>图像</td><td class="num">10,834</td><td class="num">—</td><td class="num">92.38%<span class="count">10,834 框</span></td><td class="num">82.59%</td></tr>
+                <tr data-suite="refcocog_test" data-modality="box image"><th scope="row">RefCOCOg · test</th><td>图像</td><td class="num">9,602</td><td class="num">—</td><td class="num">90.25%<span class="count">9,602 框</span></td><td class="num">81.32%</td></tr>
+                <tr data-suite="refcocog_val" data-modality="box image"><th scope="row">RefCOCOg · val</th><td>图像</td><td class="num">4,896</td><td class="num">—</td><td class="num">90.46%<span class="count">4,896 框</span></td><td class="num">81.25%</td></tr>
+                <tr data-suite="refcocoplus_testA" data-modality="box image"><th scope="row">RefCOCO+ · testA</th><td>图像</td><td class="num">5,726</td><td class="num">—</td><td class="num">90.78%<span class="count">5,726 框</span></td><td class="num">81.72%</td></tr>
+                <tr data-suite="refcocoplus_testB" data-modality="box image"><th scope="row">RefCOCO+ · testB</th><td>图像</td><td class="num">4,889</td><td class="num">—</td><td class="num">83.23%<span class="count">4,889 框</span></td><td class="num">74.67%</td></tr>
+                <tr data-suite="refcocoplus_val" data-modality="box image"><th scope="row">RefCOCO+ · val</th><td>图像</td><td class="num">10,758</td><td class="num">—</td><td class="num">87.97%<span class="count">10,758 框</span></td><td class="num">79.06%</td></tr>
+                <tr data-suite="reviewed_refcoco_testB" data-modality="box image"><th scope="row">复核 RefCOCO · testB</th><td>图像</td><td class="num">4,792</td><td class="num">—</td><td class="num">90.17%<span class="count">4,792 框</span></td><td class="num">80.46%</td></tr>
+                <tr data-suite="reviewed_refcoco_val" data-modality="box image"><th scope="row">复核 RefCOCO · val</th><td>图像</td><td class="num">10,266</td><td class="num">—</td><td class="num">93.29%<span class="count">10,266 框</span></td><td class="num">83.48%</td></tr>
+                <tr data-suite="reviewed_refcocoplus_val" data-modality="box image"><th scope="row">复核 RefCOCO+ · val</th><td>图像</td><td class="num">10,092</td><td class="num">—</td><td class="num">88.58%<span class="count">10,092 框</span></td><td class="num">79.69%</td></tr>
+                <tr class="empty-row" hidden><td colspan="6">没有找到匹配的分片。</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="muted">准确率下方的数字是对应分母。破折号表示该分片未报告该项指标。开发集与校准集行已注明用途。</p>
+
+          <h3 id="gguf-results">GGUF 量化对照</h3>
+          <p>各档位使用同一个包含 2,386 条记录的复核集。H 为决策准确率与单框 Acc@IoU ≥ 0.5 的调和平均值，下载大小为语言模型和配套视觉投影器之和。<a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/blob/main/evaluation/gguf-comparison.json">完整量化评测</a></p>
+          <div class="table-scroll" role="region" aria-label="GGUF 量化对照表" tabindex="0">
+            <table id="gguf-table" aria-labelledby="gguf-results">
+              <thead>
+                <tr><th scope="col">档位</th><th scope="col">视觉投影器</th><th class="num" scope="col">合计 GiB</th>
+                  <th class="num" scope="col">决策准确率</th><th class="num" scope="col">单框 Acc@0.5</th><th class="num" scope="col">发布 H</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row" class="model-cell"><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/jev-multimodal-qwen3.5-4b-Q4_K_M.gguf">Q4_K_M</a></th><td><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/mmproj-Q8_0.gguf">mmproj-Q8_0.gguf</a></td><td class="num">3.021</td><td class="num">81.10%</td><td class="num">88.30%</td><td class="num">84.55%</td></tr>
+                <tr><th scope="row" class="model-cell"><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/jev-multimodal-qwen3.5-4b-Q8_0.gguf">Q8_0</a></th><td><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/mmproj-Q8_0.gguf">mmproj-Q8_0.gguf</a></td><td class="num">4.747</td><td class="num">81.49%</td><td class="num">87.34%</td><td class="num">84.31%</td></tr>
+                <tr><th scope="row" class="model-cell"><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/jev-multimodal-qwen3.5-4b-Q4_0.gguf">Q4_0</a></th><td><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/mmproj-Q8_0.gguf">mmproj-Q8_0.gguf</a></td><td class="num">2.843</td><td class="num">81.16%</td><td class="num">87.66%</td><td class="num">84.28%</td></tr>
+                <tr><th scope="row" class="model-cell"><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/jev-multimodal-qwen3.5-4b-Q3_K_M.gguf">Q3_K_M</a></th><td><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/mmproj-BF16.gguf">mmproj-BF16.gguf</a></td><td class="num">2.927</td><td class="num">81.10%</td><td class="num">87.82%</td><td class="num">84.33%</td></tr>
+                <tr><th scope="row" class="model-cell"><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/jev-multimodal-qwen3.5-4b-IQ3_XXS.gguf">IQ3_XXS</a></th><td><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/mmproj-BF16.gguf">mmproj-BF16.gguf</a></td><td class="num">2.452</td><td class="num">80.04%</td><td class="num">87.50%</td><td class="num">83.61%</td></tr>
+                <tr><th scope="row" class="model-cell"><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/jev-multimodal-qwen3.5-4b-IQ2_XS.gguf">IQ2_XS</a></th><td><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/mmproj-Q4_0.gguf">mmproj-Q4_0.gguf</a></td><td class="num">1.844</td><td class="num">75.54%</td><td class="num">85.42%</td><td class="num">80.18%</td></tr>
+                <tr><th scope="row" class="model-cell"><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/jev-multimodal-qwen3.5-4b-Q1_0-mixed.gguf">Q1_0 mixed</a></th><td><a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/resolve/main/mmproj-Q4_0.gguf">mmproj-Q4_0.gguf</a></td><td class="num">1.641</td><td class="num">34.63%</td><td class="num">9.62%</td><td class="num">15.05%</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>在这组复核数据上，<code>Q4_K_M</code> 的 H 为 84.55%。更紧凑的 <code>IQ2_XS</code> 文件合计 1.844 GiB，H 为 80.18%。两项大小均指下载量，实际运行内存还取决于上下文与运行时配置。</p>
+        </section>
+
+        <section id="examples">
+          <h2>实测样例</h2>
+          <p class="lead">以下文本、图像和视频使用发布的 Qwen3.5-4B 检查点在 RTX 4090 上复跑。概率和坐标取自实际推理响应。 <a href="assets/examples.json">查看输入与原始响应 JSON</a></p>
+
+          <h3 id="hummingbird">蜂鸟采蜜 · 视频逐帧单框定位</h3>
+          <p>对同一段 10 秒蜂鸟视频按每秒 12 帧取样。每张图像独立回答同一个 Box 问题，绿色框标出该帧的原始预测，标签显示模型的定位质量分。</p>
+          <div class="video-pair">
+            <figure>
+              <video poster="assets/hummingbird-source.webp" width="960" height="540"
+                     controls playsinline preload="none" aria-label="蜂鸟采蜜输入片段">
+                <source src="assets/hummingbird-source.webm" type='video/webm; codecs="vp9"'>
+                <source src="assets/hummingbird-source.mp4" type="video/mp4">
+                <a href="assets/hummingbird-source.mp4">下载蜂鸟输入片段</a>
+              </video>
+              <figcaption>输入片段 · 蜂鸟在红色花朵附近悬停和飞动</figcaption>
+            </figure>
+            <figure>
+              <video poster="assets/hummingbird-box.webp" width="960" height="540"
+                     controls playsinline preload="none" aria-label="蜂鸟采蜜逐帧模型单框预测">
+                <source src="assets/hummingbird-box.webm" type='video/webm; codecs="vp9"'>
+                <source src="assets/hummingbird-box.mp4" type="video/mp4">
+                <a href="assets/hummingbird-box.mp4">下载带框预测视频</a>
+              </video>
+              <figcaption>实测定位 · 每帧一个预测框，共 120 帧</figcaption>
+            </figure>
+          </div>
+          <p class="muted">逐帧独立预测会随姿态和遮挡变化，画面保留坐标抖动。素材为 Mike's Birds 的 <a href="https://commons.wikimedia.org/wiki/File:Hummingbird_at_Flower_in_California.webm">Hummingbird at Flower in California</a>。此处截取、静音、重采样并叠加框，两个视频与封面帧均按 <a href="https://creativecommons.org/licenses/by-sa/2.0/">CC BY-SA 2.0</a> 发布。 <a href="assets/hummingbird-boxes.json">下载逐帧坐标</a></p>
+
+          <h3>一张照片与一句话</h3>
+          <div class="example-pair">
+            <figure class="example-card">
+              <h4>图像 Box · 找到咖啡杯</h4>
+              <div class="box-photo" style="--left:29.4816%;--top:4.9095%;--width:41.3424%;--height:69.5417%">
+                <img src="assets/coffee.png" width="600" height="400" loading="lazy" alt="一张咖啡照片，绿色框圈出装有咖啡的白色杯子">
+                <span aria-hidden="true"></span>
+              </div>
+              <figcaption>目标为装有咖啡的白色杯子。预测框归一化坐标为 <code>[0.295, 0.049, 0.708, 0.745]</code>，顺序为左、上、右、下。</figcaption>
+            </figure>
+            <div class="example-card">
+              <h4>文本 · 账单分流与评分</h4>
+              <blockquote>发票 481 被重复扣款了，请退回多收的金额。</blockquote>
+              <dl class="result-list">
+                <dt>单选</dt><dd>账单，选项概率 99.94%</dd>
+                <dt>是非判断</dt><dd>要求退款为真的概率 99.01%</dd>
+                <dt>有序评分</dt><dd>期望等级 1.0912，等级范围 0 至 2</dd>
+              </dl>
+              <p class="muted">评分的最高概率档位为「需尽快处理」。</p>
+            </div>
+          </div>
+
+          <h3>在视频中判断事件顺序与位置</h3>
+          <div class="video-pair">
+            <figure class="example-card">
+              <h4>哪一盏灯先亮？</h4>
+              <video poster="assets/signal-order.webp" width="720" height="406"
+                     controls playsinline preload="none" aria-label="左灯先亮、随后右灯亮起的指示灯测试视频">
+                <source src="assets/signal-order.webm" type='video/webm; codecs="vp9"'>
+                <source src="assets/signal-order.mp4" type="video/mp4">
+                <a href="assets/signal-order.mp4">下载指示灯视频</a>
+              </video>
+              <figcaption>模型选择「左灯」，选项概率 70.72%。视频时长 3.5 秒，输入采样 4 帧。</figcaption>
+            </figure>
+            <figure class="example-card">
+              <h4>蓝色小球最终停在哪边？</h4>
+              <video poster="assets/sorter.webp" width="720" height="406"
+                     controls playsinline preload="none" aria-label="蓝球从左侧移动并停在右侧圆圈的视频">
+                <source src="assets/sorter.webm" type='video/webm; codecs="vp9"'>
+                <source src="assets/sorter.mp4" type="video/mp4">
+                <a href="assets/sorter.mp4">下载蓝球视频</a>
+              </video>
+              <figcaption>模型选择「右侧」，选项概率 99.95%。视频时长约 3.6 秒，输入采样 4 帧。</figcaption>
+            </figure>
+          </div>
+
+          <details class="audio-sample">
+            <summary>音频参考 · Gemma 4 E2B</summary>
+            <p>输入为约 2.6 秒的合成语音，内容是重复扣款与退款请求。此记录使用本地带训练后头部的 Gemma 4 E2B。</p>
+            <audio controls preload="none" src="assets/refund.wav" aria-label="重复扣款退款请求合成语音">
+              <a href="assets/refund.wav">下载 WAV</a>
+            </audio>
+            <p>模型给出要求退款为真的概率 62.78%，却将路由选成了「技术支持」，概率为 52.61%。这条误判说明，同一输入的两个决策可以有不同的可靠性。 <a href="../zh-CN/project-readme/recorded-inference/#audio-decision">音频请求与复跑说明</a></p>
+          </details>
+        </section>
+
+        <section id="responsibility">
+          <h2>伦理声明与能力边界</h2>
+          <div class="responsible"><p>模型适用于辅助分流、评分、条件检查和目标定位。把模型接入会影响人员权益或触发昂贵、不可逆操作的流程时，保留人工复核和可审计的执行记录。</p></div>
+          <ul>
+            <li><strong>误差与校准。</strong>定位质量分和选项概率应在目标场景验证。定位开发集中的小目标 Acc@IoU ≥ 0.5 为 42.48%，低于大目标的 91.99%。对遮挡、稀有场景与低置信度结果，应准备拒答或转人工流程。 <a href="../zh-CN/benchmarks/#calibrate-confidence">校准与评测</a></li>
+            <li><strong>本地数据。</strong>在本地加载模型时，推理进程处理输入媒体。接入远程服务、日志或监控时，应由部署者明确数据访问、保存与删除策略，并保护上传接口。 <a href="../zh-CN/security/">部署安全</a></li>
+            <li><strong>素材与授权。</strong>视频工作流、指示灯和蓝球示例为本项目制作。蜂鸟视频的原作者、源文件、处理方式和许可随素材一并公开。咖啡照片由 Rachel Michetti 拍摄，scikit-image 以 CC0 提供。 <a href="https://scikit-image.org/docs/0.25.x/api/skimage.data.html#skimage.data.coffee">咖啡照片署名</a></li>
+          </ul>
+        </section>
+
+        <section id="usage">
+          <h2>如何使用</h2>
+          <h3>安装与加载正式检查点</h3>
+          <p>在项目目录用 Python 3.11 或更新版本安装原生运行时。处理视频需要系统可执行路径中的 FFmpeg 和 ffprobe。</p>
+          <div class="code-sample"><button type="button" class="copy-button" hidden aria-label="复制安装命令">复制</button><pre><code>git clone https://github.com/2351548518/laya.git laya-multimodal
+cd laya-multimodal
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[multimodal,serve]'
+hf download ZeeoRe/jev-multimodal-qwen3.5-4b --local-dir models/jev-multimodal-qwen3.5-4b</code></pre></div>
+          <div class="code-sample"><button type="button" class="copy-button" hidden aria-label="复制 Python 推理代码">复制</button><pre><code>from laya_multimodal import MultimodalAgent
+
+agent = MultimodalAgent("models/jev-multimodal-qwen3.5-4b", device="cpu")
+result = agent.predict(
+    "发票 481 被重复扣款了，请退回多收的金额。",
+    {"refund": {"type": "noul", "instructions": "用户是否要求退款？"}},
+)
+print(result["answers"]["refund"])</code></pre></div>
+          <p>GPU 上可以将 <code>device</code> 设为 <code>"cuda:0"</code>。要制作蜂鸟演示式的视频，读取每帧为图像，然后对每帧调用同一个 <code>box</code> 问题，用归一化边界乘图像宽高来绘制框。</p>
+
+          <h3>通过 HTTP 或 GGUF 服务调用</h3>
+          <p>运行原生 HTTP 服务后，文本和命名图像走 <code>/v1/systemone</code>，内联视频和音频走 <code>/v1/multimodal</code>。按载入检查点选择输入模态。</p>
+          <div class="code-sample"><button type="button" class="copy-button" hidden aria-label="复制 HTTP 服务命令">复制</button><pre><code>LAYA_SERVE_CONFIG=configs/serve.json LAYA_DEVICE=cpu laya-multimodal-serve</code></pre></div>
+          <p>服务启动后，在另一个终端发送请求。</p>
+          <div class="code-sample"><button type="button" class="copy-button" hidden aria-label="复制 System One 请求">复制</button><pre><code>curl -fsS http://127.0.0.1:8000/v1/systemone \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"jev-mm-latest","state":"请退回重复扣款。","questions":{"refund":{"type":"noul","instructions":"用户是否要求退款？"}}}'</code></pre></div>
+          <p>GGUF 使用 <code>llama.cpp-jev</code>。运行图像或视频时，按上表给语言权重配套加载 <code>mmproj</code>。 <a href="../zh-CN/http-api/">HTTP 请求格式</a> · <a href="../zh-CN/multimodal-release/#run-the-decision-server">GGUF 从构建到运行</a> · <a href="../zh-CN/docker/">Docker 部署</a></p>
+        </section>
+
+        <section id="summary">
+          <h2>总结</h2>
+          <p>laya-multimodal 用两个任务头将多模态状态转换为可编程的决策结果。原生检查点适合在 Python 中复现与扩展，GGUF 为本地部署提供多个大小档位。开发集和留出分片结果、真实响应及蜂鸟的逐帧坐标都可查阅，便于判断模型是否适合自己的应用。</p>
+          <div class="link-row">
+            <a class="action primary" href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b">获取原生模型</a>
+            <a class="action" href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF">获取 GGUF</a>
+            <a class="action" href="../zh-CN/">阅读全文档</a>
+          </div>
+        </section>
+
+        <section id="references">
+          <h2>资料与引用</h2>
+          <ul>
+            <li>发布资料。<a href="https://github.com/2351548518/laya">项目源代码</a> · <a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b/blob/main/provenance.json">训练与导出记录</a> · <a href="https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/blob/main/evaluation/protocol.json">GGUF 复核协议</a></li>
+            <li>模型与接口。<a href="https://huggingface.co/Qwen/Qwen3.5-4B">Qwen3.5-4B 模型卡</a> · <a href="https://docs.typesafe.ai/api/system-one">TypeSafe System One API</a></li>
+            <li>公开基准。<a href="https://arxiv.org/abs/2406.01574">MMLU-Pro</a> · <a href="https://arxiv.org/abs/2311.16502">MMMU</a> · <a href="https://arxiv.org/abs/1608.00272">RefCOCO 系列</a></li>
+          </ul>
+          <div class="code-sample"><button type="button" class="copy-button" hidden aria-label="复制 BibTeX 引用">复制</button><pre><code>@misc{zeeore2026layamultimodal,
+  author = {ZeeoRe},
+  title  = {laya-multimodal: Local Multimodal System 1 Decisions},
+  year   = {2026},
+  url    = {https://2351548518.github.io/laya/blog/}
+}</code></pre></div>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-row">
+      <p>laya-multimodal · ZeeoRe</p>
+      <nav aria-label="页脚链接"><a href="#top">回到顶部</a><a href="../zh-CN/">中文文档</a>
+        <a href="https://github.com/2351548518/laya/tree/main/blog">博客源码</a></nav>
+    </div>
+  </footer>
+</body>
+</html>

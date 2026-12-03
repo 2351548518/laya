@@ -10,7 +10,7 @@ with zero generated answer tokens.
 
 [Install](#installation) · [Inference](#local-inference) · [Model architecture](#model-architecture) · [Directory structure](#directory-structure) · [Training](#training) · [Evaluation and tests](#evaluation-and-tests) · [Deployment](#deployment)
 
-[Online documentation](https://2351548518.github.io/laya/) · [Repository docs](docs/index.md)
+[Online documentation](https://2351548518.github.io/laya/) · [Release blog (中文)](https://2351548518.github.io/laya/blog/) · [Repository docs](docs/index.md)
 
 | Decision primitive | What it returns |
 | --- | --- |
