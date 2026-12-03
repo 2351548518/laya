@@ -144,7 +144,7 @@ and single-box Acc@IoU ≥ 0.5. The decision column gives overall accuracy acros
 
 The v1 run completed 20,895 updates. This table compares checkpoint performance on shared
 development data. For an experiment that isolates the effect of data composition, fix the
-initialization, update budget and learning-rate schedule. Later v6 results are in `sft.log`
+initialization, update budget and learning-rate schedule. Later v6 results are in the archived `train.log`
 under `GROUNDING DEV`. New runs use the timestamped `DEV` event.
 
 The frozen evaluation inventory has 23 files, with 130,608 rows across 22 JSONL files.

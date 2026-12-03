@@ -945,7 +945,7 @@ def test_joint_training_preserves_best_development_checkpoint(tmp_path, monkeypa
         return []
 
     def development_metrics(records):
-        accuracy = [.5, 1., .75, .75][len(calls) - 1]
+        accuracy = [.5, 1., .75][len(calls) - 1]
         return {"by_modality": {"text": {"accuracy": accuracy}}, "overall": {"accuracy": accuracy}}
 
     agent.save = save
@@ -958,7 +958,8 @@ def test_joint_training_preserves_best_development_checkpoint(tmp_path, monkeypa
     train.finetune_grounding(train_rows, development, output, decision_dev_data=development, agent=agent, config=config)
     report = json.loads((output / "training_report.json").read_text())
     assert [record["decisions"]["overall"]["accuracy"] for record in report["selection_history"]] == [1., .75]
-    assert calls == [32, 32, 32, 32] and report["checkpoint"] == str(output / "best")
+    assert [(r["step"], r["phase"]) for r in report["selection_history"]] == [(1, "periodic"), (2, "final")]
+    assert calls == [32, 32, 32] and report["checkpoint"] == str(output / "best")
     assert not torch.equal(saved["initial"], saved["best"])
     assert not torch.equal(saved["best"], saved["last"])
 

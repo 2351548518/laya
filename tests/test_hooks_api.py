@@ -175,10 +175,20 @@ check_param("finetune_grounding", finetune_grounding, "resume_from", None)
 check_param("finetune_grounding", finetune_grounding, "reporter", None)
 check_param("train.main", train_main, "argv", None)
 check("training main is defined in the joint trainer", train_main.__module__, "laya_multimodal.train")
+training_help = io.StringIO()
+with contextlib.redirect_stdout(training_help):
+    try:
+        train_main(["--help"])
+    except SystemExit as error:
+        check("training help exits successfully", error.code, 0)
+check_true("training exposes post-training evaluation controls",
+           all(flag in training_help.getvalue() for flag in ("--evaluation-manifest", "--skip-evaluation")))
 check("the decision-only trainer is retired", find_spec("laya_multimodal.multimodal_train"), None)
 check("the joint trainer owns CLI parsing", find_spec("laya_multimodal.train_cli"), None)
 from laya_multimodal.data import load_rows as load_multimodal_rows  # noqa: E402
 check_param("multimodal data loader", load_multimodal_rows, "path", inspect.Parameter.empty)
+from laya_multimodal.data import read_records  # noqa: E402
+check_param("multimodal record reader", read_records, "shard", None, inspect.Parameter.KEYWORD_ONLY)
 from laya_multimodal.training.objectives import decision_loss  # noqa: E402
 check_param("joint decision loss", decision_loss, "kl_weight", 0.0, inspect.Parameter.KEYWORD_ONLY)
 check_param("joint decision loss", decision_loss, "reference_mask", None, inspect.Parameter.KEYWORD_ONLY)

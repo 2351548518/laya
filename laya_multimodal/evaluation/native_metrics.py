@@ -16,6 +16,47 @@ from ..data import (
 )
 
 
+GROUNDING_TOTALS = ("single_n", "single_iou", "single_iou50", "single_iou75",
+                    "set_tp", "set_pred", "set_gold", "set_n", "presence_n", "presence_correct", "evaluated")
+
+
+def summarize_grounding(totals):
+    n = max(1, totals["single_n"])
+    precision = totals["set_tp"] / max(1, totals["set_pred"])
+    recall = totals["set_tp"] / max(1, totals["set_gold"])
+    return {**totals, "miou": totals["single_iou"] / n,
+            "acc_iou50": totals["single_iou50"] / n, "acc_iou75": totals["single_iou75"] / n,
+            "set_precision50": precision, "set_recall50": recall,
+            "set_f1_50": 2 * precision * recall / max(1e-8, precision + recall),
+            "presence_accuracy": totals["presence_correct"] / max(1, totals["presence_n"])}
+
+
+def merge_grounding(parts):
+    """Merge exact counts and count-weighted slices across disjoint ranks."""
+    result = summarize_grounding({key: sum(part[key] for part in parts) for key in GROUNDING_TOTALS})
+    for dimension in ("by_area", "by_source"):
+        groups = {}
+        for part in parts:
+            for name, stats in part[dimension].items():
+                groups.setdefault(name, []).append(stats)
+        result[dimension] = {}
+        for name, shards in sorted(groups.items()):
+            n = sum(shard["n"] for shard in shards)
+            result[dimension][name] = {"n": n, **{
+                key: sum(shard[key] * shard["n"] for shard in shards) / n
+                for key in ("miou", "acc_iou50", "acc_iou75")}}
+    return result
+
+
+def harmonic_accuracy(decisions, grounding):
+    """Combine per-question decision accuracy with single-box Acc@IoU >= 0.5."""
+    if not decisions or not grounding or not decisions["overall"]["n"] or not grounding["single_n"]:
+        return None
+    accuracy, box_accuracy = decisions["overall"]["accuracy"], grounding["acc_iou50"]
+    total = accuracy + box_accuracy
+    return 2 * accuracy * box_accuracy / total if total else 0.0
+
+
 def _items(agent, rows):
     items = []
     for row in rows:

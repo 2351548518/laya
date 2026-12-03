@@ -1,6 +1,8 @@
 """Timestamped training logs and optional rank-zero SwanLab reporting."""
 
 from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 import logging
 import math
@@ -8,6 +10,7 @@ from pathlib import Path
 
 
 _LOGGER = logging.getLogger(__name__)
+_EVENT_LOGS = ContextVar("training_event_logs", default=())
 _DECISION_FIELDS = ("n", "accuracy", "nll", "brier", "ece", "score_mae", "score_rps")
 _BOX_FIELDS = ("evaluated", "single_n", "acc_iou50", "acc_iou75", "miou", "presence_accuracy", "set_f1_50")
 
@@ -138,4 +141,20 @@ class SwanLabReporter:
 def log_training_event(event: str, message: str) -> None:
     """Write an event with the local wall-clock time and UTC offset."""
     timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
-    print(f"{timestamp} {event} {message}", flush=True)
+    line = f"{timestamp} {event} {message}"
+    for stream in _EVENT_LOGS.get():
+        stream.write(line + "\n")
+    print(line, flush=True)
+
+
+@contextmanager
+def record_training_events(path):
+    """Append emitted events to a run log while keeping stdout available."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", buffering=1) as stream:
+        token = _EVENT_LOGS.set((*_EVENT_LOGS.get(), stream))
+        try:
+            yield
+        finally:
+            _EVENT_LOGS.reset(token)

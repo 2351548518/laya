@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from array import array
 from collections import defaultdict
+import gc
 import hashlib
 from importlib.util import find_spec
 import json
@@ -24,7 +25,7 @@ from torch.nn import functional as F
 from .training.checkpoint import _atomic_json, load_checkpoint, save_checkpoint
 from .training.distributed import distributed_context
 from .training.qwen_delta import qwen_training_delta
-from .training.reporting import log_training_event
+from .training.reporting import log_training_event, record_training_events
 from .decisions.questions import QTYPES
 from .evaluation.evaluator import file_fingerprint
 from .models.grounding import SMALL_BOX_AREA, box_area, box_iou, crowd_overlap, grounding_loss, validate_boxes
@@ -34,7 +35,13 @@ from .data import (
     normalize_record, read_records, record_input, record_modality,
     target_from_expected as target_from_expected, target_from_gold as target_from_gold,
 )
-from .evaluation.native_metrics import _evaluation_video_key, collect_records, metrics as decision_metrics
+from .evaluation.native_metrics import (
+    _evaluation_video_key, collect_records, metrics as decision_metrics, summarize_grounding,
+)
+from .evaluation.benchmark_suites import (
+    BenchmarkSettings, find_benchmark_manifest, load_benchmark_suites, run_benchmarks,
+    validate_benchmark_outputs,
+)
 from .training.objectives import configure_training, decision_loss, learning_rate_factor, optimizer_groups
 
 
@@ -370,6 +377,17 @@ def _development_retained(current,baseline,margin):
         baseline.get('retention_decisions',baseline['decisions']),margin)
 
 
+def _development_record(metrics, baseline, config, step, phase, best):
+    decision_ok = "decisions" not in metrics or _development_retained(
+        metrics, baseline, config.max_decision_regression)
+    geometry_ok = config.max_grounding_regression is None or grounding_retained(
+        metrics, baseline, config.max_grounding_regression)
+    score = checkpoint_score(metrics, config.selection_metric)
+    return dict(metrics, step=step, phase=phase, selection_score=score,
+                checkpoint_selected=decision_ok and geometry_ok and score > best,
+                decision_retention_passed=decision_ok, grounding_retention_passed=geometry_ok)
+
+
 def _rank_window(window, rank, world_size, config):
     """Group compatible lengths and distribute estimated work within one optimizer window."""
     if not config.balance_ranks or world_size == 1:
@@ -632,14 +650,7 @@ def grounding_metrics(agent, rows, limit=256, threshold=.25, *, micro_batch=1, m
                 reward = (ious >= .5).float() * (min(ious.shape) + 1) + ious
                 a, b = linear_sum_assignment(-reward.cpu().numpy())
                 stats["set_tp"] += int((ious[a, b] >= .5).sum())
-    precision = stats["set_tp"] / max(1, stats["set_pred"])
-    recall = stats["set_tp"] / max(1, stats["set_gold"])
-    result = {**stats, "miou": stats["single_iou"] / max(1, stats["single_n"]),
-            "acc_iou50": stats["single_iou50"] / max(1, stats["single_n"]),
-            "acc_iou75": stats["single_iou75"] / max(1, stats["single_n"]),
-            "set_precision50": precision, "set_recall50": recall,
-            "set_f1_50": 2 * precision * recall / max(1e-8, precision + recall),
-            "presence_accuracy": stats["presence_correct"] / max(1, stats["presence_n"]), "evaluated": len(chosen)}
+    result = summarize_grounding(dict(stats, evaluated=len(chosen)))
     if slices:
         def summarize(ious):
             count = len(ious)
@@ -928,37 +939,28 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
             agent.detection_trained |= bool(set_targets)
             agent.calibrated = False; agent.modality_calibration = {}; agent.temperature = [1.] * 3; agent.temperature_by_options = {}
             agent.ordinal_calibration = {}
-            log_step = steps == starting_step + 1 or steps % 10 == 0
-            if ctx.main and (log_step or (reporter is not None and steps == total)):
+            log_step = steps == starting_step + 1 or steps % 10 == 0 or steps == total
+            if ctx.main and log_step:
                 elapsed = time.perf_counter() - start
                 loss = total_loss / window_size
-                if log_step:
-                    log_training_event("TRAIN", "step=%d loss=%.5f elapsed=%.1fs ranks=%d" %
-                                        (steps, loss, elapsed, ctx.world_size))
+                log_training_event("TRAIN", "step=%d loss=%.5f elapsed=%.1fs ranks=%d" %
+                                   (steps, loss, elapsed, ctx.world_size))
                 if reporter is not None:
                     rates = {group['name']: group['lr'] for group in optimizer.param_groups}
                     reporter.training_step(steps, loss, elapsed, float(grad_norm.detach()), window_size, rates)
-            evaluated = cfg.eval_every and steps % cfg.eval_every == 0
+            evaluated = cfg.eval_every and steps < total and steps % cfg.eval_every == 0
             if evaluated:
                 metrics = _evaluate_development(agent, dev, decision_dev, cfg, ctx)
                 if ctx.main:
-                    record = dict(step=steps, **metrics)
+                    record = _development_record(metrics, before, cfg, steps, "periodic", best)
                     history.append(record)
-                    score = checkpoint_score(metrics, cfg.selection_metric)
-                    decision_ok = True
-                    if decision_dev:
-                        decision_ok = _development_retained(metrics, before, cfg.max_decision_regression)
-                        record['decision_retention_passed'] = decision_ok
-                    geometry_ok = cfg.max_grounding_regression is None or grounding_retained(
-                        metrics, before, cfg.max_grounding_regression)
-                    record['grounding_retention_passed'] = geometry_ok
                     log_training_event("DEV", json.dumps(record))
-                    selected = decision_ok and geometry_ok and score > best
-                    if selected:
-                        best = score
+                    if record["checkpoint_selected"]:
+                        best = record["selection_score"]
                         agent.save(output / 'best')
                     if reporter is not None:
-                        reporter.evaluation(steps, record, score=score, selected=selected)
+                        reporter.evaluation(steps, record, score=record["selection_score"],
+                                            selected=record["checkpoint_selected"])
                 ctx.barrier()
             if cfg.checkpoint_every and (steps % cfg.checkpoint_every == 0 or steps == total or evaluated):
                 if indexed:
@@ -972,18 +974,21 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
                 break
         if steps >= total:
             break
+    if ctx.main:
+        log_training_event("DEV_START", f"step={steps} phase=final")
     after = _evaluate_development(agent, dev, decision_dev, cfg, ctx)
     if ctx.main:
+        final_record = _development_record(after, before, cfg, steps, "final", best)
+        log_training_event("DEV", json.dumps(final_record))
         agent.save(output / 'last')
-        decision_ok = not decision_dev or _development_retained(after, before, cfg.max_decision_regression)
-        geometry_ok = cfg.max_grounding_regression is None or grounding_retained(
-            after, before, cfg.max_grounding_regression)
-        accepted = decision_ok and geometry_ok
-        final_score = checkpoint_score(after, cfg.selection_metric)
-        selected = accepted and final_score > best
+        final_score, selected = final_record["selection_score"], final_record["checkpoint_selected"]
         if selected:
             best = final_score
             agent.save(output / 'best')
+        if history and history[-1]["step"] == steps:
+            history[-1] = final_record
+        else:
+            history.append(final_record)
         if indexed:
             rows.check_unchanged()
         train_sha256 = identity["data"]["train"] if identity is not None else (
@@ -993,16 +998,17 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
             'world_size': ctx.world_size, 'train_sha256': train_sha256,
             'training_data_access': 'indexed_jsonl' if isinstance(rows, _IndexedGroundingRows) else 'in_memory',
             'forward_passes': forward_counts, 'execution': execution, 'optimizer_groups': optimizer_summary,
-            'checkpoint': str(output / ('best' if best >= 0 or accepted else 'initial')),
-            'final_decision_retention_passed': decision_ok,'final_grounding_retention_passed':geometry_ok,
+            'checkpoint': str(output / ('best' if best >= 0 else 'initial')),
+            'final_decision_retention_passed': final_record['decision_retention_passed'],
+            'final_grounding_retention_passed': final_record['grounding_retention_passed'],
             'note': 'Development selection uses the best eligible checkpoint and falls back to the initial weights when none qualify.'}
         if cfg.checkpoint_every or resume_from is not None:
             report["resume"] = {"starting_step": starting_step,
                                 "latest": str(output / "checkpoint_latest.json") if cfg.checkpoint_every else None}
-        (output / 'training_report.json').write_text(json.dumps(report, indent=2) + '\n')
+        _atomic_json(output / "training_report.json", report)
+        log_training_event("TRAIN_END", json.dumps(dict(step=steps, checkpoint=report["checkpoint"])))
         if reporter is not None:
-            metrics = dict(after, decision_retention_passed=decision_ok, grounding_retention_passed=geometry_ok)
-            reporter.evaluation(steps, metrics, score=final_score, selected=selected, final=True)
+            reporter.evaluation(steps, final_record, score=final_score, selected=selected, final=True)
     ctx.barrier()
     return agent
 
@@ -1040,6 +1046,30 @@ def validate_visual_training(root, model, max_len=None, require_admission=True, 
             validate('train' if split == train_split else split, row)
 
 
+def _evaluate_selected_checkpoint(output, manifest, suites, config, ctx):
+    report_path = output / "training_report.json"
+    report = json.loads(report_path.read_text(encoding="utf-8")) if ctx.main else None
+    checkpoint, steps = ctx.broadcast((report["checkpoint"], report["steps"]) if ctx.main else None)
+    destination = output / "evaluation"
+    summary_path = (destination / "summary.json").resolve()
+    evaluation = {"status": "running", "report": str(summary_path)}
+    if ctx.main:
+        report["evaluation"] = evaluation
+        _atomic_json(report_path, report)
+    settings = BenchmarkSettings(micro_batch=config.decision_eval_micro_batch,
+                                grounding_micro_batch=config.grounding_eval_micro_batch,
+                                max_micro_tokens=config.max_micro_tokens, video_cache=config.video_cache_dir,
+                                video_cache_size=config.video_cache_size)
+    summary = run_benchmarks(checkpoint, manifest, suites, destination, ctx=ctx,
+                             agent_factory=MultimodalAgent, box_metrics=grounding_metrics,
+                             settings=settings, training_steps=steps)
+    if ctx.main:
+        evaluation["status"] = summary["status"]
+        _atomic_json(report_path, report)
+    if summary["status"] != "complete":
+        raise RuntimeError(f"Benchmark evaluation failed. See {summary_path}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="laya-multimodal train", description=__doc__)
     parser.add_argument('--model', required=True, help='Local backbone or native checkpoint directory')
@@ -1059,6 +1089,11 @@ def main(argv=None):
     parser.add_argument('--swanlab', choices=('local', 'online'), help='Record training metrics with SwanLab on rank zero')
     parser.add_argument('--swanlab-project', default='laya-multimodal', help='SwanLab project name')
     parser.add_argument('--swanlab-name', help='Override the SwanLab experiment name derived from --out')
+    evaluation = parser.add_mutually_exclusive_group()
+    evaluation.add_argument('--evaluation-manifest', type=Path,
+                            help='Run this frozen benchmark manifest after checkpoint selection')
+    evaluation.add_argument('--skip-evaluation', action='store_true',
+                            help='Skip post-training benchmarks for this run')
     args = parser.parse_args(argv)
     if args.swanlab and (find_spec('swanlab') is None or (args.swanlab == 'local' and find_spec('swanboard') is None)):
         parser.error("--swanlab requires installing the SwanLab extra: pip install -e '.[multimodal,swanlab]'")
@@ -1087,6 +1122,13 @@ def main(argv=None):
     if args.qwen_training_delta and model_type != 'qwen3_5':
         raise ValueError('--qwen-training-delta requires Qwen3.5')
     root = Path(args.data)
+    manifest = args.evaluation_manifest
+    if manifest is None and args.train_split == 'train' and not args.skip_evaluation:
+        manifest = find_benchmark_manifest(root)
+    suites = load_benchmark_suites(manifest) if manifest else None
+    output = Path(args.out)
+    if suites:
+        validate_benchmark_outputs(suites, manifest, output / "evaluation")
     row_validator = (_visual_row_validator(source, config.max_len, not args.allow_unadmitted)
                      if args.visual_only else None)
     # Construct the model with the same seed that will be used for training.
@@ -1133,15 +1175,24 @@ def main(argv=None):
         from .training.reporting import SwanLabReporter
 
         reporter = SwanLabReporter(args.out, mode=args.swanlab, project=args.swanlab_project, name=args.swanlab_name)
-    with (
-        reporter if reporter is not None else nullcontext(),
-        qwen_training_delta() if args.qwen_training_delta else nullcontext(),
-    ):
-        finetune_grounding(
-            root / (args.train_split + '.jsonl'), root / 'dev.jsonl', args.out, model=args.model,
-            decision_dev_data=root / 'decision_dev.jsonl', config=config, agent=agent,
-            row_validator=row_validator, resume_from=args.resume, reporter=reporter,
-        )
+    with record_training_events(output / "train.log") if ctx.main else nullcontext():
+        if ctx.main:
+            log_training_event("TRAIN_START", f"split={args.train_split} mode={config.mode} ranks={ctx.world_size}")
+        with (
+            reporter if reporter is not None else nullcontext(),
+            qwen_training_delta() if args.qwen_training_delta else nullcontext(),
+        ):
+            finetune_grounding(
+                root / (args.train_split + '.jsonl'), root / 'dev.jsonl', args.out, model=args.model,
+                decision_dev_data=root / 'decision_dev.jsonl', config=config, agent=agent,
+                row_validator=row_validator, resume_from=args.resume, reporter=reporter,
+            )
+        if suites:
+            del base, agent
+            gc.collect()
+            if ctx.device.type == "cuda":
+                torch.cuda.empty_cache()
+            _evaluate_selected_checkpoint(output, manifest, suites, config, ctx)
 
 
 if __name__ == '__main__':

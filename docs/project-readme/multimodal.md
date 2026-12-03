@@ -108,7 +108,7 @@ set -o pipefail
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --require-original-base \
   --model "$base" --data "$data" --train-split warmup \
-  --config "$recipes/head-config.json" --out "$run/head" 2>&1 | tee "$run/head.log"
+  --config "$recipes/head-config.json" --out "$run/head"
 ```
 
 The original backbone stays frozen. A global batch of 64 makes 480 optimizer updates.
@@ -128,7 +128,7 @@ warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["che
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$warmup_checkpoint" --data "$data" \
-  --config "$recipes/sft-config.json" --out "$run/sft" 2>&1 | tee "$run/sft.log"
+  --config "$recipes/sft-config.json" --out "$run/sft"
 ```
 
 The optimizer updates language adapters, the visual merger and both heads.
@@ -145,15 +145,19 @@ Set `active_run` to the run you want to inspect.
 
 ```bash
 active_run="$PWD/multimodal-runs/qwen4b-v6-fresh"
-rg '^(grounding|[^ ]+ TRAIN) step=' "$active_run/sft.log" | tail -5
+train_log="$active_run/sft/train.log"
+test -f "$train_log" || train_log="$active_run/train.log"
+rg '^(grounding|[^ ]+ TRAIN) step=' "$train_log" | tail -5
 cat "$active_run/sft/checkpoint_latest.json"
 ```
 
-New joint training logs start with an ISO 8601 timestamp in the machine's local time, with
-an explicit UTC offset. The filter above also reads the archived v6 log.
+The trainer appends events to `train.log` in the directory passed to `--out`. The completed
+v6 run stores its original console capture at the run root. The following lines come from
+a four-GPU smoke run and use ISO 8601 timestamps with the machine's UTC offset.
 
 ```text
-2026-11-28T13:46:08+08:00 TRAIN step=5180 loss=0.48978 elapsed=99270.1s ranks=4
+2026-12-03T16:28:06+08:00 TRAIN step=3 loss=3.15271 elapsed=6.5s ranks=4
+2026-12-03T16:28:07+08:00 DEV_START step=3 phase=final
 ```
 
 - `step` counts completed optimizer updates. The planned denominator for this recipe is 23,438.
@@ -166,7 +170,7 @@ an explicit UTC offset. The filter above also reads the archived v6 log.
   and at the final step. The recoverable step can trail the most recent log entry.
 
 ```bash
-python - "$active_run/sft.log" <<'PY'
+python - "$train_log" <<'PY'
 import json
 from pathlib import Path
 import re
@@ -199,7 +203,7 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$resume_model" --data "$data" \
   --config "$recipes/sft-config.json" --out "$active_run/sft" \
-  --resume "$active_run/sft" 2>&1 | tee -a "$active_run/sft.log"
+  --resume "$active_run/sft"
 ```
 
 Look for the timestamped `RESUME step=...` record. Use a selected checkpoint for
@@ -230,7 +234,7 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$warmup_checkpoint" --data "$data" \
   --config "$recipes/sft-config.json" --out "$run/sft" \
-  --swanlab online --swanlab-project laya-multimodal-v6 2>&1 | tee "$run/sft.log"
+  --swanlab online --swanlab-project laya-multimodal-v6
 ```
 
 Use the experiment link printed to the terminal. Rank zero records `train/loss`,
@@ -247,9 +251,15 @@ network recovery. [Local dashboard](https://docs.swanlab.cn/en/api/cli-swanlab-w
 
 ## Evaluate and read results
 
-After SFT finishes, use the same `data` and `run` paths and load the checkpoint selected in
-the training report. This command evaluates the decision development split and all 23,269
-records in the box development split.
+The final development result appears as a timestamped `DEV` event with `phase=final` in
+`sft/train.log`. When the dataset release provides `evaluation/manifest.json`, SFT then
+loads the selected checkpoint and scores that manifest across the same ranks. Follow progress
+in `sft/evaluation/evaluation.log` and read per-suite metrics through
+`sft/evaluation/summary.json`. The training report records the benchmark status.
+
+To score specific development files separately, use the same `data` and `run` paths and load
+the checkpoint selected in the training report. This command evaluates the decision
+development split and all 23,269 records in the box development split.
 
 ```bash
 selected_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \

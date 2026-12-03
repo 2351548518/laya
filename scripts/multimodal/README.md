@@ -58,6 +58,38 @@ The output manifest records hashes, counts, modalities, supervision types, and c
 under the System One wire schema. Media paths are relative to the generated JSONL. The HTTP
 benchmark exporter prepares capped PNG/JPEG assets where required.
 
+Use a positive `max_len` in a suite’s manifest entry to set its evaluation context limit in
+tokens. The evaluator uses the checkpoint’s limit when the entry omits this field. An explicit
+`--max-len` takes precedence. For long-context suites on a 24 GiB GPU, run with `--micro-batch 1`
+and validate memory usage with your checkpoint before increasing the batch size.
+
+The trainer writes the following files relative to the stage directory passed to `--out`.
+
+| Path | Contents |
+| --- | --- |
+| `train.log` | Timestamped training, development and benchmark events. The terminal development result is `DEV` with `phase=final`. |
+| `training_report.json` | Steps, development metrics, checkpoint selection and benchmark status. |
+| `evaluation/evaluation.log` | Start, progress, results and failures for benchmark suites. |
+| `evaluation/summary.json` | Benchmark status and links to the reports in `evaluation/reports/`. |
+
+When training on the `train` split, the trainer looks for `evaluation/manifest.json`
+in the dataset release, including when `--data` points to the release's `native/` directory.
+Use `--evaluation-manifest` to select another manifest or `--skip-evaluation` to end the run
+after development evaluation. Warmup runs benchmarks when given an explicit manifest.
+
+After checkpoint selection, all torchrun ranks score their portion of each suite using the
+saved checkpoint.
+If a suite fails, its error is recorded, the remaining suites are attempted, and the command
+exits unsuccessfully after preserving the training report and checkpoint.
+
+To evaluate or retry a full manifest from a saved checkpoint, use the same evaluator.
+
+~~~bash
+torchrun --standalone --nproc_per_node=4 scripts/multimodal/evaluate.py \
+  --model path/to/checkpoint --suite-manifest path/to/evaluation/manifest.json \
+  --all-suites --out multimodal-runs/example/evaluation-retry
+~~~
+
 ## Export checkpoints
 
 Example merged export:

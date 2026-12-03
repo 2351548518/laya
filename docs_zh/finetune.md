@@ -9,7 +9,7 @@
 ![记录中的 v6 先预热两个读出头，再用 LoRA 联合微调，最后用分开的决策与单框开发集选模。](../docs/project-readme/assets/training.png)
 
 图中参数来自存档的 v6 实验。下文的批次大小、评测间隔和学习率由 `configs/head.json` 和
-`configs/sft.json` 决定。
+`configs/train.json` 决定。
 
 <a name="prepare-jsonl"></a>
 
@@ -80,7 +80,7 @@ laya-multimodal train --model "$base" --data "$data" --train-split warmup \
 warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
   < "$run/head/training_report.json")
 laya-multimodal train --model "$warmup_checkpoint" --data "$data" \
-  --out "$run/sft" --config configs/sft.json --visual-only --allow-unadmitted
+  --out "$run/sft" --config configs/train.json --visual-only --allow-unadmitted
 ```
 
 `--allow-unadmitted` 允许 Qwen 读取尚无处理器检查记录的本地 JSONL。训练仍会检查模态和上下文长度。

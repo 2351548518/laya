@@ -365,14 +365,14 @@ def test_joint_validation_accepts_hard_and_soft_decision_target_formats():
     assert hard_metrics == grounding_metrics(agent, [soft], limit=0)
 
 
-def test_permuted_decision_replay_preserves_training_epoch_order(tmp_path):
+def test_permuted_decision_replay_preserves_training_epoch_order(tmp_path, capsys):
     import json
     from test_multimodal import tiny_agent
     from laya_multimodal.train import finetune_grounding
+    from laya_multimodal.training.reporting import record_training_events
     agent=tiny_agent();agent.model.grounding_head=GroundingHead(8,32,4)
     agent.model.peft_config = {}  # Metadata retained by merged base models.
     agent.grounding_trained=agent.detection_trained=False
-    agent.save=lambda path:None
     original=agent.model.get_output_embeddings().weight.detach().clone()
     question={'type':'choice','instructions':'Choose the category','criteria':['dark','bright'],'option_order':[1,0]}
     row={'group':'train','state':'training','questions':{'x':question},
@@ -382,12 +382,27 @@ def test_permuted_decision_replay_preserves_training_epoch_order(tmp_path):
         'questions':{'x':{'type':'noul','instructions':'Is it visible?'}},
         'gold':{'x':{'probabilities':{'false':0.,'true':1.}}}})+'\n')
     output=tmp_path/'out'
-    finetune_grounding(train,dev,output,agent=agent,config=GroundingTrainConfig(epochs=3,max_steps=3,
-        global_batch_size=1,learning_rate=.01,train_readout_in_warmup=True,eval_every=0,
-        video_cache_dir=None,video_cache_size=5))
+    log_path = output / 'train.log'
+
+    def save(path):
+        if path.name == 'last':
+            assert any(' DEV ' in line and '"phase": "final"' in line
+                       for line in log_path.read_text().splitlines())
+
+    agent.save = save
+    with record_training_events(log_path):
+        finetune_grounding(train,dev,output,agent=agent,config=GroundingTrainConfig(epochs=3,max_steps=3,
+            global_batch_size=1,learning_rate=.01,train_readout_in_warmup=True,eval_every=0,
+            video_cache_dir=None,video_cache_size=5))
     report=json.loads((output/'training_report.json').read_text())
     assert report['steps']==3
     assert report['forward_passes']=={'geometry':0,'decisions':3}
+    log = capsys.readouterr().out
+    assert log == log_path.read_text()
+    terminal = [json.loads(line.split(" DEV ", 1)[1]) for line in log.splitlines() if " DEV " in line]
+    assert terminal == report["selection_history"]
+    assert len(terminal) == 1 and terminal[0]["step"] == 3 and terminal[0]["phase"] == "final"
+    assert "DEV_START step=3 phase=final" in log and "TRAIN step=3 " in log
     assert agent._video_cache_dir is None and agent._video_cache_size == 5
     assert {group['base_lr'] for group in report['optimizer_groups'] if group['name']=='head'}=={.0002}
     assert not torch.equal(original,agent.model.get_output_embeddings().weight)

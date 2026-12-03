@@ -11,7 +11,7 @@ recipes. The v6 reproduction guide records the settings and data of that specifi
 ![The recorded v6 run warms up the readout heads, adds LoRA adapters, then selects a checkpoint using separate decision and box development data.](project-readme/assets/training.en.png)
 
 The diagram follows the recorded v6 run. The commands below read their batch sizes, learning
-rates and evaluation intervals from `configs/head.json` and `configs/sft.json`.
+rates and evaluation intervals from `configs/head.json` and `configs/train.json`.
 
 ## Prepare JSONL
 
@@ -83,7 +83,7 @@ laya-multimodal train --model "$base" --data "$data" --train-split warmup \
 warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
   < "$run/head/training_report.json")
 laya-multimodal train --model "$warmup_checkpoint" --data "$data" \
-  --out "$run/sft" --config configs/sft.json --visual-only --allow-unadmitted
+  --out "$run/sft" --config configs/train.json --visual-only --allow-unadmitted
 ```
 
 `--allow-unadmitted` accepts ordinary Qwen JSONL without a saved processor receipt. Input checks

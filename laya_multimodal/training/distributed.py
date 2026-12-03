@@ -45,6 +45,13 @@ class DistributedContext:
         dist.broadcast_object_list(values, src=0, device=self.device)
         return values[0]
 
+    def gather(self, value):
+        if self.world_size == 1:
+            return [value]
+        received = [None] * self.world_size if self.main else None
+        dist.gather_object(value, received, dst=0)
+        return received
+
     def synchronize_parameters(self, parameters):
         if self.world_size > 1:
             with torch.no_grad():

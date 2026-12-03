@@ -169,7 +169,7 @@ warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["che
   < "$run/head/training_report.json")
 torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
   --model "$warmup_checkpoint" --data "$data" --out "$run/sft" \
-  --config configs/sft.json --visual-only --allow-unadmitted
+  --config configs/train.json --visual-only --allow-unadmitted
 ```
 
 没有处理器准入记录的本地示例可使用 `--allow-unadmitted`。v6 配方使用经原始 Qwen 处理器
@@ -177,7 +177,13 @@ torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
 省略 `--visual-only`。[训练流程图](docs/project-readme/assets/training.svg) · [v6 复现与续训](docs_zh/project-readme/multimodal.md)
 
 用 `laya-multimodal train --help` 查看配置参数。在配方里设置 `checkpoint_every`
-可定期保存恢复快照，续训时用原有设置并传入 `--resume`。安装 `.[multimodal,swanlab]` 后，
+可定期保存恢复快照，续训时用原有设置并传入 `--resume`。
+终点开发集指标写入阶段输出目录下的 `train.log`。训练 `train` 分片时，若数据集版本提供
+`evaluation/manifest.json`，选模后会自动用保存的检查点评测。用 `--evaluation-manifest`
+指定其他清单，或用 `--skip-evaluation` 在终点开发集评测后结束运行。基准日志与 JSON
+报告保存在运行目录的 `evaluation/` 下。 [全量评测与单独重跑](scripts/multimodal/README.md#prepare-and-evaluate-local-splits)
+
+安装 `.[multimodal,swanlab]` 后，
 训练可通过 `--swanlab local` 记录本地指标，或在登录 SwanLab 后用
 `--swanlab online --swanlab-project PROJECT` 在网页查看。
 [详细训练指南](docs_zh/finetune.md)

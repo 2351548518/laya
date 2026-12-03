@@ -179,7 +179,7 @@ warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["che
   < "$run/head/training_report.json")
 torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
   --model "$warmup_checkpoint" --data "$data" --out "$run/sft" \
-  --config configs/sft.json --visual-only --allow-unadmitted
+  --config configs/train.json --visual-only --allow-unadmitted
 ```
 
 Use `--allow-unadmitted` for local examples prepared without processor admission records. The v6
@@ -189,6 +189,13 @@ use a Gemma 4 backbone and an audio-capable dataset without the `--visual-only` 
 
 Run `laya-multimodal train --help` for settings. Enable `checkpoint_every` in the recipe to
 save recoverable training snapshots, and resume using the original settings with `--resume`.
+The terminal development metrics appear in `train.log` under the stage's output directory.
+The `train` split also runs the dataset release's `evaluation/manifest.json` on the selected
+checkpoint when present. Use
+`--evaluation-manifest` to choose another manifest or `--skip-evaluation` to end the run after
+the terminal development assessment. The run stores benchmark logs and JSON reports under
+`evaluation/`. [Full-manifest evaluation and retries](scripts/multimodal/README.md#prepare-and-evaluate-local-splits)
+
 Install `.[multimodal,swanlab]` and set `--swanlab local` for local metrics. After authenticating
 with SwanLab, use `--swanlab online --swanlab-project PROJECT` for an online dashboard.
 [Detailed training guide](docs/finetune.md)

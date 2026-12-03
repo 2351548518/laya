@@ -97,7 +97,7 @@ set -o pipefail
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --require-original-base \
   --model "$base" --data "$data" --train-split warmup \
-  --config "$recipes/head-config.json" --out "$run/head" 2>&1 | tee "$run/head.log"
+  --config "$recipes/head-config.json" --out "$run/head"
 ```
 
 这一步从原始基座创建候选评分头和单框头，冻结骨干。全局 batch 为 64，共 480 次更新。开始时查看
@@ -115,7 +115,7 @@ warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["che
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$warmup_checkpoint" --data "$data" \
-  --config "$recipes/sft-config.json" --out "$run/sft" 2>&1 | tee "$run/sft.log"
+  --config "$recipes/sft-config.json" --out "$run/sft"
 ```
 
 此阶段使用新优化器更新语言 LoRA、视觉 merger 和两个头。`sft/initialization.json` 记录预热检查点路径。
@@ -131,15 +131,18 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 
 ```bash
 active_run="$PWD/multimodal-runs/qwen4b-v6-fresh"
-rg '^(grounding|[^ ]+ TRAIN) step=' "$active_run/sft.log" | tail -5
+train_log="$active_run/sft/train.log"
+test -f "$train_log" || train_log="$active_run/train.log"
+rg '^(grounding|[^ ]+ TRAIN) step=' "$train_log" | tail -5
 cat "$active_run/sft/checkpoint_latest.json"
 ```
 
-新版联合训练日志以 ISO 8601 时间戳开头，记录训练机器的本地时间及 UTC 偏移。
-上面的命令也可读取已经保存的 v6 日志。
+训练器将事件追加到 `--out` 目录下的 `train.log`。已完成的 v6 运行保留了捕获的终端输出，
+位置在运行根目录。下面两行来自四卡冒烟测试，时间戳采用 ISO 8601，包含本地时间及 UTC 偏移。
 
 ```text
-2026-11-28T13:46:08+08:00 TRAIN step=5180 loss=0.48978 elapsed=99270.1s ranks=4
+2026-12-03T16:28:06+08:00 TRAIN step=3 loss=3.15271 elapsed=6.5s ranks=4
+2026-12-03T16:28:07+08:00 DEV_START step=3 phase=final
 ```
 
 - `step` 是已经完成的优化器更新。用 `step / 23438` 得到本轮 SFT 进度。如果只想估算剩余时间，用跨度较大的两行 `elapsed` 之差除以步数差，再乘以剩余步数。跨过开发集评测和保存的窗口会把这些耗时计入估算。
@@ -150,7 +153,7 @@ cat "$active_run/sft/checkpoint_latest.json"
 查看最后一次开发集评测可只打印主要字段。
 
 ```bash
-python - "$active_run/sft.log" <<'PY'
+python - "$train_log" <<'PY'
 import json
 from pathlib import Path
 import re
@@ -182,7 +185,7 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$resume_model" --data "$data" \
   --config "$recipes/sft-config.json" --out "$active_run/sft" \
-  --resume "$active_run/sft" 2>&1 | tee -a "$active_run/sft.log"
+  --resume "$active_run/sft"
 ```
 
 开始后查看带时间戳的 `RESUME step=...` 记录。续训使用优化器快照，推理和导出使用训练报告选中的检查点或校准后的模型。
@@ -210,7 +213,7 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$warmup_checkpoint" --data "$data" \
   --config "$recipes/sft-config.json" --out "$run/sft" \
-  --swanlab online --swanlab-project laya-multimodal-v6 2>&1 | tee "$run/sft.log"
+  --swanlab online --swanlab-project laya-multimodal-v6
 ```
 
 在终端打印的 SwanLab 实验链接中打开面板。主进程按优化器步直接记录 `train/loss`、`train/gradient_norm`、实际窗口大小、步速和预计剩余时间。`lr` 区域显示实际使用的学习率。`dev` 区域记录初始及各轮开发集评测，包含模态和题型切片、单框 IoU 和选模分。`final` 单独显示训练结束后的评测。预热和 SFT 按输出目录分组，`--resume` 时在同组创建新的续训实验，曲线沿用原优化器步数。
@@ -220,6 +223,11 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 <a name="evaluate"></a>
 
 ## 评测并解读结果
+
+终点开发集指标写到 `sft/train.log`，对应带时间戳且 `phase=final` 的 `DEV` 事件。
+如果数据集版本提供 `evaluation/manifest.json`，SFT 选模后会在同一组 GPU 上加载保存的
+检查点并评测。查看 `sft/evaluation/evaluation.log` 跟踪进度，从
+`sft/evaluation/summary.json` 找到各分片报告。训练报告也会记录基准评测状态。
 
 SFT 结束后，沿用复现训练时定义的 `data` 和 `run`，从训练报告读取选中的检查点。以下命令同时评测
 决策开发集和包含 23,269 条记录的完整单框开发集。

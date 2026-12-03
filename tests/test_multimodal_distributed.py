@@ -189,11 +189,13 @@ def _joint_restart_worker(rank, world, directory):
         torch.testing.assert_close(actual, expected, atol=0, rtol=0)
         if ctx.main:
             events = [line.split(" ", 2) for line in log.getvalue().splitlines()]
-            assert [kind for _, kind, _ in events] == ["RESUME", "TRAIN", "DEV", "DEV"]
+            assert [kind for _, kind, _ in events] == [
+                "RESUME", "TRAIN", "DEV", "TRAIN", "DEV_START", "DEV", "TRAIN_END",
+            ]
             assert all(datetime.fromisoformat(stamp).utcoffset() is not None for stamp, _, _ in events)
             assert events[0][2] == "step=2"
             assert events[1][2].startswith("step=3 loss=") and events[1][2].endswith(" ranks=2")
-            assert reporter.events == [("start", 2), ("train", 3), ("dev", 4), ("train", 6), ("dev", 6), ("final", 6)]
+            assert reporter.events == [("start", 2), ("train", 3), ("dev", 4), ("train", 6), ("final", 6)]
             reference = json.loads((path / "full/training_report.json").read_text())
             resumed = json.loads((path / "continued/training_report.json").read_text())
             assert resumed["steps"] == reference["steps"] == 6

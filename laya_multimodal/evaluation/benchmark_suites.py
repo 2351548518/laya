@@ -1,0 +1,261 @@
+"""Run frozen native benchmark suites against one saved checkpoint."""
+from contextlib import nullcontext
+from dataclasses import dataclass
+from itertools import chain
+import json
+from pathlib import Path
+import re
+from time import perf_counter
+
+from .evaluator import file_fingerprint
+from .native_metrics import collect_records, harmonic_accuracy, merge_grounding, metrics
+from ..data import read_records
+from ..training.checkpoint import _atomic_json
+from ..training.reporting import log_training_event, record_training_events
+
+
+_EVALUATION_LOG = "evaluation.log"
+
+
+@dataclass(frozen=True)
+class BenchmarkSuite:
+    name: str
+    path: Path
+    sha256: str
+    records: int | None
+    questions: int | None
+    max_len: int | None
+    role: str
+
+
+@dataclass(frozen=True)
+class BenchmarkSettings:
+    micro_batch: int = 1
+    grounding_micro_batch: int = 1
+    max_micro_tokens: int = 4096
+    max_len: int | None = None
+    video_cache: str | None = None
+    video_cache_size: int = 0
+
+
+def find_benchmark_manifest(data):
+    data = data.resolve()
+    root = data.parent if data.name == "native" else data
+    path = root / "evaluation/manifest.json"
+    return path if path.is_file() else None
+
+
+def _suite(name, path, entry):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+        raise ValueError(f"Invalid evaluation suite name: {name!r}")
+    limit = entry.get("max_len")
+    if limit is not None and (type(limit) is not int or limit < 1):
+        raise ValueError("Suite max_len must be a positive integer")
+    digest = entry.get("sha256", "")
+    if not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise ValueError(f"Invalid evaluation digest for {name}")
+    roles = {"calibration": "calibration", "decision_dev": "development", "dev": "development"}
+    return BenchmarkSuite(name, path.resolve(), digest, entry.get("records"), entry.get("decisions"),
+                          limit, roles.get(path.stem, "benchmark"))
+
+
+def load_benchmark_suites(manifest_path):
+    """Read declared suites and any evaluation receipts from their dataset release."""
+    manifest_path = Path(manifest_path).resolve()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("status") != "complete" or not manifest.get("splits"):
+        raise ValueError(f"Evaluation manifest is incomplete: {manifest_path}")
+    folder = manifest_path.parent
+    suites = {name: _suite(name, folder / entry["file"], entry)
+              for name, entry in manifest["splits"].items()
+              if name not in {"train", "warmup"}}
+    if not suites:
+        raise ValueError(f"Evaluation manifest has no evaluation splits: {manifest_path}")
+    release = folder.parent / "manifest.json"
+    if folder.name != "evaluation" or not release.is_file():
+        return suites
+    metadata = json.loads(release.read_text(encoding="utf-8"))
+    receipts_path = metadata.get("evaluation_receipts") or metadata.get("v8_evaluation_receipts")
+    if not receipts_path:
+        return suites
+    receipts = json.loads((release.parent / receipts_path).read_text(encoding="utf-8"))
+    known = {suite.path: suite for suite in suites.values()}
+    native = {"native/dev.jsonl", "native/decision_dev.jsonl", "native/calibration.jsonl"}
+    for relative, receipt in receipts.items():
+        if not relative.endswith(".jsonl") or not (relative.startswith("evaluation/") or relative in native):
+            continue
+        path = (release.parent / relative).resolve()
+        existing = known.get(path)
+        if existing is not None:
+            if receipt["sha256"] != existing.sha256:
+                raise ValueError(f"Evaluation manifest and release receipt disagree for {existing.name}")
+            continue
+        name = path.stem if Path(relative).parent.name == "evaluation" else f"{Path(relative).parent.name}_{path.stem}"
+        if name in suites:
+            raise ValueError(f"Duplicate evaluation suite name: {name}")
+        suites[name] = _suite(name, path, receipt)
+        known[path] = suites[name]
+    return suites
+
+
+def collect_native(agent, decision_rows, box_rows, box_metrics, settings):
+    records = (collect_records(agent, decision_rows, settings.micro_batch,
+                               max_micro_tokens=settings.max_micro_tokens) if decision_rows else [])
+    geometry = (box_metrics(agent, box_rows, limit=0, micro_batch=settings.grounding_micro_batch,
+                            max_micro_tokens=settings.max_micro_tokens, slices=True) if box_rows else None)
+    return records, geometry
+
+
+def score_native(agent, parts):
+    result = {}
+    records = list(chain.from_iterable(part[0] for part in parts))
+    geometry = [part[1] for part in parts if part[1] is not None]
+    if records:
+        result["decisions"] = metrics(records, agent.temperature, agent.temperature_by_options,
+                                      agent.modality_calibration, agent.ordinal_calibration, slices=True)
+    if geometry:
+        result["grounding"] = geometry[0] if len(geometry) == 1 else merge_grounding(geometry)
+    combined = harmonic_accuracy(result.get("decisions"), result.get("grounding"))
+    if combined is not None:
+        result["harmonic_accuracy"] = combined
+    return result
+
+
+def validate_benchmark_outputs(suites, manifest, output):
+    sources = [suite.path for suite in suites.values()] + [Path(manifest).resolve()]
+    targets = [output / _EVALUATION_LOG, output / "summary.json",
+               *(output / "reports" / (name + ".json") for name in suites)]
+    for target in targets:
+        if any(target.resolve() == source or (
+                target.is_file() and source.is_file() and target.samefile(source)) for source in sources):
+            raise ValueError("Evaluation output must be separate from the input datasets")
+
+
+def _evaluate_shard(agent, suite, settings, box_metrics, ctx):
+    decisions, boxes = [], []
+    for row in read_records(suite.path, shard=(ctx.rank, ctx.world_size)):
+        (boxes if "grounding" in row else decisions).append(row)
+    return len(decisions) + len(boxes), collect_native(agent, decisions, boxes, box_metrics, settings)
+
+
+def _try_evaluation(action, rank):
+    try:
+        return action(), None
+    except Exception as error:
+        return None, f"rank {rank} {type(error).__name__}: {error}"
+
+
+def _suite_identity(path):
+    info = path.stat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _verify_suite(suite):
+    identity = _suite_identity(suite.path)
+    if file_fingerprint(suite.path) != suite.sha256:
+        raise ValueError("Suite contents differ from the manifest")
+    return identity
+
+
+def _score_suite(agent, suite, identity, shards):
+    if _suite_identity(suite.path) != identity:
+        raise ValueError("Suite changed during evaluation")
+    count = sum(shard[0] for shard in shards)
+    if not count or (suite.records is not None and count != suite.records):
+        raise ValueError(f"Evaluated {count} records, manifest expects {suite.records}")
+    result = score_native(agent, [shard[1] for shard in shards])
+    questions = result.get("decisions", {}).get("overall", {}).get("n", 0)
+    questions += result.get("grounding", {}).get("evaluated", 0)
+    if suite.questions is not None and questions != suite.questions:
+        raise ValueError(f"Scored {questions} questions, manifest expects {suite.questions}")
+    return {"records": count, **result}
+
+
+def _result_summary(result):
+    decisions = result.get("decisions", {}).get("overall", {})
+    boxes = result.get("grounding", {})
+    return {key: value for key, value in {
+        "decision_n": decisions.get("n"), "decision_accuracy": decisions.get("accuracy"),
+        "score_mae": decisions.get("score_mae"), "nll": decisions.get("nll"),
+        "ece": decisions.get("ece"), "brier": decisions.get("brier"),
+        "box_n": boxes.get("single_n"), "acc_iou50": boxes.get("acc_iou50"),
+        "acc_iou75": boxes.get("acc_iou75"), "miou": boxes.get("miou"),
+        "harmonic_accuracy": result.get("harmonic_accuracy"),
+    }.items() if value is not None}
+
+
+def _run_benchmarks(checkpoint, manifest, suites, output, ctx, agent_factory, box_metrics,
+                    settings, device, training_steps):
+    summary = {"status": "running", "checkpoint": str(checkpoint), "manifest": str(Path(manifest).resolve()),
+               "world_size": ctx.world_size, "training_steps": training_steps, "suites": {}}
+    if ctx.main:
+        (output / "reports").mkdir(parents=True, exist_ok=True)
+        _atomic_json(output / "summary.json", summary)
+        log_training_event("BENCHMARK_START", json.dumps(
+            dict(checkpoint=str(checkpoint), manifest=summary["manifest"], suites=len(suites))))
+    agent, error = _try_evaluation(lambda: agent_factory(checkpoint, device=device or ctx.device), ctx.rank)
+    errors = ctx.gather(error)
+    load_errors = ctx.broadcast([err for err in errors if err] if ctx.main else None)
+    if load_errors:
+        summary.update(status="failed", errors=load_errors)
+    else:
+        default_limit = agent.max_len
+        agent._video_cache_dir = settings.video_cache
+        agent._video_cache_size = settings.video_cache_size
+        for suite in suites.values():
+            if ctx.main:
+                log_training_event("BENCHMARK", f"suite={suite.name} status=running")
+            start = perf_counter()
+            agent.max_len = settings.max_len or suite.max_len or default_limit
+            identity, error = (_try_evaluation(lambda: _verify_suite(suite), ctx.rank)
+                               if ctx.main else (None, None))
+            error = ctx.broadcast(error)
+            shards = (ctx.gather(_try_evaluation(
+                lambda: _evaluate_shard(agent, suite, settings, box_metrics, ctx), ctx.rank))
+                if error is None else None)
+            if not ctx.main:
+                continue
+            report = {"name": suite.name, "path": str(suite.path), "sha256": suite.sha256, "role": suite.role,
+                      "max_len": agent.max_len, "checkpoint": str(checkpoint), "world_size": ctx.world_size,
+                      "micro_batch": settings.micro_batch, "grounding_micro_batch": settings.grounding_micro_batch,
+                      "max_micro_tokens": settings.max_micro_tokens}
+            errors = [error] if error else [err for _, err in shards if err]
+            if not errors:
+                result, error = _try_evaluation(
+                    lambda: _score_suite(agent, suite, identity, [value for value, _ in shards]), ctx.rank)
+                if error:
+                    errors.append(error)
+                else:
+                    report.update(status="complete", **result)
+            if errors:
+                report.update(status="failed", errors=errors)
+            relative = f"reports/{suite.name}.json"
+            _atomic_json(output / relative, report)
+            entry = {"suite": suite.name, "status": report["status"], "report": relative,
+                     "seconds": round(perf_counter() - start, 3), **_result_summary(report)}
+            entry.update({"errors": errors} if errors else {"records": report["records"]})
+            summary["suites"][suite.name] = entry
+            _atomic_json(output / "summary.json", summary)
+            log_training_event("BENCHMARK_RESULT", json.dumps(entry))
+        summary["status"] = ("complete" if all(v["status"] == "complete" for v in summary["suites"].values())
+                             else "failed")
+    if ctx.main:
+        summary["completed_suites"] = sum(entry["status"] == "complete" for entry in summary["suites"].values())
+        summary["failed_suites"] = [name for name, entry in summary["suites"].items() if entry["status"] == "failed"]
+        summary["records_evaluated"] = sum(entry.get("records", 0) for entry in summary["suites"].values())
+        _atomic_json(output / "summary.json", summary)
+        log_training_event("BENCHMARK_END", json.dumps({
+            key: summary[key] for key in ("status", "completed_suites", "failed_suites", "records_evaluated", "errors")
+            if key in summary
+        } | {"report": str(output / "summary.json")}))
+    return ctx.broadcast(summary)
+
+
+def run_benchmarks(checkpoint, manifest, suites, output, *, ctx, agent_factory, box_metrics,
+                   settings, device=None, training_steps=None):
+    """Score every suite on the selected saved weights, with one model per rank."""
+    output = Path(output).resolve()
+    validate_benchmark_outputs(suites, manifest, output)
+    with record_training_events(output / _EVALUATION_LOG) if ctx.main else nullcontext():
+        return _run_benchmarks(checkpoint, manifest, suites, output, ctx, agent_factory,
+                               box_metrics, settings, device, training_steps)

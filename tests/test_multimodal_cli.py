@@ -97,6 +97,103 @@ def test_train_command_dispatches_to_joint_trainer(tmp_path, monkeypatch, merged
     assert run.call_args.kwargs["resume_from"] == (str(out) if resume else None)
 
 
+@pytest.mark.parametrize("evaluation_status", ["complete", "failed", "skipped"])
+def test_training_scores_the_selected_checkpoint_and_records_benchmark_status(tmp_path, monkeypatch, evaluation_status):
+    from hashlib import sha256
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import torch
+    from laya_multimodal import cli, train
+    from laya_multimodal.training.distributed import DistributedContext
+    from test_multimodal import tiny_agent
+
+    class CpuContext(DistributedContext):
+        @property
+        def device(self):
+            return torch.device("cpu")
+
+    model, output = tmp_path / "base", tmp_path / "run"
+    model.mkdir()
+    (model / "config.json").write_text('{"model_type": "gemma4"}')
+    config = tmp_path / "config.json"
+    config.write_text('{"mode": "lora"}')
+    data = tmp_path / "dataset"
+    (data / "native").mkdir(parents=True)
+    (data / "evaluation").mkdir()
+    payload = (json.dumps({
+        "state": "Current scene", "questions": {"present": {"type": "noul", "instructions": "Visible?"}},
+        "expected": {"present": True},
+    }) + "\n").encode()
+    (data / "evaluation/test.jsonl").write_bytes(payload)
+    (data / "native/calibration.jsonl").write_bytes(payload)
+    sha = sha256(payload).hexdigest()
+    (data / "evaluation/manifest.json").write_text(json.dumps({
+        "status": "complete", "splits": {"test": {"file": "test.jsonl",
+            "sha256": "0" * 64 if evaluation_status == "failed" else sha,
+            "records": 1, "decisions": 1, "max_len": 256}},
+    }))
+    (data / "manifest.json").write_text('{"evaluation_receipts": "receipts.json"}')
+    (data / "receipts.json").write_text(json.dumps({
+        "native/calibration.jsonl": {"sha256": sha, "records": 1, "decisions": 1},
+    }))
+
+    agent = tiny_agent()
+    agent.readout, agent.prompt_version = "letter", "v1"
+    agent.model.grounding_head = SimpleNamespace(architecture="single-v1")
+    agent.modality_calibration, agent.ordinal_calibration = {}, {}
+    load = Mock(return_value=agent)
+    selected = str(output / "earlier-best")
+
+    def train_once(*args, **kwargs):
+        (output / "training_report.json").write_text(json.dumps(
+            {"status": "complete", "steps": 3, "checkpoint": selected}))
+
+    monkeypatch.setattr(train, "distributed_context", CpuContext)
+    monkeypatch.setattr(train, "MultimodalAgent", load)
+    monkeypatch.setattr(train, "finetune_grounding", train_once)
+    monkeypatch.chdir(data / "native")
+    args = ["train", "--model", str(model), "--data", ".",
+            "--out", str(output), "--config", str(config)]
+    if evaluation_status == "failed":
+        with pytest.raises(RuntimeError, match="Benchmark evaluation failed"):
+            cli.main(args)
+    else:
+        cli.main([*args, "--skip-evaluation"] if evaluation_status == "skipped" else args)
+    report = json.loads((output / "training_report.json").read_text())
+    assert report["status"] == "complete" and report["checkpoint"] == selected
+    if evaluation_status == "skipped":
+        assert not (output / "evaluation").exists() and "evaluation" not in report
+        load.assert_called_once()
+        return
+    assert [call.args[0] for call in load.call_args_list] == [str(model), selected]
+    assert report["evaluation"]["status"] == evaluation_status
+    summary = json.loads(Path(report["evaluation"]["report"]).read_text())
+    assert summary["status"] == evaluation_status and summary["training_steps"] == 3
+    assert set(summary["suites"]) == {"test", "native_calibration"}
+    assert summary["suites"]["test"]["status"] == evaluation_status
+    assert summary["suites"]["native_calibration"]["status"] == "complete"
+    assert " TRAIN_START split=train mode=lora ranks=1\n" in (output / "train.log").read_text()
+    for path in ("train.log", "evaluation/evaluation.log"):
+        log = (output / path).read_text()
+        assert log.count(" BENCHMARK_RESULT ") == 2
+        assert log.count(" BENCHMARK_END ") == 1
+
+
+def test_evaluation_reader_checks_only_media_in_its_shard(tmp_path):
+    from laya_multimodal.data import read_records
+
+    row = {"id": "text", "state": "Current scene",
+           "questions": {"present": {"type": "noul", "instructions": "Visible?"}},
+           "expected": {"present": True}}
+    image_row = {**row, "id": "image", "state": {"text": "Current scene", "image": "missing.png"}}
+    path = tmp_path / "suite.jsonl"
+    path.write_text("# header\n" + json.dumps(row) + "\n\n" + json.dumps(image_row) + "\n")
+    assert list(read_records(path, shard=(0, 2))) == [row]
+    with pytest.raises(FileNotFoundError, match=r"suite\.jsonl:4:.*missing\.png"):
+        list(read_records(path, shard=(1, 2)))
+
+
 def test_prediction_cli_loads_the_native_lane_for_text_and_media(tmp_path, monkeypatch, capsys):
     from PIL import Image
     from laya_multimodal import cli
@@ -217,6 +314,21 @@ def test_example_verifier_and_benchmark_execute_the_native_contract(tmp_path, mo
     frozen = json.loads(evaluation_output.read_text(encoding="utf-8"))
     assert frozen["decisions"] == report["decisions"] and frozen["grounding"] == report["grounding"]
     assert frozen["datasets"]["suite"]["name"] == "mixed"
+    suite_spec = json.loads(manifest.read_text(encoding="utf-8"))
+    suite_spec["splits"]["mixed"]["max_len"] = 32768
+    manifest.write_text(json.dumps(suite_spec), encoding="utf-8")
+    evaluate.main(args)
+    assert json.loads(evaluation_output.read_text(encoding="utf-8"))["max_len"] == 32768
+    evaluate.main([*args, "--max-len", "16384"])
+    assert json.loads(evaluation_output.read_text(encoding="utf-8"))["max_len"] == 16384
+    suite_spec["splits"]["mixed"]["max_len"] = True
+    manifest.write_text(json.dumps(suite_spec), encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        evaluate.main(args)
+    assert exc.value.code == 2
+    assert "Suite max_len must be a positive integer" in capsys.readouterr().err
+    suite_spec["splits"]["mixed"].pop("max_len")
+    manifest.write_text(json.dumps(suite_spec), encoding="utf-8")
     (suite / "mixed.jsonl").write_bytes(b"changed\n")
     with pytest.raises(SystemExit) as exc:
         evaluate.main(args)
@@ -246,7 +358,7 @@ def test_evaluation_output_cannot_replace_an_input_dataset(tmp_path, capsys, dat
 
 def test_portable_recipes_preserve_the_measured_optimizer_settings():
     head = json.loads((ROOT / 'configs/head.json').read_text(encoding='utf-8'))
-    fit = json.loads((ROOT / 'configs/sft.json').read_text(encoding='utf-8'))
+    fit = json.loads((ROOT / 'configs/train.json').read_text(encoding='utf-8'))
     for values in [head, fit]:
         GroundingTrainConfig(**values).validate()
         assert values['global_batch_size'] == 64 and values['micro_batch'] == 4

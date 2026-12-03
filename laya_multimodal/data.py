@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from functools import lru_cache
 import hashlib
+from itertools import islice
 import json
 import math
 from pathlib import Path
@@ -166,12 +167,16 @@ def normalize_record(row, directory, *, verify_media=True):
     return row
 
 
-def read_records(path, *, verify_media=True):
+def read_records(path, *, verify_media=True, shard=None):
+    """Read records, optionally parsing only one (rank, world_size) shard."""
     path = Path(path).resolve()
+    rank, world_size = shard if shard is not None else (0, 1)
+    if not 0 <= rank < world_size:
+        raise ValueError("shard rank must be within world_size")
     with path.open("rb") as stream:
-        for line_number, line in enumerate(stream, 1):
-            if not line.strip() or line.lstrip().startswith(b"#"):
-                continue
+        lines = ((number, line) for number, line in enumerate(stream, 1)
+                 if line.strip() and not line.lstrip().startswith(b"#"))
+        for line_number, line in islice(lines, rank, None, world_size):
             try:
                 yield normalize_record(json.loads(line), path.parent, verify_media=verify_media)
             except FileNotFoundError as error:
