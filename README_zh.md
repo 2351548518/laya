@@ -251,7 +251,8 @@ curl -fsS http://127.0.0.1:8000/v1/systemone \
 | `GET /health` | 检查服务存活状态 |
 
 用 `jev-mm-latest` 选择默认检查点，TypeSafe 客户端也可使用 `jev-latest`。
-同时部署多个检查点时，设置 `LAYA_SERVE_CONFIG=configs/serve.json` 并在文件中填入各模型路径。
+设置 `LAYA_SERVE_CONFIG=configs/serve.json` 后，服务以 `jev-mm-qwen-4b` 加载上文下载的 Qwen 检查点。
+需要部署其他模型时，在配置中加入模型别名及对应的训练检查点路径。
 命名图片使用 System One 资产格式及 `TypeSafe-Danger-Zone-Images: true` 请求头。
 设置 `LAYA_API_KEY` 可启用 Bearer 认证。
 Python 和 TypeScript SDK 提供请求编码和响应校验。

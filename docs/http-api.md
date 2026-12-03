@@ -269,22 +269,24 @@ is `jev-mm-qwen-4b`. The published alias `jev-mm-latest` selects the deployment'
 Existing TypeSafe clients can keep sending `jev-latest` when they point to this server.
 `POST /v1/systemone` returns the short name of the checkpoint that answered.
 
-Set `LAYA_SERVE_CONFIG=configs/serve.json` to serve the two locally configured checkpoints.
+After downloading the published Qwen checkpoint, set `LAYA_SERVE_CONFIG=configs/serve.json`
+to serve it as `jev-mm-qwen-4b`. To serve audio, add a trained, audio-capable Gemma checkpoint
+to `models` and use its actual directory.
 
 ```json
 {
   "default": "jev-mm-qwen-4b",
   "models": {
-    "jev-mm-qwen-4b": "models/releases/jev-multimodal-qwen3.5-4b/native",
-    "jev-mm-gemma-e2b": "multimodal-runs/paired-decision-v5/full/gemma/sft/best"
+    "jev-mm-qwen-4b": "models/jev-multimodal-qwen3.5-4b",
+    "jev-mm-gemma-e2b": "/path/to/trained-gemma-checkpoint"
   }
 }
 ```
 
-Set the sources to your trained checkpoints. Sources can be Hub IDs or local paths
-relative to the service's working directory. With this profile, the server preloads Qwen
-and loads Gemma when requested. Without a profile, `LAYA_MULTIMODAL_MODEL` selects a single
-checkpoint. Set `"model": "jev-mm-gemma-e2b"` in an audio request to
+Sources can be Hub IDs, absolute paths or paths relative to the service's working directory.
+The standalone server preloads Qwen by default. Set `LAYA_MODELS` to choose which checkpoints
+to preload, or `LAYA_PRELOAD=0` to load checkpoints on demand. Without a profile,
+`LAYA_MULTIMODAL_MODEL` selects a single checkpoint. Set `"model": "jev-mm-gemma-e2b"` in an audio request to
 `/v1/multimodal`. [TypeSafe model listing](https://docs.typesafe.ai/models#listing-models)
 
 The extended decision response includes `gate` details when a `min_confidence` policy

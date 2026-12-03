@@ -269,8 +269,9 @@ curl -fsS http://127.0.0.1:8000/v1/systemone \
 | `GET /health` | Check service liveness |
 
 Use `jev-mm-latest` to select the default checkpoint. TypeSafe clients can also use
-`jev-latest`. To serve several checkpoints, set `LAYA_SERVE_CONFIG=configs/serve.json` and
-set the model paths in that file. Named images use the System One asset format and
+`jev-latest`. Set `LAYA_SERVE_CONFIG=configs/serve.json` to serve the Qwen checkpoint downloaded
+above as `jev-mm-qwen-4b`. Add model aliases with their trained checkpoint paths as needed.
+Named images use the System One asset format and
 `TypeSafe-Danger-Zone-Images: true`. Set `LAYA_API_KEY` to require bearer authentication.
 The Python and TypeScript SDKs handle request encoding and response validation.
 Install `.[multimodal,mcp]` and run `laya-multimodal-mcp-server` for an MCP client.

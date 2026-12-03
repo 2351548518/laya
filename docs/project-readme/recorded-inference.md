@@ -111,7 +111,7 @@ checkpoint also needs the backbone recorded in its configuration.
 
 ```bash
 samples=docs/project-readme/assets/recorded-examples
-gemma=multimodal-runs/paired-decision-v5/full/gemma/sft/best
+gemma=/path/to/trained-gemma-checkpoint
 CUDA_VISIBLE_DEVICES='' python "$samples/replay.py" \
   --model "$gemma" --device cpu audio
 ```

@@ -712,7 +712,7 @@ def test_model_aliases_follow_the_deployment_default(monkeypatch, tmp_path, defa
     config_file = tmp_path / "serve.json"
     profile = json.loads((Path(__file__).resolve().parents[1] / "configs/serve.json").read_text())
     assert profile["default"] == "jev-mm-qwen-4b"
-    assert set(profile["models"]) == {"jev-mm-qwen-4b", "jev-mm-gemma-e2b"}
+    assert profile["models"] == {"jev-mm-qwen-4b": "models/jev-multimodal-qwen3.5-4b"}
     profile["default"] = default_model
     profile["models"] = {"jev-mm-qwen-4b": "/checkpoints/qwen-test", "jev-mm-gemma-e2b": "/checkpoints/gemma-test"}
     config_file.write_text(json.dumps(profile))

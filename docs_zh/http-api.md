@@ -253,20 +253,22 @@ TypeSafe 图片或上下文头的请求仍返回 System One 格式。批量接�
 `jev-mm-qwen-4b`，公开别名 `jev-mm-latest` 指向部署的默认模型。已有 TypeSafe 客户端接入
 本地服务时可以沿用 `jev-latest`。`POST /v1/systemone` 响应中的 `model` 给出实际处理请求的模型名。
 
-设置 `LAYA_SERVE_CONFIG=configs/serve.json`，在同一服务中使用本地 Qwen 和 Gemma 检查点。
+下载正式 Qwen 检查点后，设置 `LAYA_SERVE_CONFIG=configs/serve.json`，以 `jev-mm-qwen-4b` 提供服务。
+需要处理音频时，把具备音频能力且已训练的 Gemma 检查点加入 `models`，并填写它的实际目录。
 
 ```json
 {
   "default": "jev-mm-qwen-4b",
   "models": {
-    "jev-mm-qwen-4b": "models/releases/jev-multimodal-qwen3.5-4b/native",
-    "jev-mm-gemma-e2b": "multimodal-runs/paired-decision-v5/full/gemma/sft/best"
+    "jev-mm-qwen-4b": "models/jev-multimodal-qwen3.5-4b",
+    "jev-mm-gemma-e2b": "/path/to/trained-gemma-checkpoint"
   }
 }
 ```
 
-将来源设为实际训练检查点，支持 Hub ID 或相对于服务工作目录的本地路径。使用这份配置时，
-服务预加载 Qwen，首次请求 Gemma 时再加载。省略服务配置时，可用 `LAYA_MULTIMODAL_MODEL`
+检查点来源可填写 Hub ID、绝对路径或相对于服务工作目录的路径。直接启动服务时默认预加载 Qwen。
+用 `LAYA_MODELS` 指定预加载的检查点，或用 `LAYA_PRELOAD=0` 在收到请求时再加载。
+省略服务配置时，可用 `LAYA_MULTIMODAL_MODEL`
 选择单个检查点。音频请求在 `/v1/multimodal` 中指定 `"model": "jev-mm-gemma-e2b"`。
 [TypeSafe 模型列表](https://docs.typesafe.ai/models#listing-models)
 
