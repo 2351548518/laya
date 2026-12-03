@@ -9,17 +9,17 @@ from typing import Dict, Optional
 # implicitly, so existing Hub/offline caches keep working; pass one explicitly to pin a load.
 DEFAULT_CHECKPOINT = "ZeeoRe/jev-multimodal-qwen3.5-4b"
 PINNED_REVISIONS: Dict[str, str] = {
-    DEFAULT_CHECKPOINT: "5ea706ae049932f34aa78cb26e119939eb145cc3",
+    DEFAULT_CHECKPOINT: "e99e16ffc2d26eebe1bf58ee75d6e731828db9de",
 }
 
 
 def default_checkpoint() -> str:
-    """Resolve the configured source or the merged checkpoint from local setup."""
+    """Resolve the configured source or the installed native release."""
     configured = os.environ.get("LAYA_MULTIMODAL_MODEL", "").strip()
     if configured:
         return configured
     name = DEFAULT_CHECKPOINT.rsplit("/", 1)[-1]
-    for local in (os.path.join("models", name), os.path.join("models", "releases", name, "native")):
+    for local in (os.path.join("models", "releases", name, "native"), os.path.join("models", name)):
         if os.path.isfile(os.path.join(local, "multimodal_config.json")):
             return local
     return DEFAULT_CHECKPOINT

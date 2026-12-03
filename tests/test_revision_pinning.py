@@ -11,13 +11,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from laya_multimodal import Router  # noqa: E402
 from laya_multimodal.models.multimodal import _checkpoint_directory  # noqa: E402
-from laya_multimodal.models.revisions import DEFAULT_CHECKPOINT, PINNED_REVISIONS, resolve_revision  # noqa: E402
+from laya_multimodal.models.revisions import (  # noqa: E402
+    DEFAULT_CHECKPOINT, PINNED_REVISIONS, default_checkpoint, resolve_revision,
+)
 
 
 class CheckpointTests(unittest.TestCase):
     def test_reviewed_pin_resolves_for_the_native_release(self):
         self.assertEqual(resolve_revision(DEFAULT_CHECKPOINT.lower(), "reviewed"),
                          PINNED_REVISIONS[DEFAULT_CHECKPOINT])
+
+    def test_default_prefers_the_installed_release_over_a_download(self):
+        model_name = DEFAULT_CHECKPOINT.split("/")[-1]
+        release = Path("models", "releases", model_name, "native")
+        with patch.dict("os.environ", {"LAYA_MULTIMODAL_MODEL": ""}), \
+                patch("laya_multimodal.models.revisions.os.path.isfile", return_value=True):
+            self.assertEqual(Path(default_checkpoint()), release)
 
     def test_registered_checkpoint_uses_its_own_revision_and_digests(self):
         digest = {"model.safetensors": "a" * 64}
