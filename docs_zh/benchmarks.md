@@ -44,7 +44,7 @@ python scripts/multimodal/evaluate.py --model "$model" \
 | 训练时的 `selection_metric: "harmonic"` | 各模态准确率的宏平均，每种参与评测的输入模态权重相同。 |
 | 离线评测的 `harmonic_accuracy` | 全体决策样本的准确率，每条决策权重相同。只有同时评测决策和正例框时才输出。 |
 
-[文本评测器](evals.md) · [v6 同开发集结果](project-readme/multimodal-current.md#matched-development)
+[文本评测器](evals.md) · [同开发集结果](project-readme/multimodal-current.md#matched-development)
 
 <a name="calibrate-confidence"></a>
 

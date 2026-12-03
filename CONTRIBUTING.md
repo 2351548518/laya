@@ -41,7 +41,7 @@ media preprocessing or decision decoding.
 
 Describe the command or API the reader should call and the checkpoint it needs. English pages
 live under `docs/`, with corresponding Simplified Chinese pages under `docs_zh/`.
-Update both versions when an example, interface or metric changes. Keep shared v6 images,
+Update both versions when an example, interface or metric changes. Keep shared training figures,
 configuration and sample indexes in `docs/project-readme/assets/`.
 
 Build and check the documentation before submitting changes.

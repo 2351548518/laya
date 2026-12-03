@@ -2,23 +2,23 @@
 
 [English](../../docs/project-readme/multimodal-current-io-examples.md) · **简体中文**
 
-本页展示 **39 条完整训练记录**。Qwen3.5-4B v6 提供文本、图像和视频记录，Gemma 训练集提供音频记录。
+本页展示 **39 条完整训练记录**。Qwen3.5-4B 的训练集提供文本、图像和视频记录，Gemma 训练集提供音频记录。
 每种模态和输出类型的组合各选三条。
 
 | 模态 | 训练集 | 题型 | 样例数 |
 | --- | --- | --- | ---: |
-| [文本](#text-examples) | Qwen v6 | 单选、是非判断、评分 | 9 |
-| [图像](#image-examples) | Qwen v6 | 单选、是非判断、评分、单框 | 12 |
-| [视频](#video-examples) | Qwen v6 | 单选、是非判断、评分 | 9 |
+| [文本](#text-examples) | Qwen | 单选、是非判断、评分 | 9 |
+| [图像](#image-examples) | Qwen | 单选、是非判断、评分、单框 | 12 |
+| [视频](#video-examples) | Qwen | 单选、是非判断、评分 | 9 |
 | [Gemma 音频](#gemma-audio) | Gemma | 单选、是非判断、评分 | 9 |
 
 展开样例查看来源、原文件行号、题目和监督目标。图像直接显示，视频和音频可以在页面内播放。
 展开 **完整 JSON** 可查看同一训练行的全部字段和值。JSONL 下载逐字节保留抽中的行。
 
-v6 记录从 `request` 读取输入，通过 `media_files` 找到媒体。Gemma 音频的原始路径在 `state.audio`。
+Qwen 训练记录从 `request` 读取输入，通过 `media_files` 找到媒体。Gemma 音频的原始路径在 `state.audio`。
 `expected` 和 `gold` 按题目 ID 记录训练监督。部分视频为编码后的网页播放副本，质量标签对应原始媒体。
 
-[下载 v6 原始 JSONL（30 条）](../../docs/project-readme/assets/io-examples/v6-train-examples.jsonl) · [下载 Gemma 原始 JSONL（9 条）](../../docs/project-readme/assets/io-examples/gemma-train-examples.jsonl) ·
+[下载 Qwen 原始 JSONL（30 条）](../../docs/project-readme/assets/io-examples/qwen-train-examples.jsonl) · [下载 Gemma 原始 JSONL（9 条）](../../docs/project-readme/assets/io-examples/gemma-train-examples.jsonl) ·
 [按细任务浏览](multimodal-current-examples.md) · [实测模型响应](recorded-inference.md)
 
 <a name="read-original-row"></a>
@@ -36,7 +36,7 @@ root = Path("multimodal-data")
 index = json.loads(Path("docs/project-readme/assets/examples-index.json").read_text(encoding="utf-8"))
 
 section = "io"
-dataset = root / "open-jev-omni-qwen-filtered-v6"
+dataset = root / "qwen-training"
 entry = next(item for item in index[section] if item["type"] == "box")
 
 with (dataset / "native/train.jsonl").open("rb") as stream:
@@ -814,9 +814,9 @@ PYTHON
 
 <p dir="auto">NAIRU代表什么？</p>
 
-![输入图像 1](../../docs/project-readme/assets/v6-training-examples/image/1032798-1.jpg){: loading="lazy" decoding="async" }
+![输入图像 1](../../docs/project-readme/assets/training-examples/image/1032798-1.jpg){: loading="lazy" decoding="async" }
 
-输入图像 1 · <code>__laya_media_image_0__</code> · 2,545 × 3,294 · [查看图像](../../docs/project-readme/assets/v6-training-examples/image/1032798-1.jpg)
+输入图像 1 · <code>__laya_media_image_0__</code> · 2,545 × 3,294 · [查看图像](../../docs/project-readme/assets/training-examples/image/1032798-1.jpg)
 
 **监督目标** <code>{&quot;expected&quot;: &quot;A&quot;}</code>
 
@@ -952,9 +952,9 @@ PYTHON
 
 <p dir="auto">What is the cat sleeping on?</p>
 
-![输入图像 1](../../docs/project-readme/assets/v6-training-examples/image/355446-1.jpg){: loading="lazy" decoding="async" }
+![输入图像 1](../../docs/project-readme/assets/training-examples/image/355446-1.jpg){: loading="lazy" decoding="async" }
 
-输入图像 1 · <code>__laya_media_image_0__</code> · 640 × 450 · [查看图像](../../docs/project-readme/assets/v6-training-examples/image/355446-1.jpg)
+输入图像 1 · <code>__laya_media_image_0__</code> · 640 × 450 · [查看图像](../../docs/project-readme/assets/training-examples/image/355446-1.jpg)
 
 **监督目标** <code>{&quot;expected&quot;: &quot;3&quot;}</code>
 
@@ -1083,9 +1083,9 @@ PYTHON
 
 <p dir="auto">Is a rock a solid, a liquid, or a gas?</p>
 
-![输入图像 1](../../docs/project-readme/assets/v6-training-examples/image/1349262-1.png){: loading="lazy" decoding="async" }
+![输入图像 1](../../docs/project-readme/assets/training-examples/image/1349262-1.png){: loading="lazy" decoding="async" }
 
-输入图像 1 · <code>__laya_media_image_0__</code> · 179 × 101 · [查看图像](../../docs/project-readme/assets/v6-training-examples/image/1349262-1.png)
+输入图像 1 · <code>__laya_media_image_0__</code> · 179 × 101 · [查看图像](../../docs/project-readme/assets/training-examples/image/1349262-1.png)
 
 **监督目标** <code>{&quot;expected&quot;: &quot;1&quot;}</code>
 
@@ -1195,9 +1195,9 @@ PYTHON
 
 <p dir="auto">Is this a toy?</p>
 
-![输入图像 1](../../docs/project-readme/assets/v6-training-examples/image/1321141-1.jpg){: loading="lazy" decoding="async" }
+![输入图像 1](../../docs/project-readme/assets/training-examples/image/1321141-1.jpg){: loading="lazy" decoding="async" }
 
-输入图像 1 · <code>__laya_media_image_0__</code> · 480 × 640 · [查看图像](../../docs/project-readme/assets/v6-training-examples/image/1321141-1.jpg)
+输入图像 1 · <code>__laya_media_image_0__</code> · 480 × 640 · [查看图像](../../docs/project-readme/assets/training-examples/image/1321141-1.jpg)
 
 **监督目标** <code>{&quot;expected&quot;: false}</code>
 
@@ -1343,9 +1343,9 @@ PYTHON
 
 <p dir="auto">Is that healthy?</p>
 
-![输入图像 1](../../docs/project-readme/assets/v6-training-examples/image/1245713-1.jpg){: loading="lazy" decoding="async" }
+![输入图像 1](../../docs/project-readme/assets/training-examples/image/1245713-1.jpg){: loading="lazy" decoding="async" }
 
-输入图像 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [查看图像](../../docs/project-readme/assets/v6-training-examples/image/1245713-1.jpg)
+输入图像 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [查看图像](../../docs/project-readme/assets/training-examples/image/1245713-1.jpg)
 
 **监督目标** <code>{&quot;expected&quot;: false}</code>
 
@@ -1439,9 +1439,9 @@ PYTHON
 
 <p dir="auto">Does this page contain a table?</p>
 
-![输入图像 1](../../docs/project-readme/assets/v6-training-examples/image/1203886-1.jpg){: loading="lazy" decoding="async" }
+![输入图像 1](../../docs/project-readme/assets/training-examples/image/1203886-1.jpg){: loading="lazy" decoding="async" }
 
-输入图像 1 · <code>__laya_media_image_0__</code> · 1,025 × 1,025 · [查看图像](../../docs/project-readme/assets/v6-training-examples/image/1203886-1.jpg)
+输入图像 1 · <code>__laya_media_image_0__</code> · 1,025 × 1,025 · [查看图像](../../docs/project-readme/assets/training-examples/image/1203886-1.jpg)
 
 **监督目标** <code>{&quot;expected&quot;: true}</code>
 
@@ -1537,9 +1537,9 @@ PYTHON
 
 <p dir="auto">Rate the technical visual quality of this photograph.</p>
 
-![输入图像 1](../../docs/project-readme/assets/v6-training-examples/image/507874-1.jpg){: loading="lazy" decoding="async" }
+![输入图像 1](../../docs/project-readme/assets/training-examples/image/507874-1.jpg){: loading="lazy" decoding="async" }
 
-输入图像 1 · <code>__laya_media_image_0__</code> · 1,024 × 768 · [查看图像](../../docs/project-readme/assets/v6-training-examples/image/507874-1.jpg)
+输入图像 1 · <code>__laya_media_image_0__</code> · 1,024 × 768 · [查看图像](../../docs/project-readme/assets/training-examples/image/507874-1.jpg)
 
 **监督目标** <code>{&quot;gold&quot;: {&quot;probabilities&quot;: {&quot;0&quot;: 0.0, &quot;1&quot;: 0.07, &quot;2&quot;: 0.51, &quot;3&quot;: 0.37, &quot;4&quot;: 0.05}}}</code>
 
@@ -1680,9 +1680,9 @@ PYTHON
 
 <p dir="auto">How offensive is this meme?</p>
 
-![输入图像 1](../../docs/project-readme/assets/v6-training-examples/image/913871-1.png){: loading="lazy" decoding="async" }
+![输入图像 1](../../docs/project-readme/assets/training-examples/image/913871-1.png){: loading="lazy" decoding="async" }
 
-输入图像 1 · <code>__laya_media_image_0__</code> · 224 × 224 · [查看图像](../../docs/project-readme/assets/v6-training-examples/image/913871-1.png)
+输入图像 1 · <code>__laya_media_image_0__</code> · 224 × 224 · [查看图像](../../docs/project-readme/assets/training-examples/image/913871-1.png)
 
 **监督目标** <code>{&quot;expected&quot;: 0}</code>
 
@@ -1953,9 +1953,9 @@ PYTHON
 
 <p dir="auto">black turban</p>
 
-![输入图像 1](../../docs/project-readme/assets/v6-training-examples/image/928181-1.jpg){: loading="lazy" decoding="async" }
+![输入图像 1](../../docs/project-readme/assets/training-examples/image/928181-1.jpg){: loading="lazy" decoding="async" }
 
-输入图像 1 · <code>__laya_media_image_0__</code> · 640 × 425 · [查看图像](../../docs/project-readme/assets/v6-training-examples/image/928181-1.jpg)
+输入图像 1 · <code>__laya_media_image_0__</code> · 640 × 425 · [查看图像](../../docs/project-readme/assets/training-examples/image/928181-1.jpg)
 
 **监督目标** <code>{&quot;expected&quot;: {&quot;type&quot;: &quot;box&quot;, &quot;box&quot;: {&quot;left&quot;: 0.731828125, &quot;top&quot;: 0.10367058823529413, &quot;right&quot;: 1.0, &quot;bottom&quot;: 1.0}, &quot;confidence&quot;: null}}</code>
 
@@ -2090,9 +2090,9 @@ PYTHON
 
 <p dir="auto">couch</p>
 
-![输入图像 1](../../docs/project-readme/assets/v6-training-examples/image/668985-1.jpg){: loading="lazy" decoding="async" }
+![输入图像 1](../../docs/project-readme/assets/training-examples/image/668985-1.jpg){: loading="lazy" decoding="async" }
 
-输入图像 1 · <code>__laya_media_image_0__</code> · 640 × 427 · [查看图像](../../docs/project-readme/assets/v6-training-examples/image/668985-1.jpg)
+输入图像 1 · <code>__laya_media_image_0__</code> · 640 × 427 · [查看图像](../../docs/project-readme/assets/training-examples/image/668985-1.jpg)
 
 **监督目标** <code>{&quot;expected&quot;: {&quot;type&quot;: &quot;box&quot;, &quot;box&quot;: {&quot;left&quot;: 0.004296875, &quot;top&quot;: 0.7139812646370024, &quot;right&quot;: 1.0, &quot;bottom&quot;: 0.9892505854800937}, &quot;confidence&quot;: null}}</code>
 
@@ -2221,9 +2221,9 @@ PYTHON
 
 <p dir="auto">left e</p>
 
-![输入图像 1](../../docs/project-readme/assets/v6-training-examples/image/589273-1.jpg){: loading="lazy" decoding="async" }
+![输入图像 1](../../docs/project-readme/assets/training-examples/image/589273-1.jpg){: loading="lazy" decoding="async" }
 
-输入图像 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [查看图像](../../docs/project-readme/assets/v6-training-examples/image/589273-1.jpg)
+输入图像 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [查看图像](../../docs/project-readme/assets/training-examples/image/589273-1.jpg)
 
 **监督目标** <code>{&quot;expected&quot;: {&quot;type&quot;: &quot;box&quot;, &quot;box&quot;: {&quot;left&quot;: 0.0389375, &quot;top&quot;: 0.32899999999999996, &quot;right&quot;: 0.428328125, &quot;bottom&quot;: 0.7398333333333333}, &quot;confidence&quot;: null}}</code>
 
@@ -2366,9 +2366,9 @@ PYTHON
 
 <p dir="auto">What is the material of the object to collide with the red cube?</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/v6-training-examples/video/11023-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/training-examples/video/11023-1.mp4"></video>
 
-输入视频 · <code>__laya_media_video_0__</code> · 5.12 s · 抽取 8 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/v6-training-examples/video/11023-1.mp4)
+输入视频 · <code>__laya_media_video_0__</code> · 5.12 s · 抽取 8 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/training-examples/video/11023-1.mp4)
 
 **监督目标** <code>{&quot;expected&quot;: &quot;A&quot;}</code>
 
@@ -2485,9 +2485,9 @@ PYTHON
 
 <p dir="auto">what did the man do after he approached the kitchen counter?</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/v6-training-examples/video/608171-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/training-examples/video/608171-1.mp4"></video>
 
-输入视频 · <code>__laya_media_video_0__</code> · 40.00 s · 抽取 8 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/v6-training-examples/video/608171-1.mp4)
+输入视频 · <code>__laya_media_video_0__</code> · 40.00 s · 抽取 8 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/training-examples/video/608171-1.mp4)
 
 **监督目标** <code>{&quot;expected&quot;: &quot;1&quot;}</code>
 
@@ -2738,9 +2738,9 @@ PYTHON
 
 <p dir="auto">Is the primary action in the video described by this phrase? holding something</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/v6-training-examples/video/1464800-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/training-examples/video/1464800-1.mp4"></video>
 
-输入视频 · <code>__laya_media_video_0__</code> · 2.50 s · 抽取 4 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/v6-training-examples/video/1464800-1.mp4)
+输入视频 · <code>__laya_media_video_0__</code> · 2.50 s · 抽取 4 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/training-examples/video/1464800-1.mp4)
 
 **监督目标** <code>{&quot;expected&quot;: true}</code>
 
@@ -2826,9 +2826,9 @@ PYTHON
 
 <p dir="auto">Are there any moving metal objects when the video ends?</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/v6-training-examples/video/748653-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/training-examples/video/748653-1.mp4"></video>
 
-输入视频 · <code>__laya_media_video_0__</code> · 5.12 s · 抽取 8 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/v6-training-examples/video/748653-1.mp4)
+输入视频 · <code>__laya_media_video_0__</code> · 5.12 s · 抽取 8 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/training-examples/video/748653-1.mp4)
 
 **监督目标** <code>{&quot;expected&quot;: true}</code>
 
@@ -2955,9 +2955,9 @@ PYTHON
 
 <p dir="auto">Which main action is performed in the clip? Is it push ups?</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/v6-training-examples/video/410550-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/training-examples/video/410550-1.mp4"></video>
 
-输入视频 · <code>__laya_media_video_0__</code> · 3.36 s · 抽取 4 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/v6-training-examples/video/410550-1.mp4)
+输入视频 · <code>__laya_media_video_0__</code> · 3.36 s · 抽取 4 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/training-examples/video/410550-1.mp4)
 
 **监督目标** <code>{&quot;expected&quot;: true}</code>
 
@@ -3075,9 +3075,9 @@ PYTHON
 
 <p dir="auto">Assess dynamic degree (degree of dynamic change in the video) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/v6-training-examples/video/259275-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/training-examples/video/259275-1.mp4"></video>
 
-输入视频 · <code>__laya_media_video_0__</code> · 3.00 s · 抽取 16 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/v6-training-examples/video/259275-1.mp4)
+输入视频 · <code>__laya_media_video_0__</code> · 3.00 s · 抽取 16 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/training-examples/video/259275-1.mp4)
 
 **监督目标** <code>{&quot;expected&quot;: 2}</code>
 
@@ -3198,9 +3198,9 @@ PYTHON
 
 <p dir="auto">Assess overall perceptual video quality on the original human 1-to-5 scale.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/v6-training-examples/video/1108835-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/training-examples/video/1108835-1.mp4"></video>
 
-输入视频 · <code>__laya_media_video_0__</code> · 8.04 s · 抽取 16 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/v6-training-examples/video/1108835-1.mp4)
+输入视频 · <code>__laya_media_video_0__</code> · 8.04 s · 抽取 16 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/training-examples/video/1108835-1.mp4)
 
 **监督目标** <code>{&quot;expected&quot;: 2.3}</code>
 
@@ -3298,84 +3298,107 @@ PYTHON
 
 </details>
 
-<details markdown="1" id="io-video-179154">
-<summary>样例 3 · <code>teowu/DIVIDE-MaxWell:official-train-MOS</code></summary>
+<details markdown="1" id="io-video-183017">
+<summary>样例 3 · <code>TIGER-Lab/VideoFeedback:annotated</code></summary>
 
-训练文件第 **179,154** 行
+训练文件第 **183,017** 行
 
 | 溯源字段 | 值 |
 | --- | --- |
-| 数据集字段 | <code>teowu/DIVIDE-MaxWell:official-train-MOS</code> |
-| 上游来源 | <code>teowu/DIVIDE-MaxWell</code> |
+| 数据集字段 | <code>TIGER-Lab/VideoFeedback:annotated</code> |
+| 上游来源 | <code>TIGER-Lab/VideoFeedback</code> |
 | 来源分区 | <code>train</code> |
-| 标注方式 | <code>original_published_annotation</code> |
-| 许可记录 | <code>DIVIDE-MaxWell repository license and underlying media terms</code> |
+| 标注方式 | <code>original_published_native_annotation</code> |
+| 许可记录 | <code>apache-2.0 annotations; original component video provenance retained</code> |
 
 **题目** <code>request.questions[&quot;decision&quot;]</code>
 
-<p dir="auto">Rate the overall visual quality of the video.</p>
+<p dir="auto">Assess visual quality (image clarity, resolution, brightness and color) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/v6-training-examples/video/179154-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="输入视频" src="../../docs/project-readme/assets/training-examples/video/183017-1.mp4"></video>
 
-输入视频 · <code>__laya_media_video_0__</code> · 11.24 s · 抽取 4 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/v6-training-examples/video/179154-1.mp4)
+输入视频 · <code>__laya_media_video_0__</code> · 3.00 s · 抽取 16 帧，`video_audio=false` · [打开视频](../../docs/project-readme/assets/training-examples/video/183017-1.mp4)
 
-**监督目标** <code>{&quot;expected&quot;: 1.6}</code>
+**监督目标** <code>{&quot;expected&quot;: 2}</code>
 
 <details markdown="1">
 <summary>完整 JSON</summary>
 
 ```json
 {
-  "id": "divide-maxwell:1042.mp4",
-  "group": "divide-maxwell:1042.mp4",
-  "source": "teowu/DIVIDE-MaxWell:official-train-MOS",
-  "dataset": "teowu/DIVIDE-MaxWell:official-train-MOS",
+  "id": "videofeedback:0000409:visual quality",
+  "dataset": "TIGER-Lab/VideoFeedback:annotated",
+  "source": "TIGER-Lab/VideoFeedback:annotated",
   "source_partition": "train",
-  "quality": {
-    "decision_task": "video_visual_quality_decision",
-    "supervision_tier": "native_annotation",
-    "native_target_unchanged": true
-  },
+  "group": "videofeedback:0000409",
   "skill": "video_visual_quality_decision",
-  "label_method": "original_published_annotation",
-  "license": "DIVIDE-MaxWell repository license and underlying media terms",
+  "label_method": "original_published_native_annotation",
+  "license": "apache-2.0 annotations; original component video provenance retained",
+  "quality": {
+    "supervision_tier": "native_annotation",
+    "decision_task": "video_visual_quality_decision",
+    "native_target_unchanged": false,
+    "target_derivation": "Bijective 1-based human score to zero-based criterion index"
+  },
   "provenance": {
-    "source_repository": "teowu/DIVIDE-MaxWell",
-    "source_revision": "55c3863313b8b33cafabb637cc6e3811c5d149ba",
-    "native_mos": 2.6,
-    "native_mos_scale": [
-      1,
-      5
-    ],
-    "video_original_path": "1042.mp4",
-    "file_sha256": "6b2ae2c9122ac0f14cfbab72e301de17a8681e25c89657ead4337b5f5e462fb1",
-    "media_probe": {
-      "width": 640,
-      "height": 480,
-      "duration": 11.245,
-      "codec": "h264"
-    },
-    "media_archive": "videos/1042.mp4",
-    "labels_sha256": "a5a83a6d0129ed2f445620bd102e681deb0509b8b7a1c5a6b2f6f6062ff1d4f0",
-    "transformation": "Use the published overall MOS with linear interpolation across five ordered anchors.",
-    "annotation_revision": "f1ddc96215bc7fbcf8f315c65d47905f339c3419",
-    "aesthetic_mos": 2.714285714,
-    "technical_mos": 2.771428571,
-    "official_split": "train"
+    "source_repository": "TIGER-Lab/VideoFeedback",
+    "source_revision": "4557cb71595098e68790bb35253225c2fe797dcf",
+    "native_id": "0000409",
+    "native_dimension": "visual quality",
+    "native_rating": 3,
+    "native_video_url": "https://huggingface.co/datasets/hexuan21/VideoFeedback-videos-mp4/resolve/main/0/0000409.mp4",
+    "native_prompt": "the orange transforms into a rabbit  ",
+    "source_subset": "annotated",
+    "transformation": "Original published human rating 1..4 maps bijectively to ordered index 0..3. No label, example scores or assistant grading conversation is in model input. Sixteen chronological video frames are sampled by the native processor; source annotators used 8–24 frames.",
+    "native_partition": "train"
+  },
+  "training_admission": {
+    "processor": "models/Qwen3.5-4B",
+    "max_len": 16384,
+    "tokens": 4046,
+    "basis": "Immutable admitted candidate index, source fingerprints verified"
+  },
+  "selection_v31": {
+    "semantic_sha256": "dc8e97f2d3cb4184b36f724a95b6ef94f614bddff77897ff132990257ca6cc30",
+    "prior_v3": true,
+    "policy": "coverage_first_native_labels"
+  },
+  "selection_v32": {
+    "semantic_sha256": "dc8e97f2d3cb4184b36f724a95b6ef94f614bddff77897ff132990257ca6cc30",
+    "retained_v31": true,
+    "policy": "fixed_size_test_guided_native_labels"
+  },
+  "selection_v33": {
+    "semantic_sha256": "dc8e97f2d3cb4184b36f724a95b6ef94f614bddff77897ff132990257ca6cc30",
+    "retained_v32": true,
+    "policy": "post_admission_modality_task_minimum_1024"
+  },
+  "selection_v34": {
+    "semantic_sha256": "dc8e97f2d3cb4184b36f724a95b6ef94f614bddff77897ff132990257ca6cc30",
+    "supervision_sha256": "12bf612bf6e015e3ef54b6e8ce9d2d3fba7da6e11816e1dc66fab75c3b2d63da",
+    "retained_v33": true,
+    "profile": "quality_only_current_ratio",
+    "policy": "quality_guard_v2_fixed_cell_quotas_task_floor_1024"
+  },
+  "selection_v4": {
+    "semantic_sha256": "dc8e97f2d3cb4184b36f724a95b6ef94f614bddff77897ff132990257ca6cc30",
+    "supervision_sha256": "12bf612bf6e015e3ef54b6e8ce9d2d3fba7da6e11816e1dc66fab75c3b2d63da",
+    "retained_v34": true,
+    "profile": "conservative_restore",
+    "policy": "v34_minimum_change_quality_guard_v2"
   },
   "request": {
     "model": "multimodal",
-    "state": "",
+    "state": "{\"generation_prompt\": \"the orange transforms into a rabbit  \"}",
     "questions": {
       "decision": {
         "type": "score",
-        "instructions": "Rate the overall visual quality of the video.",
+        "instructions": "Assess visual quality (image clarity, resolution, brightness and color) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.",
         "criteria": [
-          "0: Extremely poor overall visual quality (original MOS anchor 1)",
-          "1: Poor overall visual quality (original MOS anchor 2)",
-          "2: Fair overall visual quality (original MOS anchor 3)",
-          "3: Good overall visual quality (original MOS anchor 4)",
-          "4: Excellent overall visual quality (original MOS anchor 5)"
+          "1: Bad",
+          "2: Average",
+          "3: Good",
+          "4: Real or perfect"
         ]
       }
     },
@@ -3383,29 +3406,13 @@ PYTHON
       "part": "__laya_media_video_0__"
     },
     "video_audio": false,
-    "video_frames": 4
+    "video_frames": 16
   },
   "expected": {
-    "decision": 1.6
+    "decision": 2
   },
   "media_files": {
-    "__laya_media_video_0__": "../media/maxwell/6b2ae2c9122ac0f14cfbab72e301de17a8681e25c89657ead4337b5f5e462fb1.mp4"
-  },
-  "training_admission": {
-    "processor": "/data2/home/jiapeng2/code/LLM/System1/laya/models/pretrained/Qwen3.5-4B",
-    "max_len": 16384,
-    "tokens": 8192,
-    "estimated": true,
-    "basis": "Screened native media and bounded Qwen processor geometry"
-  },
-  "selection_v6": {
-    "change": "video_quality_replacement",
-    "replaces_id": "videofeedback:8000022:visual quality",
-    "replaces_source": "TIGER-Lab/VideoFeedback:annotated",
-    "donor_evidence": {
-      "label": "0",
-      "remaining_video_feedback_rubrics": 3
-    }
+    "__laya_media_video_0__": "../../media/shared-inputs/_preparation/qwen-filtered-v3/media-videofeedback/train/0000409.mp4"
   }
 }
 ```

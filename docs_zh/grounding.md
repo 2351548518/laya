@@ -9,7 +9,7 @@
 
 ## 推理格式
 
-这里使用已发布的 Qwen3.5-4B v1，以及随仓库提供的 600 × 400 照片。`target` 题根据
+这里使用已发布的 Qwen3.5-4B 检查点，以及随仓库提供的 600 × 400 照片。`target` 题根据
 描述定位盛着咖啡的杯子。右图的青色框直接用下面 Python 实测响应的坐标绘制。
 [下载检查点](multimodal-release.md) · [原始 PNG](../docs/project-readme/assets/recorded-examples/coffee.png)
 
@@ -40,12 +40,12 @@ print(json.dumps(target, indent=2))
 {
   "type": "box",
   "box": {
-    "left": 0.28996288776397705,
-    "top": 0.05097738280892372,
-    "right": 0.7005718350410461,
-    "bottom": 0.7678744792938232
+    "left": 0.2928767800331116,
+    "top": 0.04761476442217827,
+    "right": 0.7095880508422852,
+    "bottom": 0.7472249865531921
   },
-  "confidence": 0.8757568001747131
+  "confidence": 0.8823270797729492
 }
 ```
 
@@ -55,8 +55,8 @@ print(json.dumps(target, indent=2))
 
 | 角点 | 像素换算 | 约等于 |
 | --- | --- | --- |
-| 左上 | `(left × 600, top × 400)` | `(174, 20)` |
-| 右下 | `(right × 600, bottom × 400)` | `(420, 307)` |
+| 左上 | `(left × 600, top × 400)` | `(176, 19)` |
+| 右下 | `(right × 600, bottom × 400)` | `(426, 299)` |
 
 原始分数估计预测框与标注框的交并比（IoU）。应用 Box 校准后，该字段估计图像有标注目标时
 IoU 达到 0.5 的概率。 [Box 校准](benchmarks.md#calibrate-confidence) ·

@@ -5,7 +5,7 @@
 在 Python 中使用 `MultimodalAgent`，针对文本、图片、视频或音频回答有 ID 的问题。每道题根据
 共享输入构造提示，模型从隐藏状态读取答案。[决策原语与置信度](questions-and-answers.md)
 
-使用 Python 3.11 或更新版本。从仓库根目录安装多模态运行依赖并下载已发布的 Qwen3.5-4B v1
+使用 Python 3.11 或更新版本。从仓库根目录安装多模态运行依赖并下载已发布的 Qwen3.5-4B
 safetensors 检查点。解码视频需要 `ffmpeg` 和 `ffprobe`。[GGUF 运行时与模型文件](multimodal-release.md)
 
 ```bash
@@ -53,7 +53,7 @@ print(result["answers"]["target"]["box"])
 print(result["usage"])
 ```
 
-CPU 实测选中 `cup`，预测框在原图上的两个角约为 `(174, 20)` 和 `(420, 307)`。
+实测选中 `cup`，预测框在原图上的两个角约为 `(176, 19)` 和 `(426, 299)`。
 两道题处理了 569 个输入 token，生成 token 数为零。 [输入照片与预测框](grounding.md#prediction-contract) ·
 [复跑文本、视频和音频样例](project-readme/recorded-inference.md)
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1320" height="2216" viewBox="0 0 1320 2216"
      role="img" aria-labelledby="title description" xml:lang="zh-CN">
-  <title id="title">Qwen3.5-4B v6 两阶段监督训练</title>
+  <title id="title">Qwen3.5-4B 两阶段监督训练</title>
   <desc id="description">从原始 Qwen3.5-4B 初始化，先更新候选评分和单框定位头，再用最佳预热检查点开始联合 LoRA 微调。图中展开 LoRA 的矩阵形状、四卡各自的微批和两类监督损失、按全局样本数加权的梯度求和，以及开发集选模和续训快照。</desc>
   <defs>
     <style>
@@ -30,7 +30,7 @@
   </defs>
 
   <rect width="1320" height="2216" fill="#fdfdfa"/>
-  <text x="660" y="56" class="title center">Qwen3.5-4B v6 两阶段监督训练</text>
+  <text x="660" y="56" class="title center">Qwen3.5-4B 两阶段监督训练</text>
   <text x="660" y="88" class="small center">B 为微批样本数 · L 为左填充后的序列长度 · K 为补齐后的候选数 · N 为全局窗口的实际样本数</text>
 
   <g id="initialization">

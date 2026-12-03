@@ -20,7 +20,7 @@ laya-multimodal 是本地 System 1 决策模型运行时，可用于请求路由
 
 | 基座 | 支持的输入 | 检查点 |
 | --- | --- | --- |
-| Qwen3.5-4B | 文本、图片、视频画面 | [合并后的原生 v1](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) · [v1 GGUF](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF) |
+| Qwen3.5-4B | 文本、图片、视频画面 | [合并后的原生检查点](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) · [GGUF](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF) |
 | Gemma 4 E2B | 文本、图片、音频波形和可带音轨的视频 | 使用模型头已训练的本地 Gemma 4 检查点 |
 
 ## 安装
@@ -90,7 +90,7 @@ laya-multimodal --multimodal models/jev-multimodal-qwen3.5-4b \
 
 ![状态和问题进入同一个多模态基座，按题型由候选打分头或单框定位头读取隐藏状态。](assets/model-architecture.zh.svg)
 
-发布的 Qwen3.5-4B v1 与 v6 训练均使用 v2 候选提示、候选评分头和 `single-v1`
+发布的 Qwen3.5-4B 检查点使用 v2 候选提示、候选评分头和 `single-v1`
 单框定位头。每道题按题型使用其中一个模型头。`B` 是批次大小，`L` 是处理后的序列长度，
 `H` 是基座模型的隐藏维度（Qwen3.5-4B 为 2,560），`K` 是候选项数。
 
@@ -103,7 +103,7 @@ laya-multimodal --multimodal models/jev-multimodal-qwen3.5-4b \
    估计 IoU。已拟合 Box 校准时，置信度表示有标注目标的样本达到 IoU ≥ 0.5 的概率。
    [单框读出](laya_multimodal/models/grounding.py) · [置信度含义](docs_zh/grounding.md#prediction-contract)
 
-v6 详细图展示了图像 patch 与视频帧如何进入语言基座。
+详细架构图展示了图像 patch 与视频帧如何进入语言基座。
 [架构图和张量维度](docs_zh/project-readme/architecture.md)
 
 ## 目录结构
@@ -172,9 +172,9 @@ torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
   --config configs/train.json --visual-only --allow-unadmitted
 ```
 
-没有处理器准入记录的本地示例可使用 `--allow-unadmitted`。v6 配方使用经原始 Qwen 处理器
+没有处理器准入记录的本地示例可使用 `--allow-unadmitted`。正式模型的训练配方使用经原始 Qwen 处理器
 核验的训练行。训练包含音频的模型时，可使用具备音频能力的 Gemma 4 基座和对应数据集，
-省略 `--visual-only`。[训练流程图](docs/project-readme/assets/training.svg) · [v6 复现与续训](docs_zh/project-readme/multimodal.md)
+省略 `--visual-only`。[训练流程图](docs/project-readme/assets/training.svg) · [复现训练与续训](docs_zh/project-readme/multimodal.md)
 
 用 `laya-multimodal train --help` 查看配置参数。在配方里设置 `checkpoint_every`
 可定期保存恢复快照，续训时用原有设置并传入 `--resume`。
@@ -281,10 +281,10 @@ docker compose -f compose.yaml -f compose.http.yaml -f compose.multimodal.yaml \
 
 | 配置 | 总大小 | 决策准确率 | 单框 Acc@IoU ≥ 0.5 | 调和准确率 H |
 | --- | ---: | ---: | ---: | ---: |
-| Q4_K_M，FP32 头 | 2.902 GiB | 82.78% | 73.44% | 77.83% |
-| IQ2_XS / SSM4，Q8 头 | 1.840 GiB | 81.44% | 71.09% | 75.92% |
+| Q4_K_M + Q8_0 视觉投影器 | 3.021 GiB | 81.10% | 88.30% | 84.55% |
+| IQ2_XS + Q4_0 视觉投影器 | 1.844 GiB | 75.54% | 85.42% | 80.18% |
 
-这些是 v1 在选模开发集上的结果，包含 900 条决策和 128 个正例单框。总大小包含视觉投影文件。
+两组权重在同一份复核集上评测，覆盖 27 个分片、2,386 条记录。总大小包含语言权重和视觉投影器。
 [模型文件、格式转换与运行时配置](docs_zh/multimodal-release.md)
 
 ## 致谢与许可证

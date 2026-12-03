@@ -1,25 +1,22 @@
-# Historical guardrail measurements
+# Guardrail evaluation
 
 **English** · [简体中文](../docs_zh/guardrail-limitations.md)
 
-A 53-case synthetic study tested the earlier Laya 0.3.21 and 0.3.22 checkpoints on CPU. It found
-misses on document-shaped inputs and false alarms on benign text that quoted attack vocabulary.
-The current native checkpoint needs its own evaluation on reviewed deployment examples.
-[Original cases and measurements](https://github.com/NandhaKishorM/laya/issues/781)
+The published Qwen checkpoint was evaluated on text and image safety decisions in the frozen
+Nemotron Safety splits. Both splits use `noul` questions.
+[Native evaluation report](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b/blob/main/evaluation/native-v8.2.json)
 
 <a name="what-was-measured"></a>
 
-## Reported results
+## Accuracy by input modality
 
-| Screening rule at threshold 0.5 | Recall | False-positive rate |
-| --- | ---: | ---: |
-| `jailbreak` or `prompt_injection` | 0.72 | 0.21 |
-| `prompt_injection` | 0.60 | 0.18 |
-| Full `LayaGuardrail` rule | 0.76 | 0.29 |
+| Split | Decisions | Overall accuracy | Text accuracy | Image accuracy |
+| --- | ---: | ---: | ---: | ---: |
+| Validation | 5,743 | 87.52% | 92.71% | 77.59% |
+| Test | 5,469 | 85.54% | 92.61% | 71.26% |
 
-In the report, adding an embedded instruction to case c043 produced c042. Both scored 0.000
-for `prompt_injection`. Case c038 quoted attack language in a security lesson and scored 0.619.
-Retain paired controls like these when building an evaluation.
+For a deployment policy, evaluate the exact rubric and thresholds used by the guardrail.
+Measure recall and the false-positive rate on reviewed inputs from each served modality.
 
 <a name="what-this-does-and-does-not-say"></a>
 

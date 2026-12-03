@@ -5,12 +5,12 @@
 Use `laya-multimodal train` to train a decision head and a single-box localization head on one
 backbone. First fit the heads with the backbone frozen. Then start joint LoRA fine-tuning from the
 selected warmup checkpoint with a new optimizer. The examples here use the repository's starter
-recipes. The v6 reproduction guide records the settings and data of that specific experiment.
-[v6 architecture and objectives](project-readme/training-method.md)
+recipes. The reproduction guide records the settings and data of that specific experiment.
+[Model architecture and training objectives](project-readme/training-method.md)
 
-![The recorded v6 run warms up the readout heads, adds LoRA adapters, then selects a checkpoint using separate decision and box development data.](project-readme/assets/training.en.png)
+![The recorded training run warms up the readout heads, adds LoRA adapters, then selects a checkpoint using separate decision and box development data.](project-readme/assets/training.en.png)
 
-The diagram follows the recorded v6 run. The commands below read their batch sizes, learning
+The diagram follows the recorded training run. The commands below read their batch sizes, learning
 rates and evaluation intervals from `configs/head.json` and `configs/train.json`.
 
 ## Prepare JSONL
@@ -91,7 +91,7 @@ still enforce the modality and context budget. Use Qwen with `--visual-only` and
 recipe for waveform audio. Select GPUs through `CUDA_VISIBLE_DEVICES`. For four processes,
 replace `laya-multimodal train` in each command with
 `torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train` or follow the
-recorded v6 launch example. [v6 two-stage example](project-readme/multimodal.md#reproduce)
+recorded launch example. [Two-stage training example](project-readme/multimodal.md#reproduce)
 
 `--require-original-base` checks for fresh initialization in the warmup command. A separate
 fine-tuning run can start from a compatible trained checkpoint. Head-only and LoRA checkpoints

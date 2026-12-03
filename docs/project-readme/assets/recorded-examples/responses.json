@@ -1,20 +1,35 @@
 {
   "capture": {
-    "device": "cpu",
-    "dtype": "torch.float32",
-    "torch": "2.8.0",
-    "transformers": "5.23.0",
-    "peft": "0.18.1",
-    "qwen_checkpoint": "ZeeoRe/jev-multimodal-qwen3.5-4b (merged v1)",
-    "gemma_checkpoint": "multimodal-runs/paired-decision-v5/full/gemma/sft/best (local LoRA)",
+    "qwen": {
+      "checkpoint": "ZeeoRe/jev-multimodal-qwen3.5-4b",
+      "device": "NVIDIA GeForce RTX 4090",
+      "dtype": "torch.bfloat16",
+      "torch": "2.8.0+cu128",
+      "transformers": "5.23.0",
+      "recorded_date": "2026-12-03",
+      "weights_sha256": {
+        "candidate_head.safetensors": "7513e01408963c56fac0c98858433a7b3dca3483e6bc847be205431918ca2902",
+        "decision_head.safetensors": "301c05079d46dbb88d4175c8b929749d2cd061236f3998a2d75465f54329052e",
+        "grounding_head.safetensors": "dc82f379052138a7d43da819cf80d45fc4e90fa38631a51d1902382c60e45268",
+        "model.safetensors": "deffc779dd1f2ab75c6f945b9689d9904065bc262c648c3f4e8e70c7e68271c8"
+      }
+    },
+    "gemma": {
+      "checkpoint": "multimodal-runs/paired-decision-v5/full/gemma/sft/best (local LoRA)",
+      "device": "cpu",
+      "dtype": "torch.float32",
+      "torch": "2.8.0",
+      "transformers": "5.23.0",
+      "peft": "0.18.1",
+      "recorded_date": "2026-11-30"
+    },
     "input_sha256": {
       "coffee.png": "cc02f8ca188b167c775a7101b5d767d1e71792cf762c33d6fa15a4599b5a8de7",
       "moving-square.mp4": "2fcf0c6ef15e2078126328c691839e5eab7838b74095595eaf2d11e5435f7601",
       "refund.wav": "27391eddab4c884eacc45f244f29babde41e5c341f903974f6d7f2b69f2eaebe",
       "requests.json": "afa09f5425277f3c02cc301ef471ce76a790e0edee1b1aa16507fd8c820049f1",
       "systemone-box-request.json": "0fe63463f4ac92c8fd69e6948cbf0669b836bf57989144cf6dbed9f2bb59887e"
-    },
-    "recorded_date": "2026-11-30"
+    }
   },
   "native": {
     "billing": {
@@ -22,32 +37,32 @@
       "answers": {
         "route": {
           "type": "choice",
-          "answer_confidence": 0.9998,
-          "confidence": 0.9968,
+          "answer_confidence": 0.9995,
+          "confidence": 0.9933,
           "calibrated": false,
           "choice": "billing",
           "probabilities": {
-            "billing": 0.9998,
-            "technical": 0.0002
+            "billing": 0.9995,
+            "technical": 0.0005
           }
         },
         "refund": {
           "type": "noul",
-          "answer_confidence": 0.9976,
-          "confidence": 0.9976,
+          "answer_confidence": 0.9975,
+          "confidence": 0.9975,
           "calibrated": false,
-          "noul": 0.9976
+          "noul": 0.9975
         },
         "urgency": {
           "type": "score",
-          "answer_confidence": 0.511,
-          "confidence": 0.0915,
+          "answer_confidence": 0.444,
+          "confidence": 0.0532,
           "calibrated": false,
-          "score": 0.6438,
+          "score": 0.7406,
           "probabilities": {
-            "0": 0.511,
-            "1": 0.3342,
-            "2": 0.1548
+            "0": 0.444,
+            "1": 0.3715,
+            "2": 0.1845
           },
           "legend": {
             "0": "routine",
@@ -80,12 +95,12 @@
         "target": {
           "type": "box",
           "box": {
-            "top": 0.05097738280892372,
-            "bottom": 0.7678744792938232,
-            "left": 0.28996288776397705,
-            "right": 0.7005718350410461
+            "top": 0.04761476442217827,
+            "bottom": 0.7472249865531921,
+            "left": 0.2928767800331116,
+            "right": 0.7095880508422852
           },
-          "confidence": 0.8757568001747131
+          "confidence": 0.8823270797729492
         }
       },
       "usage": {
@@ -100,13 +115,13 @@
       "answers": {
         "direction": {
           "type": "choice",
-          "answer_confidence": 0.9992,
-          "confidence": 0.9905,
+          "answer_confidence": 0.9998,
+          "confidence": 0.9969,
           "calibrated": false,
           "choice": "right",
           "probabilities": {
-            "right": 0.9992,
-            "left": 0.0008
+            "right": 0.9998,
+            "left": 0.0002
           }
         }
       },
@@ -117,13 +132,13 @@
         "truncated": false
       },
       "video": {
+        "duration_seconds": 2.0,
         "frame_times": [
           0.25,
           0.75,
           1.25,
           1.75
-        ],
-        "duration_seconds": 2.0
+        ]
       }
     },
     "audio": {
@@ -163,24 +178,24 @@
         "route": {
           "type": "choice",
           "choice": "billing",
-          "confidence": 0.9996,
+          "confidence": 0.999,
           "probabilities": {
-            "billing": 0.9998,
-            "technical": 0.0002
+            "billing": 0.9995,
+            "technical": 0.0005
           }
         },
         "refund": {
           "type": "noul",
-          "noul": 0.9976
+          "noul": 0.9975
         },
         "urgency": {
           "type": "score",
-          "score": 0.6437999999999999,
-          "confidence": 0.0343,
+          "score": 0.7404999999999999,
+          "confidence": 0.0,
           "probabilities": {
-            "0": 0.511,
-            "1": 0.3342,
-            "2": 0.1548
+            "0": 0.444,
+            "1": 0.3715,
+            "2": 0.1845
           },
           "legend": {
             "0": "routine",
@@ -200,12 +215,12 @@
         "target": {
           "type": "box",
           "box": {
-            "top": 0.05103161931037903,
-            "bottom": 0.6876010894775391,
-            "left": 0.2833353281021118,
-            "right": 0.7077599167823792
+            "top": 0.05619452893733978,
+            "bottom": 0.6091340780258179,
+            "left": 0.28951215744018555,
+            "right": 0.6514711976051331
           },
-          "confidence": 0.8567110896110535
+          "confidence": 0.8449451923370361
         }
       },
       "usage": {

@@ -1,6 +1,6 @@
 {
   "train_sha256": "2d37aa072b74802bedc091ac858e3b9a9200c4782e18fd89832ccc9e285df7d0",
-  "scope": "CPU Qwen v6 native processor only",
+  "scope": "CPU trace of the Qwen native processor",
   "records": [
     {
       "id": "tasksource:toxic-chat-toxicchat0124-toxicity-259fcfe274:train:4210",
@@ -648,29 +648,28 @@
       ]
     },
     {
-      "id": "divide-maxwell:1042.mp4",
+      "id": "videofeedback:0000409:visual quality",
       "modality": "video",
       "type": "score",
-      "source": "teowu/DIVIDE-MaxWell:official-train-MOS",
-      "line_number": 179154,
+      "source": "TIGER-Lab/VideoFeedback:annotated",
+      "line_number": 183017,
       "input_ids_shape": [
         1,
-        781
+        4046
       ],
       "video_grid_thw": [
         [
-          2,
-          30,
-          40
+          8,
+          40,
+          48
         ]
       ],
       "_candidate_positions": [
         [
-          663,
-          687,
-          711,
-          735,
-          759
+          3980,
+          3994,
+          4008,
+          4024
         ]
       ]
     }

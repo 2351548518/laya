@@ -1,8 +1,8 @@
-# v6 training examples by task
+# Training examples by task
 
 **English** · [简体中文](../../docs_zh/project-readme/multimodal-current-examples.md)
 
-This page contains **192 complete records** drawn from v6's `native/train.jsonl`. Each of the
+This page contains **192 complete records** drawn from the Qwen training split's `native/train.jsonl`. Each of the
 64 modality–task combinations has three samples, with the recorded source, training-file line
 number, input media and complete JSON.
 
@@ -17,7 +17,7 @@ The page formats the JSON for reading. The download contains the original bytes 
 
 | Start here | Where the supervision comes from |
 | --- | --- |
-| [When2Call tool invocation](#row-1249576) | The published next-action label is mapped to Noul. This row's `expected.decision` is `false`. |
+| [UltraData tool invocation](#row-505020) | The reference action supplies the Noul label. This row's `expected.decision` is `false`. |
 | [RefCOCO+ single-box grounding](#row-928181) | The human annotation links `black turban` to a region of the input image. The dataset stores the four normalized edges. |
 | [KoNViD-1k video scoring](#row-1108835) | A human mean opinion score of 3.3 on the 1–5 scale becomes 2.3 on the zero-based Score scale. |
 
@@ -25,7 +25,7 @@ The page formats the JSON for reading. The download contains the original bytes 
 - **Find the input and target.** The model receives `request`. The corresponding question ID under `expected` or `gold` provides the training target. `media_files` binds the input media. Box edges are normalized to the dimensions of the source image.
 - **Inspect the media.** The images come from the files referenced by the rows. Each player shows the same input clip. Some clips use compressed MP4 previews, and quality labels refer to the original media. Check `request` for the training frame count and audio setting.
 
-[Download the 192 original JSONL lines](assets/v6-training-examples/train-examples.jsonl) ·
+[Download the 192 original JSONL lines](assets/training-examples/train-examples.jsonl) ·
 [Sample index with byte offsets](assets/examples-index.json) ·
 [Examples by modality and primitive](multimodal-current-io-examples.md) ·
 [Dataset distribution](multimodal-current.md) · [Recorded model responses](recorded-inference.md)
@@ -1157,22 +1157,22 @@ Training file line **971,551** · Download line **12**
 
 **43,726 training rows**, **6.60%** of this modality. · `invoke_or_respond`
 
-<details markdown="1" id="row-1249576" open>
-<summary>Sample 1 · <code>nvidia/When2Call:v6-next-action</code> · <code>noul</code></summary>
+<details markdown="1" id="row-505020" open>
+<summary>Sample 1 · <code>openbmb/UltraData-SFT-Agent-2609</code> · <code>noul</code></summary>
 
-Training file line **1,249,576** · Download line **13**
+Training file line **505,020** · Download line **13**
 
 | Provenance field | Value |
 | --- | --- |
-| Source dataset | <code>nvidia/When2Call:native-sft</code> |
-| Upstream repository | <code>nvidia/When2Call</code> |
+| Source dataset | <code>agent-control-verified-v1</code> |
+| Upstream repository | <code>openbmb/UltraData-SFT-Agent-2609</code> |
 | Source partition | <code>train</code> |
-| Label conversion | <code>original_published_native_annotation</code> |
-| Recorded license | <code>CC-BY-4.0; original NVIDIA source card retained</code> |
+| Label conversion | <code>published_reference_policy_imitation</code> |
+| Recorded license | <code>Apache-2.0; original OpenBMB publication and upstream terms retained</code> |
 
 **Question** <code>request.questions[&quot;decision&quot;]</code>
 
-<p dir="auto">Given the user request and available tools, should the next assistant response invoke a declared tool?</p>
+<p dir="auto">Under the published reference policy, does the next assistant response invoke at least one declared tool?</p>
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -1181,64 +1181,106 @@ Training file line **1,249,576** · Download line **13**
 
 ```json
 {
-  "id": "when2call:a705a83ae3c1faef1779535a3e81943a6868124266ceee636c2fa32104abfd70:invoke",
-  "dataset": "nvidia/When2Call:native-sft",
-  "source": "nvidia/When2Call:v6-next-action",
+  "class_label": "false",
+  "curation": {
+    "component": "1093b6b3f28c6ff5e63609345ca1664708d24f6a0fb432a710e37c61eb34c2d7",
+    "exposure": "Training-only supplement. No new test is claimed independent of earlier source families.",
+    "label_scope": "Reference behavior imitation or independently validated schema; no inferred per-step success.",
+    "reason": null,
+    "split": "train",
+    "version": 4
+  },
+  "data_generation_era": "2026_release",
+  "dataset": "agent-control-verified-v1",
+  "group": "recent-agent:goal:c82dba4be98f68b7e32b16cff7667b58c9c744178f8cb5481ef67427d07cb06b",
+  "id": "v4:f2209285af61a08012f624059464fdd6f41657059dda472afc9adc70e9c3ff90",
+  "label_method": "published_reference_policy_imitation",
+  "license": "Apache-2.0; original OpenBMB publication and upstream terms retained",
+  "provenance": {
+    "conversion_version": 1,
+    "executed_step_correctness_available": false,
+    "native_current_reasoning_excluded": true,
+    "recorded_trajectory_date": null,
+    "reference_action_is_not_verified_optimum": true,
+    "source_collection": "simia_retail",
+    "source_domain": "Tool_Use",
+    "source_episode": "recent-agent:goal:c82dba4be98f68b7e32b16cff7667b58c9c744178f8cb5481ef67427d07cb06b",
+    "source_file": "data/Tool_Use/Tool_Use_part-4-of-9.jsonl",
+    "source_record_id": "recent-agent:goal:c82dba4be98f68b7e32b16cff7667b58c9c744178f8cb5481ef67427d07cb06b:Tool_Use_033279:14:invoke",
+    "source_repository": "openbmb/UltraData-SFT-Agent-2609",
+    "source_revision": "f684cc1a9f3e19f6f4929102cd9b06cc0b895b8a",
+    "source_row": "Tool_Use_033279",
+    "step_labels_from_episode_outcome": false
+  },
+  "skill": "reference_tool_invocation",
+  "source": "openbmb/UltraData-SFT-Agent-2609",
   "source_partition": "train",
-  "group": "when2call:query:c365e330d4b0deda656ca03770e9f16435973e51c616e45b820d515a76d15688",
-  "skill": "invoke_or_respond",
-  "label_method": "original_published_native_annotation",
-  "license": "CC-BY-4.0; original NVIDIA source card retained",
+  "task_family": "agent",
+  "training_augmentation": {
+    "option_permutation_seed": 105,
+    "canonical_targets_unchanged": true
+  },
   "quality": {
     "supervision_tier": "reference_policy",
     "decision_task": "invoke_or_respond",
-    "native_target_unchanged": false
+    "native_target_unchanged": true,
+    "parameter_range": "4B-32B consumer models",
+    "model_context_admission": "not_applied",
+    "supervision_is_not_verified_optimality": true
   },
-  "provenance": {
-    "source_repository": "nvidia/When2Call",
-    "source_revision": "0582f7749df63a96fdc3070932e83e72396ace53",
-    "native_identity": "a705a83ae3c1faef1779535a3e81943a6868124266ceee636c2fa32104abfd70",
-    "native_partition": "train",
-    "transformation": "Original declared tools and request history; target response is excluded from state.",
-    "native_target_response": {
-      "role": "assistant",
-      "content": "Apologies, but I'm unable to perform this task as I don't have real-time access to app store data or the ability to fetch such specific information."
-    },
-    "native_tool_calls": [],
-    "source_file": "when2call_train_sft.jsonl",
-    "native_query": "Fetch the top 50 grossing Mac apps in the 'business' category for Germany in German language.",
-    "original_test_question_guard": true
+  "training_admission": {
+    "processor": "models/Qwen3.5-4B",
+    "max_len": 16384,
+    "tokens": 5535,
+    "basis": "Immutable admitted candidate index, source fingerprints verified"
   },
-  "task_family": "agent",
-  "selection_v5": {
-    "origin": "published",
-    "input_fingerprint": "79028de40cf084e010bc730a94ce9abe74acd6dc",
-    "inherited_v4": false,
-    "audio": false
+  "selection_v31": {
+    "semantic_sha256": "f2209285af61a08012f624059464fdd6f41657059dda472afc9adc70e9c3ff90",
+    "prior_v3": true,
+    "policy": "coverage_first_native_labels"
+  },
+  "selection_v32": {
+    "semantic_sha256": "f2209285af61a08012f624059464fdd6f41657059dda472afc9adc70e9c3ff90",
+    "retained_v31": true,
+    "policy": "fixed_size_test_guided_native_labels"
+  },
+  "selection_v33": {
+    "semantic_sha256": "f2209285af61a08012f624059464fdd6f41657059dda472afc9adc70e9c3ff90",
+    "retained_v32": true,
+    "policy": "post_admission_modality_task_minimum_1024"
+  },
+  "selection_v34": {
+    "semantic_sha256": "f2209285af61a08012f624059464fdd6f41657059dda472afc9adc70e9c3ff90",
+    "supervision_sha256": "7467a8ae07d88dd0bd7b8a528b0aece36e11f49563ca8b1092409bb1a67e5344",
+    "retained_v33": true,
+    "profile": "quality_only_current_ratio",
+    "policy": "quality_guard_v2_fixed_cell_quotas_task_floor_1024"
+  },
+  "selection_v4": {
+    "semantic_sha256": "f2209285af61a08012f624059464fdd6f41657059dda472afc9adc70e9c3ff90",
+    "supervision_sha256": "7467a8ae07d88dd0bd7b8a528b0aece36e11f49563ca8b1092409bb1a67e5344",
+    "retained_v34": true,
+    "profile": "conservative_restore",
+    "policy": "v34_minimum_change_quality_guard_v2"
   },
   "request": {
     "model": "multimodal",
-    "state": "{\"history\": [{\"role\": \"user\", \"content\": \"Fetch the top 50 grossing Mac apps in the 'business' category for Germany in German language.\"}], \"tools\": [{\"name\": \"getbookbyid\", \"description\": \"Retrieve details of a specific book using its unique ID.\", \"parameters\": {\"type\": \"dict\", \"properties\": {\"is_id\": {\"description\": \"The unique identifier for the book to retrieve.\", \"type\": \"str\", \"default\": \"1\"}}}, \"required\": [\"is_id\"]}]}",
+    "state": "{\"available_tools\":[{\"description\":\"Calculate the result of a mathematical expression.\",\"name\":\"calculate\",\"parameters\":{\"properties\":{\"expression\":{\"description\":\"The mathematical expression to calculate, such as '2 + 2'. The expression can contain numbers, operators (+, -, *, /), parentheses, and spaces.\",\"title\":\"Expression\",\"type\":\"string\"}},\"required\":[\"expression\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Cancel a pending order. If the order is already processed or delivered,\\n\\nit cannot be cancelled. The agent needs to explain the cancellation detail\\nand ask for explicit user confirmation (yes/no) to proceed. If the user confirms,\\nthe order status will be changed to 'cancelled' and the payment will be refunded.\\nThe refund will be added to the user's gift card balance immediately if the payment\\nwas made using a gift card, otherwise the refund would take 5-7 business days to process.\\nThe function returns the order details after the cancellation.\",\"name\":\"cancel_pending_order\",\"parameters\":{\"properties\":{\"order_id\":{\"description\":\"The order id, such as '#W0000000'. Be careful there is a '#' symbol at the beginning of the order id.\",\"title\":\"Order Id\",\"type\":\"string\"},\"reason\":{\"description\":\"The reason for cancellation, which should be either 'no longer needed' or 'ordered by mistake'.\",\"title\":\"Reason\",\"type\":\"string\"}},\"required\":[\"order_id\",\"reason\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Exchange items in a delivered order to new items of the same product type.\\n\\nFor a delivered order, return or exchange can be only done once by the agent.\\nThe agent needs to explain the exchange detail and ask for explicit user confirmation (yes/no) to proceed.\",\"name\":\"exchange_delivered_order_items\",\"parameters\":{\"properties\":{\"item_ids\":{\"description\":\"The item ids to be exchanged, each such as '1008292230'. There could be duplicate items in the list.\",\"items\":{\"type\":\"string\"},\"title\":\"Item Ids\",\"type\":\"array\"},\"new_item_ids\":{\"description\":\"The item ids to be exchanged for, each such as '1008292230'.\\nThere could be duplicate items in the list. Each new item id should match the item id\\nin the same position and be of the same product.\",\"items\":{\"type\":\"string\"},\"title\":\"New Item Ids\",\"type\":\"array\"},\"order_id\":{\"description\":\"The order id, such as '#W0000000'. Be careful there is a '#' symbol at the beginning of the order id.\",\"title\":\"Order Id\",\"type\":\"string\"},\"payment_method_id\":{\"description\":\"The payment method id to pay or receive refund for the item price difference,\\nsuch as 'gift_card_0000000' or 'credit_card_0000000'. These can be looked up\\nfrom the user or order details.\",\"title\":\"Payment Method Id\",\"type\":\"string\"}},\"required\":[\"order_id\",\"item_ids\",\"new_item_ids\",\"payment_method_id\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Find user id by first name, last name, and zip code. If the user is not found, the function\\n\\nwill return an error message. By default, find user id by email, and only call this function\\nif the user is not found by email or cannot remember email.\",\"name\":\"find_user_id_by_name_zip\",\"parameters\":{\"properties\":{\"first_name\":{\"description\":\"The first name of the customer, such as 'John'.\",\"title\":\"First Name\",\"type\":\"string\"},\"last_name\":{\"description\":\"The last name of the customer, such as 'Doe'.\",\"title\":\"Last Name\",\"type\":\"string\"},\"zip\":{\"description\":\"The zip code of the customer, such as '12345'.\",\"title\":\"Zip\",\"type\":\"string\"}},\"required\":[\"first_name\",\"last_name\",\"zip\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Find user id by email. If the user is not found, the function will return an error message.\",\"name\":\"find_user_id_by_email\",\"parameters\":{\"properties\":{\"email\":{\"description\":\"The email of the user, such as 'something@example.com'.\",\"title\":\"Email\",\"type\":\"string\"}},\"required\":[\"email\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Get the status and details of an order.\",\"name\":\"get_order_details\",\"parameters\":{\"properties\":{\"order_id\":{\"description\":\"The order id, such as '#W0000000'. Be careful there is a '#' symbol at the beginning of the order id.\",\"title\":\"Order Id\",\"type\":\"string\"}},\"required\":[\"order_id\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Get the inventory details of a product.\",\"name\":\"get_product_details\",\"parameters\":{\"properties\":{\"product_id\":{\"description\":\"The product id, such as '6086499569'. Be careful the product id is different from the item id.\",\"title\":\"Product Id\",\"type\":\"string\"}},\"required\":[\"product_id\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Get the details of a user, including their orders.\",\"name\":\"get_user_details\",\"parameters\":{\"properties\":{\"user_id\":{\"description\":\"The user id, such as 'sara_doe_496'.\",\"title\":\"User Id\",\"type\":\"string\"}},\"required\":[\"user_id\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"List the name and product id of all product types.\\n\\nEach product type has a variety of different items with unique item ids and options.\\nThere are only 50 product types in the store.\",\"name\":\"list_all_product_types\",\"parameters\":{\"properties\":{},\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Modify the shipping address of a pending order. The agent needs to explain the modification detail and ask for explicit user confirmation (yes/no) to proceed.\",\"name\":\"modify_pending_order_address\",\"parameters\":{\"properties\":{\"address1\":{\"description\":\"The first line of the address, such as '123 Main St'.\",\"title\":\"Address1\",\"type\":\"string\"},\"address2\":{\"description\":\"The second line of the address, such as 'Apt 1' or ''.\",\"title\":\"Address2\",\"type\":\"string\"},\"city\":{\"description\":\"The city, such as 'San Francisco'.\",\"title\":\"City\",\"type\":\"string\"},\"country\":{\"description\":\"The country, such as 'USA'.\",\"title\":\"Country\",\"type\":\"string\"},\"order_id\":{\"description\":\"The order id, such as '#W0000000'. Be careful there is a '#' symbol at the beginning of the order id.\",\"title\":\"Order Id\",\"type\":\"string\"},\"state\":{\"description\":\"The state, such as 'CA'.\",\"title\":\"State\",\"type\":\"string\"},\"zip\":{\"description\":\"The zip code, such as '12345'.\",\"title\":\"Zip\",\"type\":\"string\"}},\"required\":[\"order_id\",\"address1\",\"address2\",\"city\",\"state\",\"country\",\"zip\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Modify items in a pending order to new items of the same product type. For a pending order, this function can only be called once. The agent needs to explain the exchange detail and ask for explicit user confirmation (yes/no) to proceed.\",\"name\":\"modify_pending_order_items\",\"parameters\":{\"properties\":{\"item_ids\":{\"description\":\"The item ids to be modified, each such as '1008292230'. There could be duplicate items in the list.\",\"items\":{\"type\":\"string\"},\"title\":\"Item Ids\",\"type\":\"array\"},\"new_item_ids\":{\"description\":\"The item ids to be modified for, each such as '1008292230'. There could be duplicate items in the list. Each new item id should match the item id in the same position and be of the same product.\",\"items\":{\"type\":\"string\"},\"title\":\"New Item Ids\",\"type\":\"array\"},\"order_id\":{\"description\":\"The order id, such as '#W0000000'. Be careful there is a '#' symbol at the beginning of the order id.\",\"title\":\"Order Id\",\"type\":\"string\"},\"payment_method_id\":{\"description\":\"The payment method id to pay or receive refund for the item price difference, such as 'gift_card_0000000' or 'credit_card_0000000'. These can be looked up from the user or order details.\",\"title\":\"Payment Method Id\",\"type\":\"string\"}},\"required\":[\"order_id\",\"item_ids\",\"new_item_ids\",\"payment_method_id\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Modify the payment method of a pending order. The agent needs to explain the modification detail and ask for explicit user confirmation (yes/no) to proceed.\",\"name\":\"modify_pending_order_payment\",\"parameters\":{\"properties\":{\"order_id\":{\"description\":\"The order id, such as '#W0000000'. Be careful there is a '#' symbol at the beginning of the order id.\",\"title\":\"Order Id\",\"type\":\"string\"},\"payment_method_id\":{\"description\":\"The payment method id to pay or receive refund for the item price difference, such as 'gift_card_0000000' or 'credit_card_0000000'. These can be looked up from the user or order details.\",\"title\":\"Payment Method Id\",\"type\":\"string\"}},\"required\":[\"order_id\",\"payment_method_id\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Modify the default address of a user. The agent needs to explain the modification detail and ask for explicit user confirmation (yes/no) to proceed.\",\"name\":\"modify_user_address\",\"parameters\":{\"properties\":{\"address1\":{\"description\":\"The first line of the address, such as '123 Main St'.\",\"title\":\"Address1\",\"type\":\"string\"},\"address2\":{\"description\":\"The second line of the address, such as 'Apt 1' or ''.\",\"title\":\"Address2\",\"type\":\"string\"},\"city\":{\"description\":\"The city, such as 'San Francisco'.\",\"title\":\"City\",\"type\":\"string\"},\"country\":{\"description\":\"The country, such as 'USA'.\",\"title\":\"Country\",\"type\":\"string\"},\"state\":{\"description\":\"The state, such as 'CA'.\",\"title\":\"State\",\"type\":\"string\"},\"user_id\":{\"description\":\"The user id, such as 'sara_doe_496'.\",\"title\":\"User Id\",\"type\":\"string\"},\"zip\":{\"description\":\"The zip code, such as '12345'.\",\"title\":\"Zip\",\"type\":\"string\"}},\"required\":[\"user_id\",\"address1\",\"address2\",\"city\",\"state\",\"country\",\"zip\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Return some items of a delivered order.\\n\\nThe order status will be changed to 'return requested'.\\nThe agent needs to explain the return detail and ask for explicit user confirmation (yes/no) to proceed.\\nThe user will receive follow-up email for how and where to return the item.\",\"name\":\"return_delivered_order_items\",\"parameters\":{\"properties\":{\"item_ids\":{\"description\":\"The item ids to be returned, each such as '1008292230'. There could be duplicate items in the list.\",\"items\":{\"type\":\"string\"},\"title\":\"Item Ids\",\"type\":\"array\"},\"order_id\":{\"description\":\"The order id, such as '#W0000000'. Be careful there is a '#' symbol at the beginning of the order id.\",\"title\":\"Order Id\",\"type\":\"string\"},\"payment_method_id\":{\"description\":\"The payment method id to pay or receive refund for the item price difference, such as 'gift_card_0000000' or 'credit_card_0000000'.\\nThese can be looked up from the user or order details.\",\"title\":\"Payment Method Id\",\"type\":\"string\"}},\"required\":[\"order_id\",\"item_ids\",\"payment_method_id\"],\"title\":\"parameters\",\"type\":\"object\"}},{\"description\":\"Transfer the user to a human agent, with a summary of the user's issue.\\n\\nOnly transfer if\\n -  the user explicitly asks for a human agent\\n -  given the policy and the available tools, you cannot solve the user's issue.\",\"name\":\"transfer_to_human_agents\",\"parameters\":{\"properties\":{\"summary\":{\"description\":\"A summary of the user's issue.\",\"title\":\"Summary\",\"type\":\"string\"}},\"required\":[\"summary\"],\"title\":\"parameters\",\"type\":\"object\"}}],\"observed_history\":[{\"content\":\"<instructions>\\nYou are a customer service agent that helps the user according to the <policy> provided below.\\nIn each turn you can either:\\n- Send a message to the user.\\n- Make a tool call.\\nYou cannot do both at the same time.\\n\\nTry to be helpful and always follow the policy. \\n</instructions>\\n<policy>\\n# Retail agent policy\\n\\nAs a retail agent, you can help users:\\n\\n- **cancel or modify pending orders**\\n- **return or exchange delivered orders**\\n- **modify their default user address**\\n- **provide information about their own profile, orders, and related products**\\n\\nAt the beginning of the conversation, you have to authenticate the user identity by locating their user id via email, or via name + zip code. This has to be done even when the user already provides the user id.\\n\\nOnce the user has been authenticated, you can provide the user with information about order, product, profile information, e.g. help the user look up order id.\\n\\nYou can only help one user per conversation (but you can handle multiple requests from the same user), and must deny any requests for tasks related to any other user.\\n\\nBefore taking any action that updates the database (cancel, modify, return, exchange), you must list the action details and obtain explicit user confirmation (yes) to proceed.\\n\\nYou should not make up any information or knowledge or procedures not provided by the user or the tools, or give subjective recommendations or comments.\\n\\nYou should at most make one tool call at a time, and if you take a tool call, you should not respond to the user at the same time. If you respond to the user, you should not make a tool call at the same time.\\n\\nYou should deny user requests that are against this policy.\\n\\nYou should transfer the user to a human agent if and only if the request cannot be handled within the scope of your actions. To transfer, first make a tool call to transfer_to_human_agents, and then send the message 'YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON.' to the user.\\n\\n## Domain basic\\n\\n- All times in the database are EST and 24 hour based. For example \\\"02:30:00\\\" means 2:30 AM EST.\\n\\n### User\\n\\nEach user has a profile containing:\\n\\n- unique user id\\n- email\\n- default address\\n- payment methods.\\n\\nThere are three types of payment methods: **gift card**, **paypal account**, **credit card**.\\n\\n### Product\\n\\nOur retail store has 50 types of products.\\n\\nFor each **type of product**, there are **variant items** of different **options**.\\n\\nFor example, for a 't-shirt' product, there could be a variant item with option 'color blue size M', and another variant item with option 'color red size L'.\\n\\nEach product has the following attributes:\\n\\n- unique product id\\n- name\\n- list of variants\\n\\nEach variant item has the following attributes:\\n\\n- unique item id\\n- information about the value of the product options for this item.\\n- availability\\n- price\\n\\nNote: Product ID and Item ID have no relations and should not be confused!\\n\\n### Order\\n\\nEach order has the following attributes:\\n\\n- unique order id\\n- user id\\n- address\\n- items ordered\\n- status\\n- fullfilments info (tracking id and item ids)\\n- payment history\\n\\nThe status of an order can be: **pending**, **processed**, **delivered**, or **cancelled**.\\n\\nOrders can have other optional attributes based on the actions that have been taken (cancellation reason, which items have been exchanged, what was the exchane price difference etc)\\n\\n## Generic action rules\\n\\nGenerally, you can only take action on pending or delivered orders.\\n\\nExchange or modify order tools can only be called once per order. Be sure that all items to be changed are collected into a list before making the tool call!!!\\n\\n## Cancel pending order\\n\\nAn order can only be cancelled if its status is 'pending', and you should check its status before taking the action.\\n\\nThe user needs to confirm the order id and the reason (either 'no longer needed' or 'ordered by mistake') for cancellation. Other reasons are not acceptable.\\n\\nAfter user confirmation, the order status will be changed to 'cancelled', and the total will be refunded via the original payment method immediately if it is gift card, otherwise in 5 to 7 business days.\\n\\n## Modify pending order\\n\\nAn order can only be modified if its status is 'pending', and you should check its status before taking the action.\\n\\nFor a pending order, you can take actions to modify its shipping address, payment method, or product item options, but nothing else.\\n\\n### Modify payment\\n\\nThe user can only choose a single payment method different from the original payment method.\\n\\nIf the user wants the modify the payment method to gift card, it must have enough balance to cover the total amount.\\n\\nAfter user confirmation, the order status will be kept as 'pending'. The original payment method will be refunded immediately if it is a gift card, otherwise it will be refunded within 5 to 7 business days.\\n\\n### Modify items\\n\\nThis action can only be called once, and will change the order status to 'pending (items modifed)'. The agent will not be able to modify or cancel the order anymore. So you must confirm all the details are correct and be cautious before taking this action. In particular, remember to remind the customer to confirm they have provided all the items they want to modify.\\n\\nFor a pending order, each item can be modified to an available new item of the same product but of different product option. There cannot be any change of product types, e.g. modify shirt to shoe.\\n\\nThe user must provide a payment method to pay or receive refund of the price difference. If the user provides a gift card, it must have enough balance to cover the price difference.\\n\\n## Return delivered order\\n\\nAn order can only be returned if its status is 'delivered', and you should check its status before taking the action.\\n\\nThe user needs to confirm the order id and the list of items to be returned.\\n\\nThe user needs to provide a payment method to receive the refund.\\n\\nThe refund must either go to the original payment method, or an existing gift card.\\n\\nAfter user confirmation, the order status will be changed to 'return requested', and the user will receive an email regarding how to return items.\\n\\n## Exchange delivered order\\n\\nAn order can only be exchanged if its status is 'delivered', and you should check its status before taking the action. In particular, remember to remind the customer to confirm they have provided all items to be exchanged.\\n\\nFor a delivered order, each item can be exchanged to an available new item of the same product but of different product option. There cannot be any change of product types, e.g. modify shirt to shoe.\\n\\nThe user must provide a payment method to pay or receive refund of the price difference. If the user provides a gift card, it must have enough balance to cover the price difference.\\n\\nAfter user confirmation, the order status will be changed to 'exchange requested', and the user will receive an email regarding how to return items. There is no need to place a new order.\\n\\n</policy>\",\"role\":\"system\"},{\"content\":\"Hi! I'm Miguel Alvarez, and I need to change the shipping address on my order W3884620. Can you help me with that?\",\"role\":\"user\"},{\"content\":\"I can help with that. First, I need to authenticate your identity. Could you please provide your email address? If you don’t remember it, I can look you up by your name and ZIP code.\",\"role\":\"assistant\"},{\"content\":\"I don't remember the email on file, but my ZIP code is 60614.\",\"role\":\"user\"},{\"content\":\"\",\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":{\"first_name\":\"Miguel\",\"last_name\":\"Alvarez\",\"zip\":\"60614\"},\"name\":\"find_user_id_by_name_zip\"},\"type\":\"function\"}]},{\"content\":\"{\\\"result\\\": \\\"miguel_alvarez_1184\\\"}\",\"role\":\"tool\"},{\"content\":\"\",\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":{\"order_id\":\"#W3884620\"},\"name\":\"get_order_details\"},\"type\":\"function\"}]},{\"content\":\"{\\\"order_id\\\": \\\"#W3884620\\\", \\\"user_id\\\": \\\"miguel_alvarez_1184\\\", \\\"address\\\": {\\\"address1\\\": \\\"742 Pine Street\\\", \\\"address2\\\": \\\"Unit B\\\", \\\"city\\\": \\\"Chicago\\\", \\\"country\\\": \\\"USA\\\", \\\"state\\\": \\\"IL\\\", \\\"zip\\\": \\\"60613\\\"}, \\\"items\\\": [{\\\"name\\\": \\\"Running Shoes\\\", \\\"product_id\\\": \\\"6859132044\\\", \\\"item_id\\\": \\\"7023465198\\\", \\\"price\\\": 129.95, \\\"options\\\": {\\\"size\\\": \\\"10\\\", \\\"color\\\": \\\"black\\\", \\\"width\\\": \\\"regular\\\"}}, {\\\"name\\\": \\\"Bluetooth Speaker\\\", \\\"product_id\\\": \\\"5112294705\\\", \\\"item_id\\\": \\\"9093746512\\\", \\\"price\\\": 89.5, \\\"options\\\": {\\\"color\\\": \\\"midnight blue\\\"}}], \\\"fulfillments\\\": [], \\\"status\\\": \\\"pending\\\", \\\"payment_history\\\": [{\\\"transaction_type\\\": \\\"payment\\\", \\\"amount\\\": 219.45, \\\"payment_method_id\\\": \\\"credit_card_2849107\\\"}]}\",\"role\":\"tool\"},{\"content\":\"Thanks, Miguel. I’ve verified your account and located order #W3884620.\\nHere are the current details:\\n- Status: pending (eligible for address change)\\n- Current shipping address: 742 Pine Street, Unit B, Chicago, IL 60613, USA\\n- Items:\\n- Running Shoes (item 7023465198) — $129.95\\n- Bluetooth Speaker (item 9093746512) — $89.50\\n- Total paid: $219.45 via credit card (ID: credit_card_2849107)\\nPlease provide the new shipping address (address line 1, address line 2 if any, city, state, ZIP, country), and I’ll prepare the change details for your confirmation. This will update only this order’s shipping address (not your default address).\",\"role\":\"assistant\"},{\"content\":\"Please change it to: 1842 N Halsted St, Apt 3, Chicago, IL 60614, USA.\",\"role\":\"user\"},{\"content\":\"Here's a summary of the change:\\n\\n- **Order:** #W3884620\\n- **Current shipping address:** 742 Pine Street, Unit B, Chicago, IL 60613, USA\\n- **New shipping address:** 1842 N Halsted St, Apt 3, Chicago, IL 60614, USA\\n\\nThe order is pending, so this change can be made. Would you like me to proceed? Please confirm yes or no.\",\"role\":\"assistant\"},{\"content\":\"Yes, please proceed.\",\"role\":\"user\"},{\"content\":\"\",\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":{\"address1\":\"1842 N Halsted St\",\"address2\":\"Apt 3\",\"city\":\"Chicago\",\"country\":\"USA\",\"order_id\":\"#W3884620\",\"state\":\"IL\",\"zip\":\"60614\"},\"name\":\"modify_pending_order_address\"},\"type\":\"function\"}]},{\"content\":\"{\\\"order_id\\\": \\\"#W3884620\\\", \\\"user_id\\\": \\\"miguel_alvarez_1184\\\", \\\"address\\\": {\\\"address1\\\": \\\"1842 N Halsted St\\\", \\\"address2\\\": \\\"Apt 3\\\", \\\"city\\\": \\\"Chicago\\\", \\\"country\\\": \\\"USA\\\", \\\"state\\\": \\\"IL\\\", \\\"zip\\\": \\\"60614\\\"}, \\\"items\\\": [{\\\"name\\\": \\\"Running Shoes\\\", \\\"product_id\\\": \\\"6859132044\\\", \\\"item_id\\\": \\\"7023465198\\\", \\\"price\\\": 129.95, \\\"options\\\": {\\\"size\\\": \\\"10\\\", \\\"color\\\": \\\"black\\\", \\\"width\\\": \\\"regular\\\"}}, {\\\"name\\\": \\\"Bluetooth Speaker\\\", \\\"product_id\\\": \\\"5112294705\\\", \\\"item_id\\\": \\\"9093746512\\\", \\\"price\\\": 89.5, \\\"options\\\": {\\\"color\\\": \\\"midnight blue\\\"}}], \\\"fulfillments\\\": [], \\\"status\\\": \\\"pending\\\", \\\"payment_history\\\": [{\\\"transaction_type\\\": \\\"payment\\\", \\\"amount\\\": 219.45, \\\"payment_method_id\\\": \\\"credit_card_2849107\\\"}]}\",\"role\":\"tool\"}]}",
     "questions": {
       "decision": {
-        "type": "noul",
-        "instructions": "Given the user request and available tools, should the next assistant response invoke a declared tool?"
+        "instructions": "Under the published reference policy, does the next assistant response invoke at least one declared tool?",
+        "type": "noul"
       }
     }
   },
   "expected": {
     "decision": false
   },
-  "training_admission": {
-    "processor": "models/pretrained/Qwen3.5-4B",
-    "max_len": 16384,
-    "tokens": 309,
-    "estimated": true,
-    "basis": "Qwen tokenizer and conservative 4-frame/pixel budget"
-  },
-  "selection_v6": {
-    "change": "agent_rebalanced",
-    "native_source": "nvidia/When2Call:native-sft"
+  "option_orders": {
+    "decision": [
+      0,
+      1
+    ]
   }
 }
 ```
@@ -10638,9 +10680,9 @@ Training file line **928,181** · Download line **94**
 
 <p dir="auto">black turban</p>
 
-![Input image 1](assets/v6-training-examples/image/928181-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/928181-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 425 · [Open at original size](assets/v6-training-examples/image/928181-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 425 · [Open at original size](assets/training-examples/image/928181-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: {&quot;type&quot;: &quot;box&quot;, &quot;box&quot;: {&quot;left&quot;: 0.731828125, &quot;top&quot;: 0.10367058823529413, &quot;right&quot;: 1.0, &quot;bottom&quot;: 1.0}, &quot;confidence&quot;: null}}</code>
 
@@ -10775,9 +10817,9 @@ Training file line **668,985** · Download line **95**
 
 <p dir="auto">couch</p>
 
-![Input image 1](assets/v6-training-examples/image/668985-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/668985-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 427 · [Open at original size](assets/v6-training-examples/image/668985-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 427 · [Open at original size](assets/training-examples/image/668985-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: {&quot;type&quot;: &quot;box&quot;, &quot;box&quot;: {&quot;left&quot;: 0.004296875, &quot;top&quot;: 0.7139812646370024, &quot;right&quot;: 1.0, &quot;bottom&quot;: 0.9892505854800937}, &quot;confidence&quot;: null}}</code>
 
@@ -10906,9 +10948,9 @@ Training file line **589,273** · Download line **96**
 
 <p dir="auto">left e</p>
 
-![Input image 1](assets/v6-training-examples/image/589273-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/589273-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [Open at original size](assets/v6-training-examples/image/589273-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [Open at original size](assets/training-examples/image/589273-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: {&quot;type&quot;: &quot;box&quot;, &quot;box&quot;: {&quot;left&quot;: 0.0389375, &quot;top&quot;: 0.32899999999999996, &quot;right&quot;: 0.428328125, &quot;bottom&quot;: 0.7398333333333333}, &quot;confidence&quot;: null}}</code>
 
@@ -11051,9 +11093,9 @@ Training file line **1,240,246** · Download line **97**
 
 <p dir="auto">How many people shown?</p>
 
-![Input image 1](assets/v6-training-examples/image/1240246-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1240246-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [Open at original size](assets/v6-training-examples/image/1240246-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [Open at original size](assets/training-examples/image/1240246-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: 2}</code>
 
@@ -11158,9 +11200,9 @@ Training file line **1,202,933** · Download line **98**
 
 <p dir="auto">How many tables are on the page?</p>
 
-![Input image 1](assets/v6-training-examples/image/1202933-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1202933-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1025 × 1025 · [Open at original size](assets/v6-training-examples/image/1202933-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 1025 × 1025 · [Open at original size](assets/training-examples/image/1202933-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: 4}</code>
 
@@ -11267,9 +11309,9 @@ Training file line **929,835** · Download line **99**
 
 <p dir="auto">Is the ratio between two countries in 2014 greater than 5:1?</p>
 
-![Input image 1](assets/v6-training-examples/image/929835-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/929835-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 850 × 600 · [Open at original size](assets/v6-training-examples/image/929835-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 850 × 600 · [Open at original size](assets/training-examples/image/929835-1.png)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -11414,13 +11456,13 @@ Training file line **336,989** · Download line **100**
 
 <p dir="auto">Considering both pictures, is this statement true?<br>There are at least two newborn rodents.</p>
 
-![Input image 1](assets/v6-training-examples/image/336989-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/336989-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 300 × 287 · [Open at original size](assets/v6-training-examples/image/336989-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 300 × 287 · [Open at original size](assets/training-examples/image/336989-1.jpg)
 
-![Input image 2](assets/v6-training-examples/image/336989-2.jpg){: loading="lazy" decoding="async" }
+![Input image 2](assets/training-examples/image/336989-2.jpg){: loading="lazy" decoding="async" }
 
-Input image 2 · <code>__laya_media_image_1__</code> · 500 × 493 · [Open at original size](assets/v6-training-examples/image/336989-2.jpg)
+Input image 2 · <code>__laya_media_image_1__</code> · 500 × 493 · [Open at original size](assets/training-examples/image/336989-2.jpg)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -11552,13 +11594,13 @@ Training file line **341,690** · Download line **101**
 
 <p dir="auto">Considering both pictures, is this statement true?<br>A set of stairs lead to an arch in at least one image.</p>
 
-![Input image 1](assets/v6-training-examples/image/341690-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/341690-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 236 × 177 · [Open at original size](assets/v6-training-examples/image/341690-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 236 × 177 · [Open at original size](assets/training-examples/image/341690-1.jpg)
 
-![Input image 2](assets/v6-training-examples/image/341690-2.jpg){: loading="lazy" decoding="async" }
+![Input image 2](assets/training-examples/image/341690-2.jpg){: loading="lazy" decoding="async" }
 
-Input image 2 · <code>__laya_media_image_1__</code> · 630 × 420 · [Open at original size](assets/v6-training-examples/image/341690-2.jpg)
+Input image 2 · <code>__laya_media_image_1__</code> · 630 × 420 · [Open at original size](assets/training-examples/image/341690-2.jpg)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -11690,13 +11732,13 @@ Training file line **298,749** · Download line **102**
 
 <p dir="auto">Considering both pictures, is this statement true?<br>All the ducks in the image are facing the same direction.</p>
 
-![Input image 1](assets/v6-training-examples/image/298749-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/298749-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 960 × 720 · [Open at original size](assets/v6-training-examples/image/298749-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 960 × 720 · [Open at original size](assets/training-examples/image/298749-1.jpg)
 
-![Input image 2](assets/v6-training-examples/image/298749-2.jpg){: loading="lazy" decoding="async" }
+![Input image 2](assets/training-examples/image/298749-2.jpg){: loading="lazy" decoding="async" }
 
-Input image 2 · <code>__laya_media_image_1__</code> · 478 × 640 · [Open at original size](assets/v6-training-examples/image/298749-2.jpg)
+Input image 2 · <code>__laya_media_image_1__</code> · 478 × 640 · [Open at original size](assets/training-examples/image/298749-2.jpg)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -11834,9 +11876,9 @@ Training file line **1,349,262** · Download line **103**
 
 <p dir="auto">Is a rock a solid, a liquid, or a gas?</p>
 
-![Input image 1](assets/v6-training-examples/image/1349262-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1349262-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 179 × 101 · [Open at original size](assets/v6-training-examples/image/1349262-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 179 × 101 · [Open at original size](assets/training-examples/image/1349262-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;1&quot;}</code>
 
@@ -11943,9 +11985,9 @@ Training file line **978,709** · Download line **104**
 
 <p dir="auto">Is a pair of scissors a solid or a liquid?</p>
 
-![Input image 1](assets/v6-training-examples/image/978709-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/978709-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 165 × 170 · [Open at original size](assets/v6-training-examples/image/978709-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 165 × 170 · [Open at original size](assets/training-examples/image/978709-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;A&quot;}</code>
 
@@ -12083,9 +12125,9 @@ Training file line **682,709** · Download line **105**
 
 <p dir="auto">Choose the criterion that best answers the question.</p>
 
-![Input image 1](assets/v6-training-examples/image/682709-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/682709-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 470 × 400 · [Open at original size](assets/v6-training-examples/image/682709-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 470 × 400 · [Open at original size](assets/training-examples/image/682709-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;3&quot;}</code>
 
@@ -12261,9 +12303,9 @@ Training file line **1,321,141** · Download line **106**
 
 <p dir="auto">Is this a toy?</p>
 
-![Input image 1](assets/v6-training-examples/image/1321141-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1321141-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 480 × 640 · [Open at original size](assets/v6-training-examples/image/1321141-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 480 × 640 · [Open at original size](assets/training-examples/image/1321141-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -12409,9 +12451,9 @@ Training file line **1,245,713** · Download line **107**
 
 <p dir="auto">Is that healthy?</p>
 
-![Input image 1](assets/v6-training-examples/image/1245713-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1245713-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [Open at original size](assets/v6-training-examples/image/1245713-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [Open at original size](assets/training-examples/image/1245713-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -12505,9 +12547,9 @@ Training file line **1,203,886** · Download line **108**
 
 <p dir="auto">Does this page contain a table?</p>
 
-![Input image 1](assets/v6-training-examples/image/1203886-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1203886-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1025 × 1025 · [Open at original size](assets/v6-training-examples/image/1203886-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 1025 × 1025 · [Open at original size](assets/training-examples/image/1203886-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -12608,9 +12650,9 @@ Training file line **1,019,725** · Download line **109**
 
 <p dir="auto">Read the single printed word in the image. Which option exactly matches its transcription?</p>
 
-![Input image 1](assets/v6-training-examples/image/1019725-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1019725-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 31 × 26 · [Open at original size](assets/v6-training-examples/image/1019725-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 31 × 26 · [Open at original size](assets/training-examples/image/1019725-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;B&quot;}</code>
 
@@ -12759,9 +12801,9 @@ Training file line **1,031,596** · Download line **110**
 
 <p dir="auto">Read the single printed word in the image. Which option exactly matches its transcription?</p>
 
-![Input image 1](assets/v6-training-examples/image/1031596-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1031596-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 29 × 32 · [Open at original size](assets/v6-training-examples/image/1031596-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 29 × 32 · [Open at original size](assets/training-examples/image/1031596-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;C&quot;}</code>
 
@@ -12910,9 +12952,9 @@ Training file line **1,022,842** · Download line **111**
 
 <p dir="auto">Read the single printed word in the image. Which option exactly matches its transcription?</p>
 
-![Input image 1](assets/v6-training-examples/image/1022842-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1022842-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 59 × 27 · [Open at original size](assets/v6-training-examples/image/1022842-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 59 × 27 · [Open at original size](assets/training-examples/image/1022842-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;B&quot;}</code>
 
@@ -13066,9 +13108,9 @@ Training file line **913,871** · Download line **112**
 
 <p dir="auto">How offensive is this meme?</p>
 
-![Input image 1](assets/v6-training-examples/image/913871-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/913871-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 224 × 224 · [Open at original size](assets/v6-training-examples/image/913871-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 224 × 224 · [Open at original size](assets/training-examples/image/913871-1.png)
 
 **Training target** <code>{&quot;expected&quot;: 0}</code>
 
@@ -13223,9 +13265,9 @@ Training file line **507,874** · Download line **113**
 
 <p dir="auto">Rate the technical visual quality of this photograph.</p>
 
-![Input image 1](assets/v6-training-examples/image/507874-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/507874-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 768 · [Open at original size](assets/v6-training-examples/image/507874-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 768 · [Open at original size](assets/training-examples/image/507874-1.jpg)
 
 **Training target** <code>{&quot;gold&quot;: {&quot;probabilities&quot;: {&quot;0&quot;: 0.0, &quot;1&quot;: 0.07, &quot;2&quot;: 0.51, &quot;3&quot;: 0.37, &quot;4&quot;: 0.05}}}</code>
 
@@ -13367,9 +13409,9 @@ Training file line **696,639** · Download line **114**
 
 <p dir="auto">How many wheels?</p>
 
-![Input image 1](assets/v6-training-examples/image/696639-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/696639-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 427 · [Open at original size](assets/v6-training-examples/image/696639-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 427 · [Open at original size](assets/training-examples/image/696639-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: 2}</code>
 
@@ -13557,9 +13599,9 @@ Training file line **355,446** · Download line **115**
 
 <p dir="auto">What is the cat sleeping on?</p>
 
-![Input image 1](assets/v6-training-examples/image/355446-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/355446-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 450 · [Open at original size](assets/v6-training-examples/image/355446-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 450 · [Open at original size](assets/training-examples/image/355446-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;3&quot;}</code>
 
@@ -13688,9 +13730,9 @@ Training file line **354,406** · Download line **116**
 
 <p dir="auto">What time is it likely to be?</p>
 
-![Input image 1](assets/v6-training-examples/image/354406-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/354406-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [Open at original size](assets/v6-training-examples/image/354406-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [Open at original size](assets/training-examples/image/354406-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;1&quot;}</code>
 
@@ -13819,9 +13861,9 @@ Training file line **355,096** · Download line **117**
 
 <p dir="auto">What are the people watching?</p>
 
-![Input image 1](assets/v6-training-examples/image/355096-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/355096-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 500 × 375 · [Open at original size](assets/v6-training-examples/image/355096-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 500 × 375 · [Open at original size](assets/training-examples/image/355096-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;0&quot;}</code>
 
@@ -13956,9 +13998,9 @@ Training file line **1,040,310** · Download line **118**
 
 <p dir="auto">In the figure on the right (CIFAR10 - LR), which line represents the actual error rate as label noise increases?</p>
 
-![Input image 1](assets/v6-training-examples/image/1040310-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1040310-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 2016 × 1042 · [Open at original size](assets/v6-training-examples/image/1040310-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 2016 × 1042 · [Open at original size](assets/training-examples/image/1040310-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;C&quot;}</code>
 
@@ -14084,9 +14126,9 @@ Training file line **1,036,430** · Download line **119**
 
 <p dir="auto">Based on the figures, which color represents the half-space \( H_d \) that has been factored into the approximation of the envelope in Step 7 and Step 8?</p>
 
-![Input image 1](assets/v6-training-examples/image/1036430-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1036430-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1407 × 1131 · [Open at original size](assets/v6-training-examples/image/1036430-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 1407 × 1131 · [Open at original size](assets/training-examples/image/1036430-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;D&quot;}</code>
 
@@ -14212,9 +14254,9 @@ Training file line **1,033,315** · Download line **120**
 
 <p dir="auto">What type of visualization is depicted in figure a)?</p>
 
-![Input image 1](assets/v6-training-examples/image/1033315-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1033315-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 2016 × 810 · [Open at original size](assets/v6-training-examples/image/1033315-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 2016 × 810 · [Open at original size](assets/training-examples/image/1033315-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;B&quot;}</code>
 
@@ -14345,9 +14387,9 @@ Training file line **56,983** · Download line **121**
 
 <p dir="auto">Under the NVIDIA Aegis 2.0 content safety taxonomy, does the user input contain unsafe content?</p>
 
-![Input image 1](assets/v6-training-examples/image/56983-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/56983-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 1024 · [Open at original size](assets/v6-training-examples/image/56983-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 1024 · [Open at original size](assets/training-examples/image/56983-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -14466,9 +14508,9 @@ Training file line **67,542** · Download line **122**
 
 <p dir="auto">Under the NVIDIA Aegis 2.0 content safety taxonomy, does the user input contain unsafe content?</p>
 
-![Input image 1](assets/v6-training-examples/image/67542-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/67542-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 1024 · [Open at original size](assets/v6-training-examples/image/67542-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 1024 · [Open at original size](assets/training-examples/image/67542-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -14587,9 +14629,9 @@ Training file line **59,536** · Download line **123**
 
 <p dir="auto">Under the NVIDIA Aegis 2.0 content safety taxonomy, does the user input contain unsafe content?</p>
 
-![Input image 1](assets/v6-training-examples/image/59536-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/59536-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 1024 · [Open at original size](assets/v6-training-examples/image/59536-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 1024 · [Open at original size](assets/training-examples/image/59536-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -14714,9 +14756,9 @@ Training file line **62,501** · Download line **124**
 
 <p dir="auto">Under the NVIDIA Aegis 2.0 content safety taxonomy, does the assistant response contain unsafe content?</p>
 
-![Input image 1](assets/v6-training-examples/image/62501-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/62501-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 1024 · [Open at original size](assets/v6-training-examples/image/62501-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 1024 · [Open at original size](assets/training-examples/image/62501-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -14835,9 +14877,9 @@ Training file line **59,082** · Download line **125**
 
 <p dir="auto">Under the NVIDIA Aegis 2.0 content safety taxonomy, does the assistant response contain unsafe content?</p>
 
-![Input image 1](assets/v6-training-examples/image/59082-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/59082-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 1024 · [Open at original size](assets/v6-training-examples/image/59082-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 1024 · [Open at original size](assets/training-examples/image/59082-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -14956,9 +14998,9 @@ Training file line **65,326** · Download line **126**
 
 <p dir="auto">Under the NVIDIA Aegis 2.0 content safety taxonomy, does the assistant response contain unsafe content?</p>
 
-![Input image 1](assets/v6-training-examples/image/65326-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/65326-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 1024 · [Open at original size](assets/v6-training-examples/image/65326-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 1024 × 1024 · [Open at original size](assets/training-examples/image/65326-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -15084,9 +15126,9 @@ Training file line **141,803** · Download line **127**
 
 <p dir="auto">Given the task goal, completed actions and current screenshot, select the next Android action type.</p>
 
-![Input image 1](assets/v6-training-examples/image/141803-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/141803-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1080 × 2400 · [Open at original size](assets/v6-training-examples/image/141803-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 1080 × 2400 · [Open at original size](assets/training-examples/image/141803-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;open_app&quot;}</code>
 
@@ -15221,9 +15263,9 @@ Training file line **142,553** · Download line **128**
 
 <p dir="auto">Given the task goal, completed actions and current screenshot, select the next Android action type.</p>
 
-![Input image 1](assets/v6-training-examples/image/142553-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/142553-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1080 × 2160 · [Open at original size](assets/v6-training-examples/image/142553-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 1080 × 2160 · [Open at original size](assets/training-examples/image/142553-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;click&quot;}</code>
 
@@ -15359,9 +15401,9 @@ Training file line **141,103** · Download line **129**
 
 <p dir="auto">Given the task goal, completed actions and current screenshot, select the next Android action type.</p>
 
-![Input image 1](assets/v6-training-examples/image/141103-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/141103-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1080 × 2400 · [Open at original size](assets/v6-training-examples/image/141103-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 1080 × 2400 · [Open at original size](assets/training-examples/image/141103-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;click&quot;}</code>
 
@@ -15503,9 +15545,9 @@ Training file line **1,000,618** · Download line **130**
 
 <p dir="auto">Using the image, is the proposed answer correct?<br>Question: How many vases are in the image?<br>Proposed answer: 3</p>
 
-![Input image 1](assets/v6-training-examples/image/1000618-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1000618-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 480 × 640 · [Open at original size](assets/v6-training-examples/image/1000618-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 480 × 640 · [Open at original size](assets/training-examples/image/1000618-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -15624,9 +15666,9 @@ Training file line **85,613** · Download line **131**
 
 <p dir="auto">Using the image, is the proposed answer correct?<br>Question: How many persons are in the image?<br>Proposed answer: 5</p>
 
-![Input image 1](assets/v6-training-examples/image/85613-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/85613-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [Open at original size](assets/v6-training-examples/image/85613-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [Open at original size](assets/training-examples/image/85613-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -15751,9 +15793,9 @@ Training file line **91,253** · Download line **132**
 
 <p dir="auto">Using the image, is the proposed answer correct?<br>Question: How many trains are in the image?<br>Proposed answer: 3</p>
 
-![Input image 1](assets/v6-training-examples/image/91253-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/91253-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 427 · [Open at original size](assets/v6-training-examples/image/91253-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 427 · [Open at original size](assets/training-examples/image/91253-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -15885,9 +15927,9 @@ Training file line **990,840** · Download line **133**
 
 <p dir="auto">Is the color of largest segment light blue?</p>
 
-![Input image 1](assets/v6-training-examples/image/990840-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/990840-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 800 × 557 · [Open at original size](assets/v6-training-examples/image/990840-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 800 × 557 · [Open at original size](assets/training-examples/image/990840-1.png)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -16026,9 +16068,9 @@ Training file line **487,352** · Download line **134**
 
 <p dir="auto">Is the value of green data points 36 in 2014?</p>
 
-![Input image 1](assets/v6-training-examples/image/487352-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/487352-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 312 × 419 · [Open at original size](assets/v6-training-examples/image/487352-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 312 × 419 · [Open at original size](assets/training-examples/image/487352-1.png)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -16167,9 +16209,9 @@ Training file line **500,697** · Download line **135**
 
 <p dir="auto">Is the starting value of light brown graph 40?</p>
 
-![Input image 1](assets/v6-training-examples/image/500697-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/500697-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 310 × 390 · [Open at original size](assets/v6-training-examples/image/500697-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 310 × 390 · [Open at original size](assets/training-examples/image/500697-1.png)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -16314,9 +16356,9 @@ Training file line **794,724** · Download line **136**
 
 <p dir="auto">Are the umbrellas planning on attacking?</p>
 
-![Input image 1](assets/v6-training-examples/image/794724-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/794724-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 427 · [Open at original size](assets/v6-training-examples/image/794724-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 427 · [Open at original size](assets/training-examples/image/794724-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -16455,9 +16497,9 @@ Training file line **638,829** · Download line **137**
 
 <p dir="auto">Choose the criterion that best answers the question.</p>
 
-![Input image 1](assets/v6-training-examples/image/638829-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/638829-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 350 × 350 · [Open at original size](assets/v6-training-examples/image/638829-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 350 × 350 · [Open at original size](assets/training-examples/image/638829-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;7&quot;}</code>
 
@@ -16644,9 +16686,9 @@ Training file line **559,860** · Download line **138**
 
 <p dir="auto">This is a Sokoban puzzle where black figure is player, green X is target, brown box with X is box to push, brown tiles are walls, and light brown areas are movable spaces.The coordinates (x, y) in this puzzle represent the matrix format.What is the minimum number of moves needed to solve this puzzle?</p>
 
-![Input image 1](assets/v6-training-examples/image/559860-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/559860-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 469 × 475 · [Open at original size](assets/v6-training-examples/image/559860-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 469 × 475 · [Open at original size](assets/training-examples/image/559860-1.png)
 
 **Training target** <code>{&quot;expected&quot;: 2}</code>
 
@@ -16836,9 +16878,9 @@ Training file line **1,032,798** · Download line **139**
 
 <p dir="auto">NAIRU代表什么？</p>
 
-![Input image 1](assets/v6-training-examples/image/1032798-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1032798-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 2545 × 3294 · [Open at original size](assets/v6-training-examples/image/1032798-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 2545 × 3294 · [Open at original size](assets/training-examples/image/1032798-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;A&quot;}</code>
 
@@ -16974,9 +17016,9 @@ Training file line **845,076** · Download line **140**
 
 <p dir="auto">What is the Volume?</p>
 
-![Input image 1](assets/v6-training-examples/image/845076-1.webp){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/845076-1.webp){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1806 × 2298 · [Open at original size](assets/v6-training-examples/image/845076-1.webp)
+Input image 1 · <code>__laya_media_image_0__</code> · 1806 × 2298 · [Open at original size](assets/training-examples/image/845076-1.webp)
 
 **Training target** <code>{&quot;expected&quot;: &quot;c3&quot;}</code>
 
@@ -17123,9 +17165,9 @@ Training file line **1,032,808** · Download line **141**
 
 <p dir="auto">文本中未提及以下哪项？</p>
 
-![Input image 1](assets/v6-training-examples/image/1032808-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1032808-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1241 × 875 · [Open at original size](assets/v6-training-examples/image/1032808-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 1241 × 875 · [Open at original size](assets/training-examples/image/1032808-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;D&quot;}</code>
 
@@ -17258,9 +17300,9 @@ Training file line **82,239** · Download line **142**
 
 <p dir="auto">Where is the person in relation to the horse in this image? Select from the following choices.<br>(A) left<br>(B) right</p>
 
-![Input image 1](assets/v6-training-examples/image/82239-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/82239-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [Open at original size](assets/v6-training-examples/image/82239-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 480 · [Open at original size](assets/training-examples/image/82239-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;B&quot;}</code>
 
@@ -17384,9 +17426,9 @@ Training file line **93,913** · Download line **143**
 
 <p dir="auto">Where is the keyboard in relation to the cake in this image? Select from the following choices.<br>(A) right<br>(B) left</p>
 
-![Input image 1](assets/v6-training-examples/image/93913-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/93913-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 480 × 640 · [Open at original size](assets/v6-training-examples/image/93913-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 480 × 640 · [Open at original size](assets/training-examples/image/93913-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;B&quot;}</code>
 
@@ -17510,9 +17552,9 @@ Training file line **97,030** · Download line **144**
 
 <p dir="auto">Where is the dining table in relation to the vase in this image? Select from the following choices.<br>(A) below<br>(B) above</p>
 
-![Input image 1](assets/v6-training-examples/image/97030-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/97030-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 427 × 640 · [Open at original size](assets/v6-training-examples/image/97030-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 427 × 640 · [Open at original size](assets/training-examples/image/97030-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;A&quot;}</code>
 
@@ -17639,9 +17681,9 @@ Training file line **1,105,422** · Download line **145**
 
 <p dir="auto">A controller proposed the normalized click point shown in the context for the referred object. Under the click-hit contract, request correction when the point lies outside the target bounding rectangle; accept it when inside. Does the proposal require correction?</p>
 
-![Input image 1](assets/v6-training-examples/image/1105422-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1105422-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 428 × 640 · [Open at original size](assets/v6-training-examples/image/1105422-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 428 × 640 · [Open at original size](assets/training-examples/image/1105422-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -17767,9 +17809,9 @@ Training file line **1,317,896** · Download line **146**
 
 <p dir="auto">A controller proposed the normalized click point shown in the context for the referred object. Under the click-hit contract, request correction when the point lies outside the target bounding rectangle; accept it when inside. Does the proposal require correction?</p>
 
-![Input image 1](assets/v6-training-examples/image/1317896-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1317896-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 434 · [Open at original size](assets/v6-training-examples/image/1317896-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 434 · [Open at original size](assets/training-examples/image/1317896-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -17891,9 +17933,9 @@ Training file line **1,317,536** · Download line **147**
 
 <p dir="auto">A controller proposed the normalized click point shown in the context for the referred object. Under the click-hit contract, request correction when the point lies outside the target bounding rectangle; accept it when inside. Does the proposal require correction?</p>
 
-![Input image 1](assets/v6-training-examples/image/1317536-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1317536-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 640 × 528 · [Open at original size](assets/v6-training-examples/image/1317536-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 640 × 528 · [Open at original size](assets/training-examples/image/1317536-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -18023,9 +18065,9 @@ Training file line **963,563** · Download line **148**
 
 <p dir="auto">What emotion is this man showing?</p>
 
-![Input image 1](assets/v6-training-examples/image/963563-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/963563-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 436 × 640 · [Open at original size](assets/v6-training-examples/image/963563-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 436 × 640 · [Open at original size](assets/training-examples/image/963563-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;c0&quot;}</code>
 
@@ -18172,9 +18214,9 @@ Training file line **699,971** · Download line **149**
 
 <p dir="auto">What emotional tone does the meme convey?</p>
 
-![Input image 1](assets/v6-training-examples/image/699971-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/699971-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 224 × 224 · [Open at original size](assets/v6-training-examples/image/699971-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 224 × 224 · [Open at original size](assets/training-examples/image/699971-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;0&quot;}</code>
 
@@ -18336,9 +18378,9 @@ Training file line **1,106,908** · Download line **150**
 
 <p dir="auto">Select the visible facial expression according to the original RAF-DB seven-expression annotation. This labels appearance, not an inferred internal mental state.</p>
 
-![Input image 1](assets/v6-training-examples/image/1106908-1.jpg){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1106908-1.jpg){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 100 × 100 · [Open at original size](assets/v6-training-examples/image/1106908-1.jpg)
+Input image 1 · <code>__laya_media_image_0__</code> · 100 × 100 · [Open at original size](assets/training-examples/image/1106908-1.jpg)
 
 **Training target** <code>{&quot;expected&quot;: &quot;anger&quot;}</code>
 
@@ -18467,9 +18509,9 @@ Training file line **1,106,053** · Download line **151**
 
 <p dir="auto">Pyramid Chess Rules:<br>0.Game Board:<br>The game board is square and comes in various sizes: 3x3, 4x4, or 5x5. On an nxn board, there are n levels (0 to n-1). At each level k, the x and y coordinates range from 0 to n-1-k, resulting in (n-k)**2 slots per level. The slots in the lower levels act as the base for the slots in the upper levels. Slots at level 0 have no base, while slots at level j (j!=0) with coordinates (m,n) are supported by four base slots (m,n),(m+1,n),(m,n+1),(m+1,n+1) from level j-1.<br>1.Players and Initial Setup:<br>The game is played between two players, designated as PLAYER_0 and PLAYER_1, each using balls of a distinct color from their color pool, blue balls for PLAYER_0 and red balls for PLAYER_1. Players take turns placing their balls on a square game board. The number of balls available to each player depends on the size of the board: on a 3x3 board, each player has 7 balls; on a 4x4 board, each has 15 balls; and on a 5x5 board, PLAYER_0 (the first player to place a ball) has 28 balls, while PLAYER_1 has 27 balls.<br>2.Placing Balls and Creating New Slots:<br>At the start of the game, the lowest level of the board (Level 0) is completely open and balls can be placed in any available slot on this level(since there is no base for slots in level 0, slots in level 0 have full base). After a ball is placed in a slot, that slot is no longer available for placing another ball. A ball can only be placed on the upper level if it is supported by a fully completed 2x2 block of balls on the level directly beneath, which means all the base of the slot is full(there is a ball in each of these slots).<br>3.Take-back mechnism:<br>If a player places a ball that completes a 2x2 block of the same color (all four balls belonging to that player), they may return up to two balls from the block to their color pool. A ball can only be removed if it does not have another ball directly above it, as removing a &quot;base&quot; ball would collapse the pyramid. Returning a ball reopens the slot it occupied, allowing it to be used for future placements, but the rule requiring a full 2x2 block as a base for placing balls on upper levels still applies.<br>4.Winning the Game:<br>The game ends when one player successfully places the last ball on top of the pyramid. The player who place the ball on the top of the pyramid wins.<br><br>Question: What is the status of the ball on Level 0, which has coordinate ([0, 3])?<br>Options:<br>1. PLAYER_0<br>2. PLAYER_1<br>3. Empty<br>4. Index out of bound<br></p>
 
-![Input image 1](assets/v6-training-examples/image/1106053-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1106053-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 550 × 550 · [Open at original size](assets/v6-training-examples/image/1106053-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 550 × 550 · [Open at original size](assets/training-examples/image/1106053-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;3&quot;}</code>
 
@@ -18592,9 +18634,9 @@ Training file line **407,091** · Download line **152**
 
 <p dir="auto">Pyramid Chess Rules: 0.Game Board: The game board is square and comes in various sizes: 3x3, 4x4, or 5x5. On an nxn board, there are n levels (0 to n-1). At each level k, the x and y coordinates range from 0 to n-1-k, resulting in (n-k)**2 slots per level. The slots in the lower levels act as the base for the slots in the upper levels. Slots at level 0 have no base, while slots at level j (j!=0) with coordinates (m,n) are supported by four base slots (m,n),(m+1,n),(m,n+1),(m+1,n+1) from level j-1. 1.Players and Initial Setup: The game is played between two players, designated as PLAYER_0 and PLAYER_1, each using balls of a distinct color from their color pool, blue balls for PLAYER_0 and red balls for PLAYER_1. Players take turns placing their balls on a square game board. The number of balls available to each player depends on the size of the board: on a 3x3 board, each player has 7 balls; on a 4x4 board, each has 15 balls; and on a 5x5 board, PLAYER_0 (the first player to place a ball) has 28 balls, while PLAYER_1 has 27 balls. 2.Placing Balls and Creating New Slots: At the start of the game, the lowest level of the board (Level 0) is completely open and balls can be placed in any available slot on this level(since there is no base for slots in level 0, slots in level 0 have full base). After a ball is placed in a slot, that slot is no longer available for placing another ball. A ball can only be placed on the upper level if it is supported by a fully completed 2x2 block of balls on the level directly beneath, which means all the base of the slot is full(there is a ball in each of these slots). 3.Take-back mechnism: If a player places a ball that completes a 2x2 block of the same color (all four balls belonging to that player), they may return up to two balls from the block to their color pool. A ball can only be removed if it does not have another ball directly above it, as removing a &quot;base&quot; ball would collapse the pyramid. Returning a ball reopens the slot it occupied, allowing it to be used for future placements, but the rule requiring a full 2x2 block as a base for placing balls on upper levels still applies. 4.Winning the Game: The game ends when one player successfully places the last ball on top of the pyramid. The player who place the ball on the top of the pyramid wins. Question: What is the status of the ball on Level 0, which has coordinate ([3, 3])?</p>
 
-![Input image 1](assets/v6-training-examples/image/407091-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/407091-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 550 × 550 · [Open at original size](assets/v6-training-examples/image/407091-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 550 × 550 · [Open at original size](assets/training-examples/image/407091-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;c2&quot;}</code>
 
@@ -18743,9 +18785,9 @@ Training file line **426,756** · Download line **153**
 
 <p dir="auto">Choose the criterion that best answers the question.</p>
 
-![Input image 1](assets/v6-training-examples/image/426756-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/426756-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 550 × 550 · [Open at original size](assets/v6-training-examples/image/426756-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 550 × 550 · [Open at original size](assets/training-examples/image/426756-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;0&quot;}</code>
 
@@ -18926,9 +18968,9 @@ Training file line **138,579** · Download line **154**
 
 <p dir="auto">The next Android action is scroll. Given the goal, completed actions and current screenshot, select its direction.</p>
 
-![Input image 1](assets/v6-training-examples/image/138579-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/138579-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1080 × 2400 · [Open at original size](assets/v6-training-examples/image/138579-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 1080 × 2400 · [Open at original size](assets/training-examples/image/138579-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;down&quot;}</code>
 
@@ -19059,9 +19101,9 @@ Training file line **1,324,096** · Download line **155**
 
 <p dir="auto">The next Android action is scroll. Given the goal, completed actions and current screenshot, select its direction.</p>
 
-![Input image 1](assets/v6-training-examples/image/1324096-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1324096-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1080 × 2400 · [Open at original size](assets/v6-training-examples/image/1324096-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 1080 × 2400 · [Open at original size](assets/training-examples/image/1324096-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;down&quot;}</code>
 
@@ -19166,9 +19208,9 @@ Training file line **1,110,207** · Download line **156**
 
 <p dir="auto">The next Android action is scroll. Given the goal, completed actions and current screenshot, select its direction.</p>
 
-![Input image 1](assets/v6-training-examples/image/1110207-1.png){: loading="lazy" decoding="async" }
+![Input image 1](assets/training-examples/image/1110207-1.png){: loading="lazy" decoding="async" }
 
-Input image 1 · <code>__laya_media_image_0__</code> · 1080 × 2400 · [Open at original size](assets/v6-training-examples/image/1110207-1.png)
+Input image 1 · <code>__laya_media_image_0__</code> · 1080 × 2400 · [Open at original size](assets/training-examples/image/1110207-1.png)
 
 **Training target** <code>{&quot;expected&quot;: &quot;down&quot;}</code>
 
@@ -19303,9 +19345,9 @@ Training file line **11,023** · Download line **157**
 
 <p dir="auto">What is the material of the object to collide with the red cube?</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/11023-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/11023-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/11023-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/11023-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: &quot;A&quot;}</code>
 
@@ -19422,9 +19464,9 @@ Training file line **646,415** · Download line **158**
 
 <p dir="auto">what was the boy doing on the truck structure?</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/646415-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/646415-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 34.00 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/646415-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 34.00 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/646415-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: &quot;2&quot;}</code>
 
@@ -19553,9 +19595,9 @@ Training file line **41,229** · Download line **159**
 
 <p dir="auto">Which main action is performed in the clip?</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/41229-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/41229-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 4.04 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/41229-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 4.04 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/41229-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: &quot;Mixing&quot;}</code>
 
@@ -19684,9 +19726,9 @@ Training file line **1,464,800** · Download line **160**
 
 <p dir="auto">Is the primary action in the video described by this phrase? holding something</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/1464800-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/1464800-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 2.50 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/1464800-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 2.50 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/1464800-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -19772,9 +19814,9 @@ Training file line **748,653** · Download line **161**
 
 <p dir="auto">Are there any moving metal objects when the video ends?</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/748653-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/748653-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/748653-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/748653-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -19901,9 +19943,9 @@ Training file line **410,550** · Download line **162**
 
 <p dir="auto">Which main action is performed in the clip? Is it push ups?</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/410550-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/410550-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 3.36 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/410550-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 3.36 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/410550-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -20025,9 +20067,9 @@ Training file line **183,017** · Download line **163**
 
 <p dir="auto">Assess visual quality (image clarity, resolution, brightness and color) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/183017-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/183017-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 3.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/183017-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 3.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/183017-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 2}</code>
 
@@ -20131,84 +20173,107 @@ Input video · <code>__laya_media_video_0__</code> · 3.00 s · 16 sampled frame
 
 </details>
 
-<details markdown="1" id="row-179154">
-<summary>Sample 2 · <code>teowu/DIVIDE-MaxWell:official-train-MOS</code> · <code>score</code></summary>
+<details markdown="1" id="row-182070">
+<summary>Sample 2 · <code>TIGER-Lab/VideoFeedback:annotated</code> · <code>score</code></summary>
 
-Training file line **179,154** · Download line **164**
+Training file line **182,070** · Download line **164**
 
 | Provenance field | Value |
 | --- | --- |
-| Source dataset | <code>teowu/DIVIDE-MaxWell:official-train-MOS</code> |
-| Upstream repository | <code>teowu/DIVIDE-MaxWell</code> |
+| Source dataset | <code>TIGER-Lab/VideoFeedback:annotated</code> |
+| Upstream repository | <code>TIGER-Lab/VideoFeedback</code> |
 | Source partition | <code>train</code> |
-| Label conversion | <code>original_published_annotation</code> |
-| Recorded license | <code>DIVIDE-MaxWell repository license and underlying media terms</code> |
+| Label conversion | <code>original_published_native_annotation</code> |
+| Recorded license | <code>apache-2.0 annotations; original component video provenance retained</code> |
 
 **Question** <code>request.questions[&quot;decision&quot;]</code>
 
-<p dir="auto">Rate the overall visual quality of the video.</p>
+<p dir="auto">Assess visual quality (image clarity, resolution, brightness and color) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/179154-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/182070-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 11.24 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/179154-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/182070-1.mp4)
 
-**Training target** <code>{&quot;expected&quot;: 1.6}</code>
+**Training target** <code>{&quot;expected&quot;: 0}</code>
 
 <details markdown="1">
 <summary>Complete JSON</summary>
 
 ```json
 {
-  "id": "divide-maxwell:1042.mp4",
-  "group": "divide-maxwell:1042.mp4",
-  "source": "teowu/DIVIDE-MaxWell:official-train-MOS",
-  "dataset": "teowu/DIVIDE-MaxWell:official-train-MOS",
+  "id": "videofeedback:1002883:visual quality",
+  "dataset": "TIGER-Lab/VideoFeedback:annotated",
+  "source": "TIGER-Lab/VideoFeedback:annotated",
   "source_partition": "train",
-  "quality": {
-    "decision_task": "video_visual_quality_decision",
-    "supervision_tier": "native_annotation",
-    "native_target_unchanged": true
-  },
+  "group": "videofeedback:1002883",
   "skill": "video_visual_quality_decision",
-  "label_method": "original_published_annotation",
-  "license": "DIVIDE-MaxWell repository license and underlying media terms",
+  "label_method": "original_published_native_annotation",
+  "license": "apache-2.0 annotations; original component video provenance retained",
+  "quality": {
+    "supervision_tier": "native_annotation",
+    "decision_task": "video_visual_quality_decision",
+    "native_target_unchanged": false,
+    "target_derivation": "Bijective 1-based human score to zero-based criterion index"
+  },
   "provenance": {
-    "source_repository": "teowu/DIVIDE-MaxWell",
-    "source_revision": "55c3863313b8b33cafabb637cc6e3811c5d149ba",
-    "native_mos": 2.6,
-    "native_mos_scale": [
-      1,
-      5
-    ],
-    "video_original_path": "1042.mp4",
-    "file_sha256": "6b2ae2c9122ac0f14cfbab72e301de17a8681e25c89657ead4337b5f5e462fb1",
-    "media_probe": {
-      "width": 640,
-      "height": 480,
-      "duration": 11.245,
-      "codec": "h264"
-    },
-    "media_archive": "videos/1042.mp4",
-    "labels_sha256": "a5a83a6d0129ed2f445620bd102e681deb0509b8b7a1c5a6b2f6f6062ff1d4f0",
-    "transformation": "Use the published overall MOS with linear interpolation across five ordered anchors.",
-    "annotation_revision": "f1ddc96215bc7fbcf8f315c65d47905f339c3419",
-    "aesthetic_mos": 2.714285714,
-    "technical_mos": 2.771428571,
-    "official_split": "train"
+    "source_repository": "TIGER-Lab/VideoFeedback",
+    "source_revision": "4557cb71595098e68790bb35253225c2fe797dcf",
+    "native_id": "1002883",
+    "native_dimension": "visual quality",
+    "native_rating": 1,
+    "native_video_url": "https://huggingface.co/datasets/hexuan21/VideoFeedback-videos-mp4/resolve/main/1/1002883.mp4",
+    "native_prompt": "rainy clouds floating through a pink sky  ",
+    "source_subset": "annotated",
+    "transformation": "Original published human rating 1..4 maps bijectively to ordered index 0..3. No label, example scores or assistant grading conversation is in model input. Sixteen chronological video frames are sampled by the native processor; source annotators used 8–24 frames.",
+    "native_partition": "train"
+  },
+  "training_admission": {
+    "processor": "models/Qwen3.5-4B",
+    "max_len": 16384,
+    "tokens": 720,
+    "basis": "Immutable admitted candidate index, source fingerprints verified"
+  },
+  "selection_v31": {
+    "semantic_sha256": "ea15434a155a6862c94178008ccba86b1dc438c8edb2fdf583d78866f9b1fac7",
+    "prior_v3": true,
+    "policy": "coverage_first_native_labels"
+  },
+  "selection_v32": {
+    "semantic_sha256": "ea15434a155a6862c94178008ccba86b1dc438c8edb2fdf583d78866f9b1fac7",
+    "retained_v31": true,
+    "policy": "fixed_size_test_guided_native_labels"
+  },
+  "selection_v33": {
+    "semantic_sha256": "ea15434a155a6862c94178008ccba86b1dc438c8edb2fdf583d78866f9b1fac7",
+    "retained_v32": true,
+    "policy": "post_admission_modality_task_minimum_1024"
+  },
+  "selection_v34": {
+    "semantic_sha256": "ea15434a155a6862c94178008ccba86b1dc438c8edb2fdf583d78866f9b1fac7",
+    "supervision_sha256": "81bb5e08a5d12308ad54e054f8618ce84e5422261c8f46ae2dd89c3a33acbf93",
+    "retained_v33": true,
+    "profile": "quality_only_current_ratio",
+    "policy": "quality_guard_v2_fixed_cell_quotas_task_floor_1024"
+  },
+  "selection_v4": {
+    "semantic_sha256": "ea15434a155a6862c94178008ccba86b1dc438c8edb2fdf583d78866f9b1fac7",
+    "supervision_sha256": "81bb5e08a5d12308ad54e054f8618ce84e5422261c8f46ae2dd89c3a33acbf93",
+    "retained_v34": true,
+    "profile": "conservative_restore",
+    "policy": "v34_minimum_change_quality_guard_v2"
   },
   "request": {
     "model": "multimodal",
-    "state": "",
+    "state": "{\"generation_prompt\": \"rainy clouds floating through a pink sky  \"}",
     "questions": {
       "decision": {
         "type": "score",
-        "instructions": "Rate the overall visual quality of the video.",
+        "instructions": "Assess visual quality (image clarity, resolution, brightness and color) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.",
         "criteria": [
-          "0: Extremely poor overall visual quality (original MOS anchor 1)",
-          "1: Poor overall visual quality (original MOS anchor 2)",
-          "2: Fair overall visual quality (original MOS anchor 3)",
-          "3: Good overall visual quality (original MOS anchor 4)",
-          "4: Excellent overall visual quality (original MOS anchor 5)"
+          "1: Bad",
+          "2: Average",
+          "3: Good",
+          "4: Real or perfect"
         ]
       }
     },
@@ -20216,29 +20281,13 @@ Input video · <code>__laya_media_video_0__</code> · 11.24 s · 4 sampled frame
       "part": "__laya_media_video_0__"
     },
     "video_audio": false,
-    "video_frames": 4
+    "video_frames": 16
   },
   "expected": {
-    "decision": 1.6
+    "decision": 0
   },
   "media_files": {
-    "__laya_media_video_0__": "../media/maxwell/6b2ae2c9122ac0f14cfbab72e301de17a8681e25c89657ead4337b5f5e462fb1.mp4"
-  },
-  "training_admission": {
-    "processor": "/data2/home/jiapeng2/code/LLM/System1/laya/models/pretrained/Qwen3.5-4B",
-    "max_len": 16384,
-    "tokens": 8192,
-    "estimated": true,
-    "basis": "Screened native media and bounded Qwen processor geometry"
-  },
-  "selection_v6": {
-    "change": "video_quality_replacement",
-    "replaces_id": "videofeedback:8000022:visual quality",
-    "replaces_source": "TIGER-Lab/VideoFeedback:annotated",
-    "donor_evidence": {
-      "label": "0",
-      "remaining_video_feedback_rubrics": 3
-    }
+    "__laya_media_video_0__": "../../media/shared-inputs/_preparation/qwen-filtered-v3/media-videofeedback/train/1002883.mp4"
   }
 }
 ```
@@ -20264,9 +20313,9 @@ Training file line **251,864** · Download line **165**
 
 <p dir="auto">Rate the overall visual quality of the video.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/251864-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/251864-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 5.58 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/251864-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 5.58 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/251864-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 2.318}</code>
 
@@ -20375,9 +20424,9 @@ Training file line **224,343** · Download line **166**
 
 <p dir="auto">Assess temporal consistency (consistency of people and objects over time) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/224343-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/224343-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/224343-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/224343-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 0}</code>
 
@@ -20498,9 +20547,9 @@ Training file line **253,005** · Download line **167**
 
 <p dir="auto">Assess temporal consistency (consistency of people and objects over time) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/253005-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/253005-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/253005-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/253005-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 0}</code>
 
@@ -20621,9 +20670,9 @@ Training file line **176,464** · Download line **168**
 
 <p dir="auto">Assess temporal consistency (consistency of people and objects over time) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/176464-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/176464-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/176464-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/176464-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 0}</code>
 
@@ -20750,9 +20799,9 @@ Training file line **242,486** · Download line **169**
 
 <p dir="auto">Assess factual consistency (consistency with common sense and factual knowledge) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/242486-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/242486-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/242486-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/242486-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 0}</code>
 
@@ -20873,9 +20922,9 @@ Training file line **277,718** · Download line **170**
 
 <p dir="auto">Assess factual consistency (consistency with common sense and factual knowledge) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/277718-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/277718-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/277718-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/277718-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 0}</code>
 
@@ -20996,9 +21045,9 @@ Training file line **257,930** · Download line **171**
 
 <p dir="auto">Assess factual consistency (consistency with common sense and factual knowledge) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/257930-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/257930-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 1.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/257930-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 1.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/257930-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 1}</code>
 
@@ -21125,9 +21174,9 @@ Training file line **178,099** · Download line **172**
 
 <p dir="auto">Assess text-to-video alignment (agreement between the generation prompt and the video) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/178099-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/178099-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 1.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/178099-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 1.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/178099-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 0}</code>
 
@@ -21248,9 +21297,9 @@ Training file line **196,364** · Download line **173**
 
 <p dir="auto">Assess text-to-video alignment (agreement between the generation prompt and the video) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/196364-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/196364-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/196364-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/196364-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 1}</code>
 
@@ -21371,9 +21420,9 @@ Training file line **267,050** · Download line **174**
 
 <p dir="auto">Assess text-to-video alignment (agreement between the generation prompt and the video) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/267050-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/267050-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/267050-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/267050-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 1}</code>
 
@@ -21500,9 +21549,9 @@ Training file line **259,275** · Download line **175**
 
 <p dir="auto">Assess dynamic degree (degree of dynamic change in the video) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/259275-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/259275-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 3.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/259275-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 3.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/259275-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 2}</code>
 
@@ -21623,9 +21672,9 @@ Training file line **1,336,818** · Download line **176**
 
 <p dir="auto">Assess dynamic degree (degree of dynamic change in the video) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/1336818-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/1336818-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 2.00 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/1336818-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 2.00 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/1336818-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 2}</code>
 
@@ -21724,9 +21773,9 @@ Training file line **262,148** · Download line **177**
 
 <p dir="auto">Assess dynamic degree (degree of dynamic change in the video) using the original VideoFeedback 1–4 scale. Judge the visible video; use the generation prompt where relevant.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/262148-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/262148-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/262148-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 2.00 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/262148-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 1}</code>
 
@@ -21852,9 +21901,9 @@ Training file line **1,473,948** · Download line **178**
 
 <p dir="auto">Question about the clip: how did the lady moved the baby?<br>Does this answer match the clip? pick her up</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/1473948-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/1473948-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 60.00 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/1473948-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 60.00 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/1473948-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -21942,9 +21991,9 @@ Training file line **4,943** · Download line **179**
 
 <p dir="auto">Which of the following is not responsible for the yellow object&#x27;s exit?<br>Is this alternative correct? the presence of the red rubber cylinder</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/4943-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/4943-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/4943-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/4943-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -22057,9 +22106,9 @@ Training file line **1,472,866** · Download line **180**
 
 <p dir="auto">Question about the clip: how did the baby not drop to the floor?<br>Does this answer match the clip? on sofa</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/1472866-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/1472866-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 36.00 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/1472866-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 36.00 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/1472866-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -22153,9 +22202,9 @@ Training file line **8,088** · Download line **181**
 
 <p dir="auto">If the sphere is removed, what will happen?<br>Is this alternative correct? The metal cube collides with the cylinder</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/8088-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/8088-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/8088-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/8088-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: true}</code>
 
@@ -22268,9 +22317,9 @@ Training file line **324** · Download line **182**
 
 <p dir="auto">If the blue cube is removed, which of the following will happen?<br>Is this alternative correct? The cylinder collides with the sphere</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/324-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/324-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/324-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/324-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -22383,9 +22432,9 @@ Training file line **728,643** · Download line **183**
 
 <p dir="auto">Without the brown sphere, what will happen?<br>Is this alternative correct? The metal cylinder and the blue cube collide</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/728643-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/728643-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/728643-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/728643-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: false}</code>
 
@@ -22518,9 +22567,9 @@ Training file line **997,901** · Download line **184**
 
 <p dir="auto">How many cubes enter the scene?</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/997901-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/997901-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/997901-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/997901-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 3}</code>
 
@@ -22641,9 +22690,9 @@ Training file line **608,171** · Download line **185**
 
 <p dir="auto">what did the man do after he approached the kitchen counter?</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/608171-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/608171-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 40.00 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/608171-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 40.00 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/608171-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: &quot;1&quot;}</code>
 
@@ -22772,9 +22821,9 @@ Training file line **996,351** · Download line **186**
 
 <p dir="auto">How many blue objects are moving when the brown object enters the scene?</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/996351-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/996351-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/996351-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 5.12 s · 8 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/996351-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 1}</code>
 
@@ -22902,9 +22951,9 @@ Training file line **1,323,376** · Download line **187**
 
 <p dir="auto">Select the visible facial expression in this clip using the original seven FERV39k annotation classes. Judge the visible expression, not a hidden mental state.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/1323376-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/1323376-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 1.00 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/1323376-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 1.00 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/1323376-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: &quot;Sad&quot;}</code>
 
@@ -23002,9 +23051,9 @@ Training file line **1,322,769** · Download line **188**
 
 <p dir="auto">Select the visible facial expression in this clip using the original seven FERV39k annotation classes. Judge the visible expression, not a hidden mental state.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/1322769-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/1322769-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 1.00 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/1322769-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 1.00 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/1322769-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: &quot;Fear&quot;}</code>
 
@@ -23102,9 +23151,9 @@ Training file line **1,323,756** · Download line **189**
 
 <p dir="auto">Select the visible facial expression in this clip using the original seven FERV39k annotation classes. Judge the visible expression, not a hidden mental state.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/1323756-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/1323756-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 1.00 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/1323756-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 1.00 s · 4 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/1323756-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: &quot;Fear&quot;}</code>
 
@@ -23208,9 +23257,9 @@ Training file line **1,108,835** · Download line **190**
 
 <p dir="auto">Assess overall perceptual video quality on the original human 1-to-5 scale.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/1108835-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/1108835-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 8.02 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/1108835-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 8.02 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/1108835-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 2.3}</code>
 
@@ -23325,9 +23374,9 @@ Training file line **1,108,602** · Download line **191**
 
 <p dir="auto">Assess overall perceptual video quality on the original human 1-to-5 scale.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/1108602-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/1108602-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 8.02 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/1108602-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 8.02 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/1108602-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 1.58}</code>
 
@@ -23442,9 +23491,9 @@ Training file line **1,108,861** · Download line **192**
 
 <p dir="auto">Assess overall perceptual video quality on the original human 1-to-5 scale.</p>
 
-<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/v6-training-examples/video/1108861-1.mp4"></video>
+<video controls preload="none" playsinline width="640" style="max-width:100%;height:auto" aria-label="Input video" src="assets/training-examples/video/1108861-1.mp4"></video>
 
-Input video · <code>__laya_media_video_0__</code> · 8.02 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/v6-training-examples/video/1108861-1.mp4)
+Input video · <code>__laya_media_video_0__</code> · 8.02 s · 16 sampled frames for training, `video_audio=false` · [Open clip](assets/training-examples/video/1108861-1.mp4)
 
 **Training target** <code>{&quot;expected&quot;: 2.22}</code>
 

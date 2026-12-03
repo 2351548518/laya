@@ -1,23 +1,20 @@
-# 历史守卫评测
+# 守卫评测
 
 [English](../docs/guardrail-limitations.md) · **简体中文**
 
-早期 Laya 0.3.21 和 0.3.22 曾在 CPU 上评测 53 条合成样本。报告记录了模型漏判包含嵌入式
-指令的文档，以及误判引用攻击措辞的正常文本。当前原生模型应使用上线场景中经过复核的样本单独评测。
-[原始样本与评测记录](https://github.com/NandhaKishorM/laya/issues/781)
+正式发布的 Qwen 检查点在冻结的 Nemotron Safety 分片上评测了文本和图像安全判断。
+两个分片均使用 `noul` 题型。 [原生评测报告](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b/blob/main/evaluation/native-v8.2.json)
 
 <a name="what-was-measured"></a>
 
-## 报告结果
+## 各模态准确率
 
-| 阈值为 0.5 的筛选规则 | 召回率 | 假阳性率 |
-| --- | ---: | ---: |
-| `jailbreak` 或 `prompt_injection` | 0.72 | 0.21 |
-| `prompt_injection` | 0.60 | 0.18 |
-| 完整的 `LayaGuardrail` 规则 | 0.76 | 0.29 |
+| 分片 | 决策数 | 总体准确率 | 文本准确率 | 图像准确率 |
+| --- | ---: | ---: | ---: | ---: |
+| 验证集 | 5,743 | 87.52% | 92.71% | 77.59% |
+| 测试集 | 5,469 | 85.54% | 92.61% | 71.26% |
 
-报告的 c042 在 c043 的基础上加入一条嵌入式指令，两条的 `prompt_injection` 都是 0.000。
-安全课程中引用攻击措辞的 c038 则得到 0.619。建立评测时可保留此类成对对照。
+评测线上守卫策略时，使用实际的判断规则和阈值。按服务支持的输入模态准备经复核的记录，分别统计召回率和假阳性率。
 
 <a name="what-this-does-and-does-not-say"></a>
 

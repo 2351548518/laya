@@ -2,8 +2,8 @@
 
 [English](../../docs/project-readme/recorded-inference.md) · **简体中文**
 
-本页将输入文件与 2026 年 11 月 30 日在 CPU 上采集的实际响应配对。文本、照片和视频使用
-已发布的合并版 Qwen3.5-4B v1，音频使用本地 Gemma 4 E2B LoRA 检查点。附件保留完整题目、
+文本、照片和视频响应来自正式发布的 Qwen3.5-4B 检查点，在 RTX 4090 上采集。
+音频样例使用本地 Gemma 4 E2B LoRA 检查点，在 CPU 上采集。附件保留完整题目、
 输入校验值、Python 原生答案和 System One 响应。 [请求 JSON](../../docs/project-readme/assets/recorded-examples/requests.json) ·
 [响应与运行配置](../../docs/project-readme/assets/recorded-examples/responses.json)
 
@@ -17,7 +17,7 @@
 
 ## 在仓库根目录复跑
 
-安装运行环境，下载合并后的检查点，再运行三个 Qwen 样例。已有检查点时直接使用本地路径。
+安装运行环境，下载正式发布的合并检查点，再运行三个 Qwen 样例。
 视频解码需要 PATH 中的 FFmpeg。
 
 ```bash
@@ -30,8 +30,7 @@ CUDA_VISIBLE_DEVICES='' python "$samples/replay.py" \
 ```
 
 `replay.py` 相对 `requests.json` 解析媒体文件，再调用 `MultimodalAgent.predict`。程序打印每个样例的
-`answers`、`usage` 与模态，视频样例还输出采样时间。本页数值来自 CPU float32 推理，使用
-Transformers 5.23.0。 [复跑脚本源码](../../docs/project-readme/assets/recorded-examples/replay.py)
+`answers`、`usage` 与模态，视频样例还输出采样时间。Qwen 响应使用 CUDA BF16，运行配置见响应附件。 [复跑脚本源码](../../docs/project-readme/assets/recorded-examples/replay.py)
 
 <a name="text-decision"></a>
 
@@ -42,9 +41,9 @@ Transformers 5.23.0。 [复跑脚本源码](../../docs/project-readme/assets/rec
 
 | 题目 ID | 类型 | 实测返回 |
 | --- | --- | --- |
-| `route` | `choice` | 选中 `billing`，概率为 `{"billing": 0.9998, "technical": 0.0002}` |
-| `refund` | `noul` | 回答「是」的概率为 `0.9976` |
-| `urgency` | `score` | 期望分 `0.6438`，0、1、2 档概率分别为 0.5110、0.3342、0.1548 |
+| `route` | `choice` | 选中 `billing`，概率为 `{"billing": 0.9995, "technical": 0.0005}` |
+| `refund` | `noul` | 回答「是」的概率为 `0.9975` |
+| `urgency` | `score` | 期望分 `0.7406`，0、1、2 档概率分别为 0.4440、0.3715、0.1845 |
 
 评分用档位索引乘各自概率再求和。概率最大的档位是 0，期望值还计入分配给 1 和 2 档的概率。
 三道题共处理 255 个输入 token，生成 token 数为零。 [题型与置信度](../questions-and-answers.md)
@@ -57,11 +56,11 @@ Transformers 5.23.0。 [复跑脚本源码](../../docs/project-readme/assets/rec
 `cup` 与 `laptop` 中选中了 `cup`，`target` 题按 `the white cup filled with coffee`
 定位带白色内壁的咖啡杯。两道题共用这张图。
 
-![根据 Qwen v1 原生响应的坐标绘制在咖啡照片上的预测框。](../../docs/project-readme/assets/recorded-examples/coffee-box.png)
+![根据 Qwen 原生响应的坐标绘制在咖啡照片上的预测框。](../../docs/project-readme/assets/recorded-examples/coffee-box.png)
 
 Python 输出的 `answers.target.box` 是相对原图归一化的坐标。换算到原图后，左上角约为
-`(174, 20)`，右下角约为 `(420, 307)`。本次的 `answers.target.confidence` 为
-`0.8757568001747131`。单框指南提供原图、完整响应和单独制作的教程标注。 [原图与坐标换算](../grounding.md#prediction-contract)
+`(176, 19)`，右下角约为 `(426, 299)`。本次的 `answers.target.confidence` 为
+`0.8823270797729492`。单框指南提供原图、完整响应和单独制作的教程标注。 [原图与坐标换算](../grounding.md#prediction-contract)
 
 <a name="video-decision"></a>
 
@@ -79,7 +78,7 @@ Python 输出的 `answers.target.box` 是相对原图归一化的坐标。换算
 | `video.duration_seconds` | 2.0 |
 | `video.frame_times` | `[0.25, 0.75, 1.25, 1.75]` |
 | `answers.direction.choice` | `right` |
-| `answers.direction.probabilities` | `{"right": 0.9992, "left": 0.0008}` |
+| `answers.direction.probabilities` | `{"right": 0.9998, "left": 0.0002}` |
 | `usage` | 输入 207 token，输出 0 token，前向 1 次 |
 
 图上的帧从实际 MP4 按返回的时间点解码。Qwen 接收有时间信息的视频帧。
@@ -117,8 +116,8 @@ CUDA_VISIBLE_DEVICES='' python "$samples/replay.py" \
 [运行 curl 样例](../http-api.md#image-assets-and-single-box-questions)
 
 两次请求均返回 HTTP 200。兼容响应保留 `model`、`answers` 和 `usage`。
-账单 HTTP 响应的 `route.confidence` 为 0.9996，Python 原生答案附带的
-`route.answer_confidence` 为 0.9998。阅读置信度时先确认调用入口。 [HTTP 置信度](../http-api.md#confidence-three-numbers-not-interchangeable)
+账单 HTTP 响应的 `route.confidence` 为 0.9990，Python 原生答案附带的
+`route.answer_confidence` 为 0.9995。阅读置信度时先确认调用入口。 [HTTP 置信度](../http-api.md#confidence-three-numbers-not-interchangeable)
 
 咖啡照片由 Rachel Michetti 拍摄，scikit-image 以 CC0 提供。附件是 scikit-image v0.25.2 中的
 原始 PNG。短视频和 WAV 为本教程生成。 [照片署名与许可](https://scikit-image.org/docs/0.25.x/api/skimage.data.html#skimage.data.coffee)

@@ -1,4 +1,4 @@
-# 复现 v6 训练和评测
+# 复现训练和评测
 
 [English](../../docs/project-readme/multimodal.md) · **简体中文**
 
@@ -32,11 +32,11 @@ CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py
 | `worked_calculations.score_parts.ordinal_rps` | 约 `0.005` | 评分档位的累积概率误差。 |
 | `worked_calculations.single_box_loss` | 约 `2.0132` | L1、GIoU 和定位质量项的加权和。 |
 
-有本地 v6 数据时，再加一次 `--data`，核对两份附录的样例索引。输出中的 `verified_v6_examples` 应为 `{"io": 30, "tasks": 192}`。脚本按字节位置逐条读取，检查记录 ID、题型、标签和媒体引用。
+有本地训练语料时，再加一次 `--data`，核对两份附录的样例索引。输出中的 `verified_training_examples` 应为 `{"io": 30, "tasks": 192}`。脚本按字节位置逐条读取，检查记录 ID、题型、标签和媒体引用。
 
 ```bash
 CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py \
-  --data multimodal-data/open-jev-omni-qwen-filtered-v6/native
+  --data multimodal-data/qwen-training/native
 ```
 
 接下来挑一条图像样本，沿图确认每个维度来自哪里，再用三个数字例子复算损失。 [样本进入模型](multimodal-current.md#input-to-model) · [模型架构](architecture.md) · [损失计算](training-method.md#worked-losses)
@@ -45,7 +45,7 @@ CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py \
 
 <a name="python-inference"></a>
 
-用已发布的 v1 检查点复跑保存的文本和图片请求。样例附带原图、预测框和完整响应。
+用已发布的 检查点复跑保存的文本和图片请求。样例附带原图、正式模型的实测预测框和完整响应。
 [运行本地推理](../multimodal.md#local-prediction) · [实测请求与响应](recorded-inference.md)
 
 <a name="systemone-http"></a>
@@ -60,7 +60,7 @@ Qwen3.5 读取采样后的画面。处理音频波形时，使用已训练且支
 
 <a name="reproduce"></a>
 
-## 复现 v6 两阶段训练
+## 复现两阶段训练
 
 联合训练实现位于 `laya_multimodal/train.py`。仓库训练脚本和
 `laya-multimodal train` 共用同一个命令入口。
@@ -70,17 +70,17 @@ Qwen3.5 读取采样后的画面。处理音频波形时，使用已训练且支
 
 ```bash
 base="$PWD/models/pretrained/Qwen3.5-4B"
-data="$PWD/multimodal-data/open-jev-omni-qwen-filtered-v6/native"
+data="$PWD/multimodal-data/qwen-training/native"
 recipes="$PWD/docs/project-readme/assets"
-run="$PWD/multimodal-runs/qwen4b-v6-reproduction"
+run="$PWD/multimodal-runs/qwen4b-reproduction"
 
 ls -lh "$base/config.json" "$data/"{warmup,train,dev,decision_dev,calibration}.jsonl
 nvidia-smi
 ```
 
-`warmup.jsonl` 有 30,720 条，用于训练两个头。`train.jsonl` 有 1,500,000 条，用于联合微调。`dev.jsonl` 和 `decision_dev.jsonl` 用于选模。概率校准留到训练完成后使用 `calibration.jsonl`。父目录的 `manifest.json` 保存分片哈希和数量。v6 的准入记录绑定原始 Qwen 处理器路径和 16,384 token 的预算，训练时还会检查实际处理长度。
+`warmup.jsonl` 有 30,720 条，用于训练两个头。`train.jsonl` 有 1,500,000 条，用于联合微调。`dev.jsonl` 和 `decision_dev.jsonl` 用于选模。概率校准留到训练完成后使用 `calibration.jsonl`。父目录的 `manifest.json` 保存分片哈希和数量。处理器准入记录绑定原始 Qwen 处理器路径和 16,384 token 的预算，训练时还会检查实际处理长度。
 
-把下面的 `training_devices` 换成这次复现可用的四张物理卡。v6 正式运行使用的是 2、3、4、5。第一次复现使用尚未占用的 `$run` 目录，续训沿用原目录。
+把下面的 `training_devices` 换成这次复现可用的四张物理卡。正式模型的训练使用的是 2、3、4、5。第一次复现使用尚未占用的 `$run` 目录，续训沿用原目录。
 
 ```bash
 training_devices=2,3,4,5  # Select four free physical GPUs.
@@ -127,17 +127,17 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 
 ## 查看进度与续训
 
-要查看正式 v6 的进度，给 `active_run` 使用以下目录。查看你复现的运行时，将它替换为自己的输出目录。
+要查看正式模型的训练记录，给 `active_run` 使用以下目录。查看你复现的运行时，将它替换为自己的输出目录。
 
 ```bash
-active_run="$PWD/multimodal-runs/qwen4b-v6-fresh"
+active_run="$PWD/multimodal-runs/qwen4b-training"
 train_log="$active_run/sft/train.log"
 test -f "$train_log" || train_log="$active_run/train.log"
 rg '^(grounding|[^ ]+ TRAIN) step=' "$train_log" | tail -5
 cat "$active_run/sft/checkpoint_latest.json"
 ```
 
-训练器将事件追加到 `--out` 目录下的 `train.log`。已完成的 v6 运行保留了捕获的终端输出，
+训练器将事件追加到 `--out` 目录下的 `train.log`。已完成的训练运行保留了捕获的终端输出，
 位置在运行根目录。下面两行来自四卡冒烟测试，时间戳采用 ISO 8601，包含本地时间及 UTC 偏移。
 
 ```text
@@ -203,7 +203,7 @@ python -m pip install -e '.[multimodal,swanlab]'
 swanlab login --local
 ```
 
-启动任一阶段时，可追加 `--swanlab online --swanlab-project laya-multimodal-v6`。以下命令在预热结束后
+启动任一阶段时，可追加 `--swanlab online --swanlab-project laya-multimodal`。以下命令在预热结束后
 启动带在线记录的阶段 B。继续已有训练时，把同样的参数追加到上方续训命令。`--swanlab-name` 可设置实验名称。
 
 ```bash
@@ -213,7 +213,7 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$warmup_checkpoint" --data "$data" \
   --config "$recipes/sft-config.json" --out "$run/sft" \
-  --swanlab online --swanlab-project laya-multimodal-v6
+  --swanlab online --swanlab-project laya-multimodal
 ```
 
 在终端打印的 SwanLab 实验链接中打开面板。主进程按优化器步直接记录 `train/loss`、`train/gradient_norm`、实际窗口大小、步速和预计剩余时间。`lr` 区域显示实际使用的学习率。`dev` 区域记录初始及各轮开发集评测，包含模态和题型切片、单框 IoU 和选模分。`final` 单独显示训练结束后的评测。预热和 SFT 按输出目录分组，`--resume` 时在同组创建新的续训实验，曲线沿用原优化器步数。
@@ -252,7 +252,7 @@ python scripts/multimodal/evaluate.py \
 
 决策准确率检查预测概率最大的选项是否属于目标分布的最高概率档。评分题额外查看 `score_mae`，它衡量预测等级期望与目标等级期望的差。比如预测分布 `[0.1, 0.5, 0.4]` 和目标 `[0, 0.6, 0.4]` 都以等级 1 为最高概率档，这一题在准确率中计为正确，期望分数分别为 `1.3` 和 `1.4`，这一题的绝对误差为 `0.1`。概率质量可结合 NLL、Brier 和 ECE 判断。 [评分损失例子](training-method.md#worked-losses)
 
-在线选模的定位分片固定抽取 512 条。完整分片和抽样分片分别报告。若比较两个模型，把上述命令中的 `--model` 和 `--out` 换成另一个检查点及另一个报告路径，保持数据、采样范围、推理预算和聚合方法一致。v6 的冻结测试分片与来源记录在数据根目录的 `evaluation/manifest.json`。 [同集结果](multimodal-current.md#matched-development) · [基准评测](../benchmarks.md)
+在线选模的定位分片固定抽取 512 条。完整分片和抽样分片分别报告。若比较两个模型，把上述命令中的 `--model` 和 `--out` 换成另一个检查点及另一个报告路径，保持数据、采样范围、推理预算和聚合方法一致。冻结测试分片与来源记录在数据根目录的 `evaluation/manifest.json`。 [同集结果](multimodal-current.md#matched-development) · [基准评测](../benchmarks.md)
 
 ### 在独立分片上校准概率
 
@@ -273,7 +273,7 @@ python scripts/multimodal/calibrate.py \
 | LoRA 检查点无法加载基座 | 打开 `multimodal_config.json`，确认 `backbone` 所指本地基座仍可读。要移动模型，按发布教程导出完整权重。 |
 | 图片请求返回 422 | 查看响应的 `detail`，核对图片请求头、`state` 中的引用、`assets` 的 `part`、multipart 字段名和图片大小。 |
 | 视频打不开或时间点出乎预期 | 用 `ffprobe` 查看该文件。确认 Qwen 路径使用视觉视频，再根据响应里的 `frame_times` 查看采样位置。 |
-| 训练报处理器或 token 预算不匹配 | 对照 v6 准入记录、基座处理器和配置的 `max_len`。复现时使用配套的训练数据和基座。 |
+| 训练报处理器或 token 预算不匹配 | 对照 处理器准入记录、基座处理器和配置的 `max_len`。复现时使用配套的训练数据和基座。 |
 | 最后一条日志停留在评测附近 | 对照 `eval_every` 和 `checkpoint_every`，检查是否还在评测或保存，再结合训练进程与最新快照判断进度。 |
 
 [图片契约](../http-api.md#image-assets-and-single-box-questions) · [复现准备](#reproduce) · [续训读法](#resume)

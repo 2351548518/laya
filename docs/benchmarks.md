@@ -45,7 +45,7 @@ single-box Acc@IoU ≥ 0.5. Record the definition of `A` when comparing scores.
 | `selection_metric: "harmonic"` during training | Modality-macro accuracy, giving each evaluated input modality equal weight. |
 | Offline evaluator's `harmonic_accuracy` | Overall accuracy, giving each evaluated decision equal weight. This field appears when both decisions and positive boxes are present. |
 
-[Text evaluator](evals.md) · [v6 matched development results](project-readme/multimodal-current.md#matched-development)
+[Text evaluator](evals.md) · [Matched development results](project-readme/multimodal-current.md#matched-development)
 
 ## Calibrate confidence
 

@@ -7,7 +7,7 @@ Each question builds a prompt from the shared input, and the model reads the ans
 hidden states. For the supported question types, see [Question types and confidence](questions-and-answers.md).
 
 Use Python 3.11 or newer. From the checkout root, install the native runtime and download the
-published Qwen3.5-4B v1 checkpoint in safetensors format. Install `ffmpeg` and `ffprobe` to
+published Qwen3.5-4B checkpoint in safetensors format. Install `ffmpeg` and `ffprobe` to
 decode video files. [GGUF runtime and model files](multimodal-release.md)
 
 ```bash
@@ -52,8 +52,8 @@ print(result["answers"]["target"]["box"])
 print(result["usage"])
 ```
 
-The recorded CPU run picked `cup` and returned a box from approximately `(174, 20)` to
-`(420, 307)` in original image pixels. The two questions used 569 input tokens and generated
+The recorded run picked `cup` and returned a box from approximately `(176, 19)` to
+`(426, 299)` in original image pixels. The two questions used 569 input tokens and generated
 zero tokens. [Input photo and box drawing](grounding.md#prediction-contract) ·
 [Replay and compare text, video and audio](project-readme/recorded-inference.md)
 
@@ -86,7 +86,7 @@ the final valid token state. A softmax converts the candidate logits to probabil
 For a `box` question, `GroundingHead` reads the final valid token state. It predicts one box with
 normalized edges and a localization quality logit. Both heads read the backbone directly, which
 accounts for the zero generated answer tokens reported in `usage`. [Box coordinates and confidence](grounding.md#prediction-contract) ·
-[v6 tensor shapes](project-readme/architecture.md)
+[Model tensor shapes](project-readme/architecture.md)
 
 ## Router and HTTP
 

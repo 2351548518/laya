@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1320" height="2216" viewBox="0 0 1320 2216" role="img" aria-labelledby="title description" xml:lang="en">
-  <title id="title">Qwen3.5-4B v6 two-stage supervised training</title>
+  <title id="title">Qwen3.5-4B two-stage supervised training</title>
   <desc id="description">Start from the original Qwen3.5-4B, warm up the candidate and box heads, then train LoRA, the merger and readouts. The diagram shows a four-GPU optimizer step, evaluation and resume snapshots.</desc>
   <defs>
     <style>
@@ -28,7 +28,7 @@
   </defs>
 
   <rect width="1320" height="2216" fill="#fdfdfa" />
-  <text x="660" y="56" class="title center">Qwen3.5-4B v6 two-stage supervised training</text>
+  <text x="660" y="56" class="title center">Qwen3.5-4B two-stage supervised training</text>
   <text x="660" y="88" class="small center">B: microbatch rows · L: left-padded sequence length · K: padded candidates · N: global window rows</text>
 
   <g id="initialization">

@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="1320" height="1928" viewBox="0 0 1320 1928"
      role="img" aria-labelledby="title description" xml:lang="zh-CN">
-  <title id="title">Qwen3.5-4B v6 多模态决策模型的张量维度</title>
+  <title id="title">Qwen3.5-4B 多模态决策模型的张量维度</title>
   <desc id="description">从下往上展示文本、图像和视频。视觉 patch 先从 1536 维投影到 1024 维，每四个空间 patch 合并为一个 2560 维视觉向量。32 层语言骨干保持批大小、序列长度和 2560 维隐藏宽度。右侧展开 Gated DeltaNet 和门控全注意力的内部形状。候选头输出每批每候选的分数，单框头输出一个四坐标框与一个质量分。</desc>
   <defs>
     <style>
@@ -40,7 +40,7 @@
   </defs>
 
   <rect width="1320" height="1928" fill="#fdfdfa"/>
-  <text x="660" y="56" class="title center">Qwen3.5-4B v6 多模态决策模型</text>
+  <text x="660" y="56" class="title center">Qwen3.5-4B 多模态决策模型</text>
   <text x="660" y="88" class="small center">B 为批大小 · L 为左填充后的序列长度 · K 为补齐后的候选数 · P 为当前视觉张量的 patch 总数</text>
 
   <!-- Structured outputs -->
@@ -309,7 +309,7 @@
     <text x="610" y="1486" class="small code">P = Σ(Tg × Hg × Wg)</text>
   </g>
 
-  <!-- Representative v6 requests. Thumbnails are schematic. -->
+  <!-- Representative training requests. Thumbnails are schematic. -->
   <g id="examples">
     <g class="module" fill="#fff">
       <rect x="36" y="1634" width="392" height="253" rx="9"/>
@@ -380,6 +380,6 @@
     <path d="M232 1634V1591" class="arrow"/>
     <path d="M660 1634V1591" class="arrow"/>
     <path d="M1088 1634V1591" class="arrow"/>
-    <text x="660" y="1910" class="small center">缩略图为示意。网格和序列长度来自 v6 处理器实测，后续形状按模型配置与源码推导。</text>
+    <text x="660" y="1910" class="small center">缩略图为示意。网格和序列长度来自处理器实测，后续形状按模型配置与源码推导。</text>
   </g>
 </svg>

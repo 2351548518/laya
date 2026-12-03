@@ -1,8 +1,8 @@
-# v6 dataset and development results
+# Training corpus and development results
 
 **English** · [简体中文](../../docs_zh/project-readme/multimodal-current.md)
 
-This page records the Qwen3.5-4B v6 mixture, data repairs and matched development results.
+This page records the training mixture for the published Qwen3.5-4B checkpoint, data repairs and matched development results.
 The experiment starts from the original pretrained backbone, warms up both heads on 30,720 rows
 and jointly fine-tunes on 1,500,000 rows. The reproduction uses the November 27, 2026 data and
 launch configuration at source revision `4f7e0457`.
@@ -10,7 +10,7 @@ launch configuration at source revision `4f7e0457`.
 [Tutorial home](index.md) · [Architecture and tensor shapes](architecture.md) ·
 [Training stages and losses](training-method.md) · [Complete training samples](multimodal-current-examples.md)
 
-## v6 training data
+## Training data
 
 | Input | Choice | Noul | Score | Box | Training rows | Share |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -45,28 +45,14 @@ training file. Its stratified review covered 826 sources and 16,303 rows. A memo
 scanned admitted lengths and media headers and reran 6,767 long or media inputs. The short SFT
 load test recorded up to 21,738 MiB on an idle RTX 4090.
 
-The local dataset directory is `multimodal-data/open-jev-omni-qwen-filtered-v6/`.
+The local dataset directory is `multimodal-data/qwen-training/`.
 `manifest.json` pins split digests. `SOURCE_TOTALS.csv`, `MODALITY_TYPE_DISTRIBUTION.csv`
 and `TASK_DISTRIBUTION.csv` store counts. `provenance/` stores sources and audit records.
 The trainer reads `native/`.
 
-### Compare the v1 and v6 mixtures
-
-| Statistic | v1 | v6 |
-| --- | ---: | ---: |
-| Training rows | 1,337,263 | 1,500,000 |
-| Image and video share | 33.56% | 55.82% |
-| Score share | 6.27% | 27.02% |
-| Distinct `source` values | 772 | 826 |
-| Modality/task pairs | 42 | 64 |
-
-Both runs processed 32,000 rows in their first 500 updates. Text choice exposure went from
-15,241 to 7,553, while Score rose from 1,978 to 8,697. To isolate mixture effects, align
-task exposure, starting heads and the learning-rate schedule.
-
 ## Inputs, targets and model outputs
 
-Each v6 JSONL row contains a System One-style `request` with one question. `expected`
+Each training JSONL row contains a System One-style `request` with one question. `expected`
 or `gold` provides supervision. Image references resolve through `request.assets` and video
 through `request.video` and `media_files`. [Pinned loader source](https://github.com/2351548518/laya/blob/4f7e045725adf8c7c7067dfc404de1e54f68b05b/laya/multimodal_data.py#L42)
 
@@ -90,7 +76,7 @@ Open the VQAv2 image sample. The question ID `decision` asks `Is this a toy?`, w
 `state` to its part in `assets`, then to the file in `media_files`. Noul uses false/true
 order and this target becomes `[1, 0]`. [Image, provenance and full JSON](multimodal-current-examples.md#row-1321141)
 
-In the measured v6 processor trace, this row has `input_ids [1, 369]` with 300 visual tokens
+In the measured processor trace, this row has `input_ids [1, 369]` with 300 visual tokens
 and candidate markers at positions 334 and 347. Follow those positions into the scorer to see
 how it computes `P(true)`. [From the request to model tensors](architecture.md#request-to-tensors)
 
@@ -129,23 +115,22 @@ trainer keeps the last two complete snapshots. [Resume](multimodal.md#resume)
 ### Matched development results
 
 These recorded checkpoints use the same 1,624 decision records and 449 annotated boxes from
-the v6 development splits. H uses the training selector's modality-macro decision accuracy
+the same development splits. H uses the training selector's modality-macro decision accuracy
 and single-box Acc@IoU ≥ 0.5. The decision column gives overall accuracy across records.
 [Metric definitions](../benchmarks.md#accuracy-and-calibration)
 
 | Checkpoint | Decision accuracy | Box Acc@IoU ≥ 0.5 | Selection H |
 | --- | ---: | ---: | ---: |
-| v6 SFT start | 61.95% | 24.28% | 34.92% |
-| v6 SFT step 500 | 75.92% | 39.64% | 52.06% |
-| v6 SFT step 10,000 | 82.45% | 68.15% | 74.59% |
-| v6 SFT step 17,500 | 85.84% | 75.28% | 80.19% |
-| v6 SFT step 18,000 | 85.59% | 73.50% | 79.04% |
-| v1 final replay | 86.15% | 76.39% | 80.95% |
+| SFT start | 61.95% | 24.28% | 34.92% |
+| SFT step 500 | 75.92% | 39.64% | 52.06% |
+| SFT step 10,000 | 82.45% | 68.15% | 74.59% |
+| SFT step 17,500 | 85.84% | 75.28% | 80.19% |
+| SFT step 18,000 | 85.59% | 73.50% | 79.04% |
+| SFT step 23,438, selected for release | 86.02% | 78.17% | 81.87% |
 
-The v1 run completed 20,895 updates. This table compares checkpoint performance on shared
-development data. For an experiment that isolates the effect of data composition, fix the
-initialization, update budget and learning-rate schedule. Later v6 results are in the archived `train.log`
-under `GROUNDING DEV`. New runs use the timestamped `DEV` event.
+The training report uses a fixed Box subset for checkpoint selection. The public native evaluation
+also reports a full Box development split and the frozen benchmark suites.
+[Full native evaluation](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b/blob/main/evaluation/native-v8.2.json)
 
 The frozen evaluation inventory has 23 files, with 130,608 rows across 22 JSONL files.
 It includes MMLU-Pro, MMMU multiple choice, RefCOCO and agent decisions. The 2,971

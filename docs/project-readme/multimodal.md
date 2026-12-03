@@ -1,4 +1,4 @@
-# Reproduce and evaluate v6
+# Reproduce training and evaluation
 
 **English** · [简体中文](../../docs_zh/project-readme/multimodal.md)
 
@@ -35,13 +35,13 @@ CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py
 | `worked_calculations.score_parts.ordinal_rps` | About `0.005` | Cumulative probability error across levels |
 | `worked_calculations.single_box_loss` | About `2.0132` | Weighted coordinate, GIoU and quality loss |
 
-With local v6 data, add `--data` to verify both sample indexes. Expect
-`verified_v6_examples = {"io": 30, "tasks": 192}`. The script seeks to each row and checks its ID,
+With the local training corpus, add `--data` to verify both sample indexes. Expect
+`verified_training_examples = {"io": 30, "tasks": 192}`. The script seeks to each row and checks its ID,
 question type, target and media references.
 
 ```bash
 CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py \
-  --data multimodal-data/open-jev-omni-qwen-filtered-v6/native
+  --data multimodal-data/qwen-training/native
 ```
 
 [Follow a row](multimodal-current.md#input-to-model) · [Tensor shapes](architecture.md) · [Worked losses](training-method.md#worked-losses)
@@ -50,8 +50,8 @@ CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py \
 
 <a name="python-inference"></a>
 
-Replay the published v1 checkpoint with the stored text and photo requests. The example includes
-the original photo, the predicted box and the full response.
+Run the stored text and photo requests with the published checkpoint. The replay page includes
+the original photo, its recorded prediction and the full response.
 [Run local inference](../multimodal.md#local-prediction) · [Recorded requests and responses](recorded-inference.md)
 
 <a name="systemone-http"></a>
@@ -68,7 +68,7 @@ audio. The replay guide identifies the checkpoint and preprocessing for each rec
 
 <a name="reproduce"></a>
 
-## Reproduce the two v6 stages
+## Reproduce the two training stages
 
 The packaged `laya-multimodal train` and the repository training script use
 `laya_multimodal/train.py`. [Training API](../reference/train.md)
@@ -77,9 +77,9 @@ The packaged `laya-multimodal train` and the repository training script use
 
 ```bash
 base="$PWD/models/pretrained/Qwen3.5-4B"
-data="$PWD/multimodal-data/open-jev-omni-qwen-filtered-v6/native"
+data="$PWD/multimodal-data/qwen-training/native"
 recipes="$PWD/docs/project-readme/assets"
-run="$PWD/multimodal-runs/qwen4b-v6-reproduction"
+run="$PWD/multimodal-runs/qwen4b-reproduction"
 
 ls -lh "$base/config.json" "$data/"{warmup,train,dev,decision_dev,calibration}.jsonl
 nvidia-smi
@@ -144,7 +144,7 @@ selected checkpoint. `sft/last` holds the final update.
 Set `active_run` to the run you want to inspect.
 
 ```bash
-active_run="$PWD/multimodal-runs/qwen4b-v6-fresh"
+active_run="$PWD/multimodal-runs/qwen4b-training"
 train_log="$active_run/sft/train.log"
 test -f "$train_log" || train_log="$active_run/train.log"
 rg '^(grounding|[^ ]+ TRAIN) step=' "$train_log" | tail -5
@@ -152,7 +152,7 @@ cat "$active_run/sft/checkpoint_latest.json"
 ```
 
 The trainer appends events to `train.log` in the directory passed to `--out`. The completed
-v6 run stores its original console capture at the run root. The following lines come from
+training run stores its original console capture at the run root. The following lines come from
 a four-GPU smoke run and use ISO 8601 timestamps with the machine's UTC offset.
 
 ```text
@@ -223,7 +223,7 @@ python -m pip install -e '.[multimodal,swanlab]'
 swanlab login --local
 ```
 
-Add `--swanlab online --swanlab-project laya-multimodal-v6` when launching either stage.
+Add `--swanlab online --swanlab-project laya-multimodal` when launching either stage.
 The command below starts stage B with reporting enabled after warmup. To enable reporting for a
 continuation, add the same flags to the resume command above. `--swanlab-name` sets a display name.
 
@@ -234,7 +234,7 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$warmup_checkpoint" --data "$data" \
   --config "$recipes/sft-config.json" --out "$run/sft" \
-  --swanlab online --swanlab-project laya-multimodal-v6
+  --swanlab online --swanlab-project laya-multimodal
 ```
 
 Use the experiment link printed to the terminal. Rank zero records `train/loss`,
@@ -286,7 +286,7 @@ Check NLL, Brier and ECE alongside accuracy.
 
 During training, checkpoint selection uses a fixed 512-record grounding subset and modality-macro
 decision accuracy. The command above evaluates the full development files. For final testing, keep the
-rows, sampling, budget and aggregation fixed for all models. The frozen v6 suites are listed
+rows, sampling, budget and aggregation fixed for all models. The frozen evaluation suites are listed
 under the dataset root's `evaluation/manifest.json`.
 [Matched measurements](multimodal-current.md#matched-development) · [Benchmark protocol](../benchmarks.md)
 

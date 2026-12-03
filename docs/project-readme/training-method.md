@@ -1,13 +1,13 @@
-# v6 joint training and optimizer updates
+# Joint training and optimizer updates
 
 **English** · [简体中文](../../docs_zh/project-readme/training-method.md)
 
-v6 uses two supervised stages through `python -m laya_multimodal.train`. Head warmup starts
+Training uses two supervised stages through `python -m laya_multimodal.train`. Head warmup starts
 from the original Qwen3.5-4B weights. Joint LoRA supervised fine-tuning (SFT) starts from the
 selected warmup checkpoint. In both stages, each JSONL row contributes its own decision or Box
 loss to the same optimizer loop. [Joint trainer](https://github.com/2351548518/laya/blob/main/laya_multimodal/train.py#L699) · [Reproduce the run](multimodal.md#reproduce)
 
-[![v6 training from head warmup and LoRA through microbatches, losses and parameter updates](assets/training.en.svg)](assets/training.en.svg)
+[![Training from head warmup and LoRA through microbatches, losses and parameter updates](assets/training.en.svg)](assets/training.en.svg)
 
 Read down from the two stages to the LoRA shapes and the four-rank optimizer update.
 [SVG](assets/training.en.svg) · [PNG](assets/training.en.png)
@@ -114,7 +114,7 @@ The run counts optimizer updates. Warmup takes `30,720 / 64 = 480` updates. SFT 
 
 ## Select, resume and evaluate
 
-The v6 development split has 1,624 decisions. The SFT online evaluation uses 512 fixed rows
+The decision development split has 1,624 decisions. The SFT online evaluation uses 512 fixed rows
 from the Box development split, including 449 positive targets for mean IoU and Acc@IoU ≥ 0.5.
 Let `D` be the mean of decision accuracy across text, image and video, and `G` be positive
 Box Acc@IoU ≥ 0.5. Warmup ranks evaluated checkpoints by `(D + G) / 2`. SFT uses

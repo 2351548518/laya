@@ -152,5 +152,5 @@ real request
   between a baseline and a candidate.
 - [Hook API reference](hooks/api.md) — `PredictContext` fields and lifecycle events.
 - [Tracing](hooks/tracing.md) — `run_id` and span correlation.
-- [Historical guardrail measurements](guardrail-limitations.md) records the earlier checkpoint results.
+- [Guardrail evaluation](guardrail-limitations.md) reports text and image safety results for the published checkpoint.
 

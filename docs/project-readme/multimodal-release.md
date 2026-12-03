@@ -12,15 +12,15 @@ llama.cpp or mobile deployment. Test the result on the same inputs.
 
 | Artifact | Location | Use |
 | --- | --- | --- |
-| Local v6 checkpoint | `multimodal-runs/qwen4b-v6-fresh/sft/best` | Selected LoRA adapter and readouts for inference, evaluation or export |
+| Selected local checkpoint | `multimodal-runs/qwen4b-training/sft/best` | Selected LoRA adapter and readouts for inference, evaluation or export |
 | Calibrated checkpoint | Calibration command's `--out`, typically `final/` | Use the validated calibration map |
 | Local optimizer snapshot | Directory named in `sft/checkpoint_latest.json` | Continue the original training run |
-| Published native v1 | [Merged safetensors](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) | Native Python inference |
-| Published v1 GGUF | [Language weights and visual projector](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF) | Local llama.cpp-jev |
+| Published native checkpoint | [Merged safetensors](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) | Native Python inference |
+| Published GGUF | [Language weights and visual projector](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF) | Local llama.cpp-jev |
 
 Read `mode` and `backbone` in `multimodal_config.json`. A `lora` checkpoint combines the
 original local backbone with the adapter and heads. A `full` checkpoint carries the merged
-weights. For the published v1 checkpoint, download it to a local directory.
+weights. Download the published checkpoint to a local directory.
 
 ```bash
 hf download ZeeoRe/jev-multimodal-qwen3.5-4b --local-dir models/jev-multimodal-qwen3.5-4b
@@ -30,12 +30,12 @@ hf download ZeeoRe/jev-multimodal-qwen3.5-4b --local-dir models/jev-multimodal-q
 
 ## Merge LoRA
 
-Export a selected v6 adapter to a new directory. The exporter merges language weights and
+Export a selected adapter to a new directory. The exporter merges language weights and
 preserves the visual merger, learned heads, processor and calibration.
 
 ```bash
-checkpoint=multimodal-runs/qwen4b-v6-fresh/sft/best
-release=multimodal-runs/qwen4b-v6-export
+checkpoint=multimodal-runs/qwen4b-training/sft/best
+release=multimodal-runs/qwen4b-export
 
 python scripts/multimodal/export.py \
   --checkpoint "$checkpoint" --out "$release/merged" \
@@ -77,12 +77,12 @@ llama_cpp=/path/to/llama.cpp-jev
 
 python scripts/multimodal/export_gguf.py \
   --checkpoint "$release/merged" --llama-cpp "$llama_cpp" \
-  --out "$release/gguf" --name jev-multimodal-qwen3.5-4b-v6 --quantize none
+  --out "$release/gguf" --name jev-multimodal-qwen3.5-4b --quantize none
 
 python scripts/multimodal/quantize_gguf.py \
-  --model "$release/gguf/jev-multimodal-qwen3.5-4b-v6-BF16.gguf" \
+  --model "$release/gguf/jev-multimodal-qwen3.5-4b-BF16.gguf" \
   --mmproj "$release/gguf/mmproj-BF16.gguf" --llama-cpp "$llama_cpp" \
-  --out "$release/quantized" --name jev-multimodal-qwen3.5-4b-v6 \
+  --out "$release/quantized" --name jev-multimodal-qwen3.5-4b \
   --variants Q4_K_M Q4_0 Q3_K_M
 ```
 
@@ -95,9 +95,8 @@ On the target runtime, verify text decisions, image boxes and video decisions. R
 accuracy, IoU, probabilities and actual memory with a fixed input budget.
 [Run llama.cpp-jev](../multimodal-release.md#run-the-decision-server)
 
-## Published v1 quantization
+## Published quantization results
 
-The release guide maintains the projector pairs, combined sizes, distillation sample counts
-and harmonic accuracy. Record the runtime revision, context and actual device memory when
-choosing a deployment.
-[Quantization table](../multimodal-release.md#select-a-gguf-pair) · [Mobile integration](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/blob/main/mobile/README.md)
+The release guide lists the tested projector pairs, combined sizes and harmonic accuracy.
+The backbone QAT report gives the Q4_K_M results from the same runtime before and after the update.
+[Quantization table](../multimodal-release.md#select-a-gguf-pair) · [Backbone QAT](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/blob/main/evaluation/backbone-qat.json)

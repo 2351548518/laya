@@ -1,14 +1,14 @@
-# v6 model architecture and tensor shapes
+# Model architecture and tensor shapes
 
 **English** · [简体中文](../../docs_zh/project-readme/architecture.md)
 
-The v6 experiment uses a pretrained **Qwen3.5-4B** backbone and two task heads. A request supplies
+The released model uses a pretrained **Qwen3.5-4B** backbone and two task heads. A request supplies
 the state, a question and any referenced media. The backbone produces a single sequence of hidden
 states. The candidate scorer reads that sequence for Choice, Noul and Score. The Box head reads
 the same kind of hidden states to predict one bounding box. Both paths return a typed answer
 directly, with `usage.output_tokens = 0`. [Qwen3.5-4B configuration](https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/config.json)
 
-[![v6 architecture from visual patches and text tokens to candidate scores and a single box](assets/architecture.en.svg)](assets/architecture.en.svg)
+[![Model architecture from visual patches and text tokens to candidate scores and a single box](assets/architecture.en.svg)](assets/architecture.en.svg)
 
 Read the diagram from bottom to top. First follow an input through the processor and language
 backbone. Then choose one of the two heads at the top. Here `B` is batch size, `L` is padded
@@ -37,20 +37,20 @@ the target. [Open the image and complete JSON](multimodal-current-examples.md#ro
 3. **Form the backbone sequence.** Visual embeddings occupy the expanded placeholder positions.
    Other positions contain text and template embeddings. Example sequences are left-padded
    to the longest request in their microbatch, and candidate positions shift by the same padding
-   amount. The v6 run uses a 16,384-token context limit. [Batch collation](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L407)
+   amount. Training uses a 16,384-token context limit. [Batch collation](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L407)
 
-Qwen v6 reads text, images and video frames. Its video requests supply four, eight or sixteen
+The Qwen checkpoint reads text, images and video frames. Its video requests supply four, eight or sixteen
 frames depending on the row and use `video_audio: false`. Waveform input uses a trained
 audio-capable Gemma checkpoint. [Audio and video inference](multimodal.md#audio-and-video)
 
-| Measured v6 input | `input_ids` | Visual grid `[Tg, Hg, Wg]` | Candidate positions |
+| Measured input | `input_ids` | Visual grid `[Tg, Hg, Wg]` | Candidate positions |
 | --- | --- | --- | --- |
 | [Text Choice](multimodal-current-examples.md#row-1425303) | `[1, 60]` | — | `[31, 38]` |
 | [Image Noul](multimodal-current-examples.md#row-1321141) | `[1, 369]` | `[1, 40, 30]` | `[334, 347]` |
 | [16-frame video Score](multimodal-current-examples.md#row-259275) | `[1, 4049]` | `[8, 40, 48]` | `[3983, 3997, 4011, 4027]` |
 | [Image Box](multimodal-current-examples.md#row-928181) | `[1, 293]` | `[1, 26, 40]` | — |
 
-These are unpadded measurements from the recorded v6 processor exercise.
+These are unpadded measurements from the recorded processor exercise.
 [All 30 processor traces](assets/processor-trace.json)
 
 <a name="vision-tensors"></a>

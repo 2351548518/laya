@@ -10,27 +10,27 @@
 
 | 对象 | 位置 | 用途 |
 | --- | --- | --- |
-| v6 本地推理检查点 | `multimodal-runs/qwen4b-v6-fresh/sft/best` | 用选中的 LoRA 和头部评测、推理或导出。 |
-| v6 完成后的校准检查点 | 校准命令的 `--out`，通常为 `final/` | 部署使用经过验证的概率校准参数。 |
-| v6 本地优化器快照 | `sft/checkpoint_latest.json` 指向的目录 | 恢复原训练 |
-| v1 原生发布 | [jev-multimodal-qwen3.5-4b](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) | 已合并的 Safetensors |
-| v1 GGUF 发布 | [jev-multimodal-qwen3.5-4b-GGUF](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF) | 分开的语言权重和视觉投影文件 |
+| 本地推理检查点 | `multimodal-runs/qwen4b-training/sft/best` | 用选中的 LoRA 和头部评测、推理或导出。 |
+| 训练后校准检查点 | 校准命令的 `--out`，通常为 `final/` | 部署使用经过验证的概率校准参数。 |
+| 本地优化器快照 | `sft/checkpoint_latest.json` 指向的目录 | 恢复原训练 |
+| 原生模型 | [jev-multimodal-qwen3.5-4b](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) | 已合并的 Safetensors |
+| GGUF 模型 | [jev-multimodal-qwen3.5-4b-GGUF](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF) | 分开的语言权重和视觉投影文件 |
 
-打开原生检查点的 `multimodal_config.json`，先看 `mode` 和 `backbone`。`lora` 模式从 `backbone` 所指位置读取原始权重，再叠加适配器和任务头。`full` 模式带有完整权重，可直接提供给 Python 推理和 GGUF 转换。已有本地 v1 发布目录 `models/releases/jev-multimodal-qwen3.5-4b/native` 时，可直接拿它做推理。首次下载可使用下面的路径，再把该目录作为第二步推理的 `checkpoint`。
+打开原生检查点的 `multimodal_config.json`，先看 `mode` 和 `backbone`。`lora` 模式从 `backbone` 所指位置读取原始权重，再叠加适配器和任务头。`full` 模式带有完整权重，可直接提供给 Python 推理和 GGUF 转换。首次下载可使用下面的路径，再将该目录作为推理时的 `checkpoint`。
 
 ```bash
 hf download ZeeoRe/jev-multimodal-qwen3.5-4b --local-dir models/jev-multimodal-qwen3.5-4b
 ```
 
-量化表对应 v1 final。评估 v6 的实际表现请使用本地检查点和同一评测分片。 [已核验的同集结果](multimodal-current.md#matched-development)
+量化模型使用同一组 v8.2 复核样本比较各档位。 [发布模型的评测结果](../multimodal-release.md#select-a-gguf-pair)
 
 ## 合并 LoRA
 
-选定一个固定的 v6 LoRA 检查点。导出器读取原始基座，把语言适配器合入骨干，并保存视觉 merger、候选评分头、单框定位头、处理器和校准参数。合并目录使用新的路径。
+选定一个固定的 LoRA 检查点。导出器读取原始基座，把语言适配器合入骨干，并保存视觉 merger、候选评分头、单框定位头、处理器和校准参数。合并目录使用新的路径。
 
 ```bash
-checkpoint=multimodal-runs/qwen4b-v6-fresh/sft/best
-release=multimodal-runs/qwen4b-v6-export
+checkpoint=multimodal-runs/qwen4b-training/sft/best
+release=multimodal-runs/qwen4b-export
 
 python scripts/multimodal/export.py \
   --checkpoint "$checkpoint" --out "$release/merged" \
@@ -66,12 +66,12 @@ llama_cpp=/path/to/llama.cpp-jev
 
 python scripts/multimodal/export_gguf.py \
   --checkpoint "$release/merged" --llama-cpp "$llama_cpp" \
-  --out "$release/gguf" --name jev-multimodal-qwen3.5-4b-v6 --quantize none
+  --out "$release/gguf" --name jev-multimodal-qwen3.5-4b --quantize none
 
 python scripts/multimodal/quantize_gguf.py \
-  --model "$release/gguf/jev-multimodal-qwen3.5-4b-v6-BF16.gguf" \
+  --model "$release/gguf/jev-multimodal-qwen3.5-4b-BF16.gguf" \
   --mmproj "$release/gguf/mmproj-BF16.gguf" --llama-cpp "$llama_cpp" \
-  --out "$release/quantized" --name jev-multimodal-qwen3.5-4b-v6 \
+  --out "$release/quantized" --name jev-multimodal-qwen3.5-4b \
   --variants Q4_K_M Q4_0 Q3_K_M
 ```
 
@@ -79,8 +79,7 @@ python scripts/multimodal/quantize_gguf.py \
 
 部署到目标运行时，先用语言 GGUF 做文本请求，再在加载匹配的 `mmproj` 后做图像定位与视频决策。校验答案字段后，复测概率、准确率、单框 IoU 和设备实际占用。部署性能比较需固定模型对、上下文和输入。 [启动 llama.cpp-jev 服务](../multimodal-release.md#run-the-decision-server)
 
-## v1 的已发布量化对照
+## 已发布量化模型的对照
 
-v1 量化文件的配对、大小、蒸馏记录和修复后的调和准确率见发布版表格。部署时同时核对运行时版本、
-长度预算与设备内存。
-[量化配对与指标](../multimodal-release.md#select-a-gguf-pair) · [已发布的手机接入说明](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/blob/main/mobile/README.md)
+发布版表格列出配对、合计大小和调和准确率。主干 QAT 报告记录 Q4_K_M 优化前后在同一运行时中的结果。
+[量化配对与指标](../multimodal-release.md#select-a-gguf-pair) · [主干 QAT](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF/blob/main/evaluation/backbone-qat.json)

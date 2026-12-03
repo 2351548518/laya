@@ -7,7 +7,4 @@ Use `scripts/multimodal/evaluate.py` to score decision accuracy and single-box g
 
 For checkpoint selection, compare the same examples and input budgets. The public Qwen
 quantization comparison reports both decision and grounding accuracy, plus their harmonic
-mean. [Qwen quantized releases](docs/multimodal-release.md)
-
-The historical encoder results are available at their original revision.
-[Classic benchmark archive](https://github.com/2351548518/laya/blob/21167295a16ec64de8b68999e17c37fb9a5e8706/BENCHMARKS.md)
+mean. [Qwen quantization results](docs/multimodal-release.md)

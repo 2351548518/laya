@@ -2,8 +2,8 @@
 
 **English** · [简体中文](../../docs_zh/project-readme/recorded-inference.md)
 
-The examples pair input files with responses recorded on CPU on November 30, 2026. Text, photos
-and video use the published merged Qwen3.5-4B v1. Audio uses a local Gemma 4 E2B LoRA checkpoint.
+The text, photo and video examples use the published Qwen3.5-4B checkpoint on an RTX 4090.
+The audio example uses a local Gemma 4 E2B LoRA checkpoint on CPU.
 The bundle includes the exact question text, input checksums, native answer objects and
 System One responses. [Requests](assets/recorded-examples/requests.json) ·
 [Responses and capture settings](assets/recorded-examples/responses.json)
@@ -18,8 +18,7 @@ System One responses. [Requests](assets/recorded-examples/requests.json) ·
 
 ## Replay from the repository root
 
-Install the runtime, download the merged checkpoint and run the three Qwen cases. Use an
-existing local copy of the same checkpoint if available. Video decoding uses FFmpeg on PATH.
+Install the runtime and run the three Qwen cases with the published merged checkpoint. Video decoding uses FFmpeg on PATH.
 
 ```bash
 python -m pip install -e '.[multimodal]'
@@ -32,7 +31,7 @@ CUDA_VISIBLE_DEVICES='' python "$samples/replay.py" \
 
 `replay.py` resolves media paths relative to `requests.json` and calls `MultimodalAgent.predict`.
 Its output contains each case's `answers`, `usage` and modality. The video case adds the sampled
-times. The captured values below use CPU float32 with Transformers 5.23.0.
+times. The recorded Qwen values use CUDA BF16. Capture settings are included with the responses.
 [Replay source](assets/recorded-examples/replay.py)
 
 <a name="text-decision"></a>
@@ -45,9 +44,9 @@ on the ordered scale `routine`, `time-sensitive`, `critical`.
 
 | Question ID | Type | Recorded answer |
 | --- | --- | --- |
-| `route` | `choice` | `billing` with probabilities `{"billing": 0.9998, "technical": 0.0002}` |
-| `refund` | `noul` | `0.9976` for yes |
-| `urgency` | `score` | `0.6438` from levels 0, 1 and 2 with probabilities 0.5110, 0.3342 and 0.1548 |
+| `route` | `choice` | `billing` with probabilities `{"billing": 0.9995, "technical": 0.0005}` |
+| `refund` | `noul` | `0.9975` for yes |
+| `urgency` | `score` | `0.7406` from levels 0, 1 and 2 with probabilities 0.4440, 0.3715 and 0.1845 |
 
 For `urgency`, multiply each level index by its probability and add the terms. The largest
 probability belongs to level 0, while the expected score incorporates the mass on levels 1
@@ -62,11 +61,11 @@ The input is a 600 × 400 PNG. The `content` question selects `cup` over `laptop
 instruction is `the white cup filled with coffee`. Both answers use the same photo and state,
 `Review this tabletop photo.`
 
-![The actual box drawn on the coffee photo using the native Qwen v1 response.](assets/recorded-examples/coffee-box.png)
+![The actual box drawn on the coffee photo using the native Qwen response.](assets/recorded-examples/coffee-box.png)
 
 From the Python output, `answers.target.box` gives normalized image coordinates. The corners
-are approximately `(174, 20)` and `(420, 307)` in the original image. `answers.target.confidence`
-is `0.8757568001747131` in this run. The single-box guide shows the original photo, the exact
+are approximately `(176, 19)` and `(426, 299)` in the original image. `answers.target.confidence`
+is `0.8823270797729492` in this run. The single-box guide shows the original photo, the exact
 response and the independent tutorial annotation. [Original photo and coordinates](../grounding.md#prediction-contract)
 
 <a name="video-decision"></a>
@@ -86,7 +85,7 @@ moves over the clip, with candidates `right` and `left`.
 | `video.duration_seconds` | 2.0 |
 | `video.frame_times` | `[0.25, 0.75, 1.25, 1.75]` |
 | `answers.direction.choice` | `right` |
-| `answers.direction.probabilities` | `{"right": 0.9992, "left": 0.0008}` |
+| `answers.direction.probabilities` | `{"right": 0.9998, "left": 0.0002}` |
 | `usage` | 207 input tokens, 0 output tokens, 1 forward pass |
 
 The frames in the figure are decoded from the MP4 at the returned times. The Qwen backbone
@@ -128,8 +127,8 @@ state differs from the plain-text context in the native call. [Multipart request
 [Run the curl example](../http-api.md#image-assets-and-single-box-questions)
 
 Both calls returned HTTP 200. The strict response keeps `model`, `answers` and `usage`. The
-wire billing answer has `route.confidence=0.9996`, whereas the Python answer includes
-`route.answer_confidence=0.9998` with its native confidence fields. Read each field according
+wire billing answer has `route.confidence=0.9990`, whereas the Python answer includes
+`route.answer_confidence=0.9995` with its native confidence fields. Read each field according
 to its endpoint. [HTTP confidence](../http-api.md#confidence-three-numbers-not-interchangeable)
 
 The coffee photo is by Rachel Michetti, provided through scikit-image under CC0. The bundled

@@ -21,7 +21,7 @@ with zero generated answer tokens.
 
 | Backbone | Supported inputs | Checkpoint |
 | --- | --- | --- |
-| Qwen3.5-4B | Text, images and video frames without audio | [Merged native v1](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) · [v1 GGUF](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF) |
+| Qwen3.5-4B | Text, images and video frames without audio | [Merged native checkpoint](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) · [GGUF](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b-GGUF) |
 | Gemma 4 E2B | Text, images, waveform audio and video with optional audio | Use a local Gemma 4 checkpoint with trained heads |
 
 ## Installation
@@ -93,8 +93,8 @@ laya-multimodal --multimodal models/jev-multimodal-qwen3.5-4b \
 
 ![A state and question enter the multimodal backbone. Its hidden states feed either the candidate scorer or the single-box head.](assets/model-architecture.en.svg)
 
-The published v1 Qwen3.5-4B checkpoint and the v6 run both use the v2 candidate prompt,
-the candidate scorer and the `single-v1` box head. A question selects one head. `B` is the batch
+The published Qwen3.5-4B checkpoint uses the v2 candidate prompt, the candidate scorer
+and the `single-v1` box head. A question selects one head. `B` is the batch
 size, `L` the processed sequence length, `H` the backbone width (2,560 for Qwen3.5-4B), and
 `K` the candidate count.
 
@@ -109,7 +109,7 @@ size, `L` the processed sequence length, `H` the backbone width (2,560 for Qwen3
    calibration estimates the probability of IoU ≥ 0.5 on positive targets.
    [Box readout](laya_multimodal/models/grounding.py) · [Confidence semantics](docs/grounding.md#prediction-contract)
 
-The detailed v6 diagram shows how image patches and video frames enter the language backbone.
+The detailed architecture diagram shows how image patches and video frames enter the language backbone.
 [Architecture and tensor dimensions](docs/project-readme/architecture.md)
 
 ## Directory structure
@@ -182,10 +182,10 @@ torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
   --config configs/train.json --visual-only --allow-unadmitted
 ```
 
-Use `--allow-unadmitted` for local examples prepared without processor admission records. The v6
+Use `--allow-unadmitted` for local examples prepared without processor admission records. The release training
 recipe uses admitted rows checked against the original Qwen processor. For audio-capable training,
 use a Gemma 4 backbone and an audio-capable dataset without the `--visual-only` flag.
-[Training diagram](docs/project-readme/assets/training.en.svg) · [v6 reproduction and resume](docs/project-readme/multimodal.md)
+[Training diagram](docs/project-readme/assets/training.en.svg) · [Reproduce training or resume a run](docs/project-readme/multimodal.md)
 
 Run `laya-multimodal train --help` for settings. Enable `checkpoint_every` in the recipe to
 save recoverable training snapshots, and resume using the original settings with `--resume`.
@@ -300,11 +300,11 @@ and sample requests.
 
 | Configuration | Total size | Decision accuracy | Box Acc@IoU ≥ 0.5 | Harmonic accuracy H |
 | --- | ---: | ---: | ---: | ---: |
-| Q4_K_M with FP32 heads | 2.902 GiB | 82.78% | 73.44% | 77.83% |
-| IQ2_XS / SSM4 with Q8 heads | 1.840 GiB | 81.44% | 71.09% | 75.92% |
+| Q4_K_M + Q8_0 projector | 3.021 GiB | 81.10% | 88.30% | 84.55% |
+| IQ2_XS + Q4_0 projector | 1.844 GiB | 75.54% | 85.42% | 80.18% |
 
-These v1 results use 900 decision examples and 128 positive boxes from the
-model-selection development set. Total size includes the visual projector.
+Both pairs were evaluated on the same 2,386-record confirmation fold across 27 suites.
+The size includes the language weights and visual projector.
 [Model files, conversion and runtime setup](docs/multimodal-release.md)
 
 ## Credits and license

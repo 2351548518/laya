@@ -4,11 +4,11 @@
 
 使用 `laya-multimodal train` 在同一个基座模型上训练决策头和单框定位头。预热阶段冻结基座模型，
 只拟合两个模型头。联合 LoRA 微调从选中的预热检查点开始，并重新初始化优化器。下文使用仓库的
-入门配置。v6 复现教程提供该次实验的具体数据和参数。[v6 架构与训练目标](project-readme/training-method.md)
+入门配置。训练复现教程提供该次实验的具体数据和参数。[模型架构与训练目标](project-readme/training-method.md)
 
-![记录中的 v6 先预热两个读出头，再用 LoRA 联合微调，最后用分开的决策与单框开发集选模。](../docs/project-readme/assets/training.png)
+![正式模型训练时 先预热两个读出头，再用 LoRA 联合微调，最后用分开的决策与单框开发集选模。](../docs/project-readme/assets/training.png)
 
-图中参数来自存档的 v6 实验。下文的批次大小、评测间隔和学习率由 `configs/head.json` 和
+图中参数来自已归档的训练运行。下文的批次大小、评测间隔和学习率由 `configs/head.json` 和
 `configs/train.json` 决定。
 
 <a name="prepare-jsonl"></a>
@@ -87,7 +87,7 @@ laya-multimodal train --model "$warmup_checkpoint" --data "$data" \
 Qwen 使用 `--visual-only`。处理波形音频时，使用 Gemma 4 的训练配置。通过 `CUDA_VISIBLE_DEVICES`
 选择显卡。四卡训练可把两条命令中的 `laya-multimodal train`
 替换成 `torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train`，
-也可按 v6 的启动示例执行。 [v6 两阶段示例](project-readme/multimodal.md#reproduce)
+也可按训练教程的启动示例执行。 [两阶段训练示例](project-readme/multimodal.md#reproduce)
 
 预热命令的 `--require-original-base` 会检查是否从原始基座模型初始化。另起一轮微调时，可以从
 兼容的已训练检查点开始。只保存模型头或 LoRA 适配器的检查点仍引用原始基座权重。

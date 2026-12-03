@@ -41,6 +41,6 @@ python -m laya_multimodal.train --help
 
 The packaged trainer uses the files in the installed source checkout. Start a fresh run with a
 new output directory. For a continuation, pass `--resume` and the original model, dataset,
-configuration and GPU count. [Native training](docs/finetune.md) · [v6 tutorial](docs/project-readme/multimodal.md)
+configuration and GPU count. [Native training](docs/finetune.md) · [Training tutorial](docs/project-readme/multimodal.md)
 
 [Container deployment](docs/docker.md) · [Native clients](docs/multimodal-clients.md)

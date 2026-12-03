@@ -1,11 +1,11 @@
-# v6 experiment guide
+# Model and training tutorial
 
 **English** · [简体中文](../../docs_zh/project-readme/index.md)
 
-This tutorial follows the Qwen3.5-4B v6 experiment from 1.5 million training records to the
-checkpoint selection procedure. The v6 data includes text, images and video frames. The
-recorded inference examples use the published v1 checkpoint for text and vision, and a trained
-Gemma checkpoint for audio. [Recorded requests and responses](recorded-inference.md)
+This tutorial follows the published Qwen3.5-4B checkpoint from its 1.5 million text, image and
+video training records to checkpoint selection. The inference examples use the published
+checkpoint for text and vision and a trained Gemma checkpoint for audio.
+[Recorded requests and responses](recorded-inference.md)
 
 ## Start with one example
 
@@ -24,11 +24,11 @@ Gemma checkpoint for audio. [Recorded requests and responses](recorded-inference
 | Goal | Guide | What to prepare |
 | --- | --- | --- |
 | Replay a prediction or draw a box | [Recorded inference](recorded-inference.md) | A trained checkpoint and the bundled media files |
-| Compare input modalities and answer types | [39 training examples by modality and answer type](multimodal-current-io-examples.md) | Qwen v6 text, images and video, plus Gemma audio |
-| Browse the v6 training tasks | [192 training examples by task](multimodal-current-examples.md) | Source data and complete JSON across 64 modality–task groups |
-| Reproduce training or continue a run | [Four-GPU training](multimodal.md#reproduce) · [Resume](multimodal.md#resume) · [SwanLab](multimodal.md#swanlab) | The original Qwen backbone, v6 data and free GPUs, or the original run's snapshots |
+| Compare input modalities and answer types | [39 training examples by modality and answer type](multimodal-current-io-examples.md) | Qwen text, images and video, plus Gemma audio |
+| Browse the training tasks | [192 training examples by task](multimodal-current-examples.md) | Source data and complete JSON across 64 modality–task groups |
+| Reproduce training or continue a run | [Four-GPU training](multimodal.md#reproduce) · [Resume](multimodal.md#resume) · [SwanLab](multimodal.md#swanlab) | The original Qwen backbone, training data and free GPUs, or the original run's snapshots |
 | Compare checkpoints | [Evaluation and calibration](multimodal.md#evaluate) · [Matched development results](multimodal-current.md#matched-development) | The same rows, input budgets and metric definitions |
-| Merge LoRA or export GGUF | [Export and deployment](multimodal-release.md) | A trained checkpoint or the published v1 files |
+| Merge LoRA or export GGUF | [Export and deployment](multimodal-release.md) | A trained checkpoint or the published files |
 
 ## Read the tutorial locally
 
@@ -50,9 +50,10 @@ Restart the preview to load edits from `docs/` and `docs_zh/`.
 | Path | Contents |
 | --- | --- |
 | `docs/project-readme/assets/` | Diagrams, original sample rows and media, processor traces, training recipes and the CPU exercise |
-| `multimodal-data/open-jev-omni-qwen-filtered-v6/native/` | Local training, warmup, development and calibration rows |
+| `multimodal-data/qwen-training/native/` | Local training, warmup, development and calibration rows |
 | `models/pretrained/Qwen3.5-4B/` | Original backbone for training |
-| `multimodal-runs/qwen4b-v6-fresh/` | Run logs, checkpoints and optimizer snapshots |
+| `multimodal-runs/qwen4b-training/` | Run logs, checkpoints and optimizer snapshots |
 
-The download commands use the published v1 weights. The tutorial identifies which tasks use a
-local v6 checkpoint. [Checkpoints and releases](multimodal-release.md)
+On another machine, point the training commands to your local JSONL splits and media. The
+download commands load the published weights for inference.
+[Checkpoints and release files](multimodal-release.md)

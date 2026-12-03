@@ -10,7 +10,7 @@ nav:
       - Training and evaluation:
           - finetune.md
           - benchmarks.md
-          - v6 experiment guide: project-readme
+          - Model and training tutorial: project-readme
           - evals.md
           - guardrail-limitations.md
       - Serving and deployment:

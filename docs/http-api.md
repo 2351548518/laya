@@ -113,12 +113,12 @@ object. The structured HTTP state uses one Box question.
 {
   "type": "box",
   "box": {
-    "left": 0.2833353281021118,
-    "top": 0.05103161931037903,
-    "right": 0.7077599167823792,
-    "bottom": 0.6876010894775391
+    "left": 0.28951215744018555,
+    "top": 0.05619452893733978,
+    "right": 0.6514711976051331,
+    "bottom": 0.6091340780258179
   },
-  "confidence": 0.8567110896110535
+  "confidence": 0.8449451923370361
 }
 ```
 
@@ -159,30 +159,30 @@ PY
     "route": {
       "type": "choice",
       "choice": "billing",
-      "confidence": 0.9996,
+      "confidence": 0.999,
       "probabilities": {
-        "billing": 0.9998,
-        "technical": 0.0002
+        "billing": 0.9995,
+        "technical": 0.0005
       }
+    },
+    "refund": {
+      "type": "noul",
+      "noul": 0.9975
     },
     "urgency": {
       "type": "score",
-      "score": 0.6437999999999999,
-      "confidence": 0.0343,
+      "score": 0.7404999999999999,
+      "confidence": 0.0,
       "probabilities": {
-        "0": 0.511,
-        "1": 0.3342,
-        "2": 0.1548
+        "0": 0.444,
+        "1": 0.3715,
+        "2": 0.1845
       },
       "legend": {
         "0": "routine",
         "1": "time-sensitive",
         "2": "critical"
       }
-    },
-    "refund": {
-      "type": "noul",
-      "noul": 0.9976
     }
   },
   "usage": {

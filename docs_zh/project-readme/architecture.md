@@ -1,12 +1,12 @@
-# v6 模型架构与张量维度
+# 模型架构与张量维度
 
 [English](../../docs/project-readme/architecture.md) · **简体中文**
 
-v6 在预训练的 **Qwen3.5-4B** 基座上加两个任务头。输入由状态、问题和引用的媒体组成，基座把它们编码为
+正式模型在预训练的 **Qwen3.5-4B** 基座上加两个任务头。输入由状态、问题和引用的媒体组成，基座把它们编码为
 一条隐藏状态序列。Choice、Noul、Score 由共享候选打分头读取，Box 由单框定位头读取。两个分支都直接返回
 结构化答案，`usage.output_tokens = 0`。[Qwen3.5-4B 配置](https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/config.json)
 
-[![v6 架构图，展示从图像和视频 patch、文本 token 到候选打分和单框定位的张量维度](../../docs/project-readme/assets/architecture.svg)](../../docs/project-readme/assets/architecture.svg)
+[![模型架构图，展示从图像和视频 patch、文本 token 到候选打分和单框定位的张量维度](../../docs/project-readme/assets/architecture.svg)](../../docs/project-readme/assets/architecture.svg)
 
 模型图从下往上读。先沿输入穿过处理器和语言骨干，再根据题型选一个顶部任务头。下文用 `B` 表示批次大小，
 `L` 表示补齐后的序列长度，`K` 表示补齐后的候选项数，`H = 2560` 表示语言模型的隐藏维度。
@@ -29,10 +29,10 @@ v6 在预训练的 **Qwen3.5-4B** 基座上加两个任务头。输入由状态�
    候选标记的位置依据媒体展开后的 tokenizer 偏移量计算。
    [预处理和提示模板](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/multimodal.py#L528)
 3. **形成骨干模型序列。** 视觉向量填入展开的媒体占位位置，其余位置使用文本或模板的嵌入。微批拼接时
-   把各序列左填充到同一长度，候选位置同步后移等量。本次 v6 训练的单条上下文上限为 16,384 token。
+   把各序列左填充到同一长度，候选位置同步后移等量。这次训练的单条上下文上限为 16,384 token。
    [微批拼接](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L407)
 
-Qwen v6 处理文本、图片和视频画面。样例对视频设置 `video_audio: false`，根据记录抽取 4、8 或 16 帧。
+该 Qwen 检查点处理文本、图片和视频画面。样例对视频设置 `video_audio: false`，根据记录抽取 4、8 或 16 帧。
 音频波形由具备音频能力且已训练的 Gemma 检查点处理。[音频与视频推理](multimodal.md#audio-and-video)
 
 | 实测输入 | `input_ids` | 视觉网格 `[Tg, Hg, Wg]` | 候选标记位置 |

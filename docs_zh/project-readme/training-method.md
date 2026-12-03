@@ -1,13 +1,13 @@
-# v6 联合训练与参数更新
+# 联合训练与参数更新
 
 [English](../../docs/project-readme/training-method.md) · **简体中文**
 
-v6 的两个监督训练阶段统一使用 `python -m laya_multimodal.train`。头部预热从原始 Qwen3.5-4B 权重
+两个监督训练阶段统一使用 `python -m laya_multimodal.train`。头部预热从原始 Qwen3.5-4B 权重
 开始，联合 LoRA 监督微调（SFT）从预热选中的检查点开始。每条 JSONL 记录根据题型计算决策或单框损失，
 两个分支的梯度在同一个优化器循环中汇总。
 [联合训练器](https://github.com/2351548518/laya/blob/main/laya_multimodal/train.py#L699) · [复现命令](multimodal.md#reproduce)
 
-[![v6 训练流程图，展示头部预热、LoRA、四卡微批、损失和参数更新](../../docs/project-readme/assets/training.svg)](../../docs/project-readme/assets/training.svg)
+[![联合训练流程图，展示头部预热、LoRA、四卡微批、损失和参数更新](../../docs/project-readme/assets/training.svg)](../../docs/project-readme/assets/training.svg)
 
 从上往下读训练图，先确认两个阶段各更新哪些权重，再看 LoRA 的张量形状，最后沿四张 GPU 走完一次优化器更新。
 [SVG 矢量图](../../docs/project-readme/assets/training.svg) · [PNG 高清图](../../docs/project-readme/assets/training.png)

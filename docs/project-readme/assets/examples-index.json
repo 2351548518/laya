@@ -1,5 +1,4 @@
 {
-  "edition": "open-jev-omni-qwen-filtered-v6",
   "train_sha256": "2d37aa072b74802bedc091ac858e3b9a9200c4782e18fd89832ccc9e285df7d0",
   "io": [
     {
@@ -293,13 +292,13 @@
       "question_id": "decision"
     },
     {
-      "id": "divide-maxwell:1042.mp4",
-      "source": "teowu/DIVIDE-MaxWell:official-train-MOS",
+      "id": "videofeedback:0000409:visual quality",
+      "source": "TIGER-Lab/VideoFeedback:annotated",
       "modality": "video",
       "type": "score",
       "task": "video_visual_quality_decision",
-      "line_number": 179154,
-      "byte_offset": 762864956,
+      "line_number": 183017,
+      "byte_offset": 775040242,
       "question_id": "decision"
     }
   ],
@@ -425,13 +424,13 @@
       "question_id": "decision"
     },
     {
-      "id": "when2call:a705a83ae3c1faef1779535a3e81943a6868124266ceee636c2fa32104abfd70:invoke",
-      "source": "nvidia/When2Call:v6-next-action",
+      "id": "v4:f2209285af61a08012f624059464fdd6f41657059dda472afc9adc70e9c3ff90",
+      "source": "openbmb/UltraData-SFT-Agent-2609",
       "modality": "text",
       "type": "noul",
       "task": "invoke_or_respond",
-      "line_number": 1249576,
-      "byte_offset": 6406226018,
+      "line_number": 505020,
+      "byte_offset": 2197547643,
       "question_id": "decision"
     },
     {
@@ -1935,13 +1934,13 @@
       "question_id": "decision"
     },
     {
-      "id": "divide-maxwell:1042.mp4",
-      "source": "teowu/DIVIDE-MaxWell:official-train-MOS",
+      "id": "videofeedback:1002883:visual quality",
+      "source": "TIGER-Lab/VideoFeedback:annotated",
       "modality": "video",
       "type": "score",
       "task": "video_visual_quality_decision",
-      "line_number": 179154,
-      "byte_offset": 762864956,
+      "line_number": 182070,
+      "byte_offset": 772039724,
       "question_id": "decision"
     },
     {

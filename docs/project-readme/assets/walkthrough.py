@@ -1,4 +1,4 @@
-"""Exercise v6's readouts and losses on CPU, with optional checks of the sample index."""
+"""Exercise the model readouts and losses on CPU, with optional checks of the sample index."""
 
 import argparse
 import json
@@ -95,12 +95,12 @@ def check_calculations():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", type=Path, help="Path to the local v6 native/ directory")
+    parser.add_argument("--data", type=Path, help="Path to the training corpus native directory")
     args = parser.parse_args()
     result = {"scope": "CPU examples with synthetic hidden states", "heads": run_heads(),
               "worked_calculations": check_calculations()}
     if args.data is not None:
-        result["verified_v6_examples"] = check_examples(args.data.resolve())
+        result["verified_training_examples"] = check_examples(args.data.resolve())
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

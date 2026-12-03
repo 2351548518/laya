@@ -9,7 +9,7 @@ generated answer tokens. [Question types and confidence](questions-and-answers.m
 
 ## Start in the repository root
 
-Use the published Qwen3.5-4B v1 checkpoint to run the Python example on a text request and
+Use the published Qwen3.5-4B checkpoint to run the Python example on a text request and
 a bundled photo. The replay guide includes the original requests, media and responses from CPU
 inference. For waveform audio, use a trained Gemma 4 checkpoint with audio support.
 [Local inference quickstart](multimodal.md) · [Replay recorded predictions](project-readme/recorded-inference.md)
@@ -19,13 +19,13 @@ inference. For waveform audio, use a trained Gemma 4 checkpoint with audio suppo
 | Task | Start here |
 | --- | --- |
 | Write a question or draw a predicted box | [Question types](questions-and-answers.md) · [Single-box grounding](grounding.md) |
-| Prepare JSONL, train or resume | [Joint training](finetune.md) · [Reproduce the v6 run](project-readme/index.md) |
+| Prepare JSONL, train or resume | [Joint training](finetune.md) · [Model and training tutorial](project-readme/index.md) |
 | Compare checkpoints or measure latency | [Model evaluation](benchmarks.md) · [Text decision evaluation](evals.md) |
 | Call a local model over HTTP | [HTTP quickstart and request contract](http-api.md) · [Python and TypeScript clients](multimodal-clients.md) |
 | Deploy a checkpoint | [Docker](docker.md) · [GGUF with llama.cpp-jev](multimodal-release.md) · [Checkpoint integrity](security.md) |
 | Integrate decisions into an application | [Decision workflows](use-cases.md) · [Routing](routing.md) · [Prediction hooks](hooks/index.md) |
 | Look up a command or signature | [CLI and MCP](cli-mcp.md) · [Python API](reference/index.md) |
 
-The v6 case study traces a training record through the processor, backbone, head and loss. Its
+The training tutorial traces a record through the processor, backbone, head and loss. Its
 diagrams label tensor dimensions, and its evaluation tables name the checkpoint and data split
 for every result. [Model architecture](project-readme/architecture.md) · [Training method](project-readme/training-method.md)

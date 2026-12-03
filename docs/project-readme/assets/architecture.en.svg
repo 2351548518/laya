@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1320" height="1928" viewBox="0 0 1320 1928" role="img" aria-labelledby="title description" xml:lang="en">
-  <title id="title">Tensor shapes in the Qwen3.5-4B v6 decision model</title>
+  <title id="title">Tensor shapes in the Qwen3.5-4B decision model</title>
   <desc id="description">Read from the bottom to the top. Four vision patches merge into one 2560-wide language token. The language backbone keeps the same sequence shape. The readouts return candidate logits or one image box and a quality score.</desc>
   <defs>
     <style>
@@ -37,7 +37,7 @@
   </defs>
 
   <rect width="1320" height="1928" fill="#fdfdfa" />
-  <text x="660" y="56" class="title center">Qwen3.5-4B v6 decision model</text>
+  <text x="660" y="56" class="title center">Qwen3.5-4B decision model</text>
   <text x="660" y="88" class="small center">B: batch size · L: left-padded sequence length · K: padded candidates · P: vision patches</text>
 
 
@@ -376,6 +376,6 @@
     <path d="M232 1634V1591" class="arrow" />
     <path d="M660 1634V1591" class="arrow" />
     <path d="M1088 1634V1591" class="arrow" />
-    <text x="660" y="1910" class="small center">Thumbnail inputs are illustrative. Grids and lengths come from v6 processor traces. Other shapes follow the model configuration.</text>
+    <text x="660" y="1910" class="small center">Thumbnail inputs are illustrative. Grids and lengths come from measured processor traces. Other shapes follow the model configuration.</text>
   </g>
 </svg>

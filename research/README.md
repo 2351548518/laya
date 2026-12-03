@@ -1,6 +1,6 @@
 # Research
 
-Use the native always-local decision engine for reproducible evaluations. For the v6
+Use the native decision engine for reproducible local evaluations. For the published model's
 training and benchmark protocol, see the [native benchmark guide](../BENCHMARKS.md) and
 [project tutorial](../docs/project-readme/multimodal.md#evaluate).
 

@@ -9,7 +9,7 @@ localization quality logit. [Head architecture](project-readme/architecture.md)
 ## Prediction contract
 
 Load a checkpoint trained with single-box supervision. This example uses the published
-Qwen3.5-4B v1 and the bundled 600 × 400 photo. The `target` instruction refers to the cup
+Qwen3.5-4B checkpoint and the bundled 600 × 400 photo. The `target` instruction refers to the cup
 filled with coffee. The cyan frame is drawn from the actual Python response below.
 [Download the checkpoint](multimodal-release.md) · [Original PNG](project-readme/assets/recorded-examples/coffee.png)
 
@@ -41,12 +41,12 @@ The recorded `target` answer was
 {
   "type": "box",
   "box": {
-    "left": 0.28996288776397705,
-    "top": 0.05097738280892372,
-    "right": 0.7005718350410461,
-    "bottom": 0.7678744792938232
+    "left": 0.2928767800331116,
+    "top": 0.04761476442217827,
+    "right": 0.7095880508422852,
+    "bottom": 0.7472249865531921
   },
-  "confidence": 0.8757568001747131
+  "confidence": 0.8823270797729492
 }
 ```
 
@@ -57,8 +57,8 @@ coordinates by 600 and vertical ones by 400 to reproduce the figure.
 
 | Corner | Pixel calculation | Approximate pixels |
 | --- | --- | --- |
-| Top left | `(left × 600, top × 400)` | `(174, 20)` |
-| Bottom right | `(right × 600, bottom × 400)` | `(420, 307)` |
+| Top left | `(left × 600, top × 400)` | `(176, 19)` |
+| Bottom right | `(right × 600, bottom × 400)` | `(426, 299)` |
 
 The raw `confidence` is an estimate of intersection over union (IoU) with the target. With
 a fitted Box calibration, this field estimates the probability that IoU reaches 0.5 on images

@@ -1,9 +1,9 @@
-# v6 实验指南
+# 模型与训练教程
 
 [English](../../docs/project-readme/index.md) · **简体中文**
 
-教程以 Qwen3.5-4B v6 实验为例，说明如何组织 150 万条训练记录、运行联合训练并选择检查点。
-v6 数据包含文本、图片和视频帧。文本与视觉的实测推理使用已发布的 v1 检查点，音频实测使用
+教程以 正式发布的 Qwen3.5-4B 模型为例，说明如何组织 150 万条训练记录、运行联合训练并选择检查点。
+训练数据包含文本、图片和视频帧。文本与视觉的实测推理使用正式发布的检查点，音频实测使用
 已训练的 Gemma 检查点。[实测请求与响应](recorded-inference.md)
 
 ## 第一次怎么读
@@ -21,9 +21,9 @@ v6 数据包含文本、图片和视频帧。文本与视觉的实测推理使�
 | 想做什么 | 从这里开始 | 需要准备 |
 | --- | --- | --- |
 | 复跑推理或画出预测框 | [实测推理](recorded-inference.md) | 已训练的检查点和仓库提供的媒体文件。 |
-| 对照不同输入模态与题型 | [按模态与题型查看 39 条训练样例](multimodal-current-io-examples.md) | Qwen v6 文本、图像和视频，以及 Gemma 音频。 |
-| 浏览 v6 的训练任务 | [按任务查看 192 条训练样例](multimodal-current-examples.md) | 64 个模态与任务组合的来源、媒体与完整 JSON。 |
-| 启动四卡训练或查看已有训练 | [复现两阶段训练](multimodal.md#reproduce) · [读日志与续训](multimodal.md#resume) · [SwanLab 实时曲线](multimodal.md#swanlab) | 原始 Qwen3.5-4B、v6 数据和可用 GPU。查看已有训练时使用它的日志。 |
+| 对照不同输入模态与题型 | [按模态与题型查看 39 条训练样例](multimodal-current-io-examples.md) | Qwen 文本、图像和视频，以及 Gemma 音频。 |
+| 浏览训练任务 | [按任务查看 192 条训练样例](multimodal-current-examples.md) | 64 个模态与任务组合的来源、媒体与完整 JSON。 |
+| 启动四卡训练或查看已有训练 | [复现两阶段训练](multimodal.md#reproduce) · [读日志与续训](multimodal.md#resume) · [SwanLab 实时曲线](multimodal.md#swanlab) | 原始 Qwen3.5-4B、训练语料和可用 GPU。查看已有训练时使用对应日志。 |
 | 解释指标、比较检查点 | [评测与校准](multimodal.md#evaluate) · [同集结果](multimodal-current.md#matched-development) | 相同的分片、样本范围和指标定义。 |
 | 合并 LoRA、转 GGUF、选择量化版本 | [导出与部署](multimodal-release.md) | 本地训练检查点或已发布权重。 |
 
@@ -47,8 +47,8 @@ python scripts/docs_site.py serve --dev-addr 127.0.0.1:8001
 | 路径 | 用途 |
 | --- | --- |
 | `docs/project-readme/assets/` | 教程图、真实样例索引、处理器形状记录、两阶段配置和 CPU 演示。 |
-| `multimodal-data/open-jev-omni-qwen-filtered-v6/native/` | 本地 v6 的训练、预热、验证、校准 JSONL 和对应的媒体引用。 |
+| `multimodal-data/qwen-training/native/` | 本地的训练、预热、验证、校准 JSONL 和对应的媒体引用。 |
 | `models/pretrained/Qwen3.5-4B/` | 从头训练时的原始基座。 |
-| `multimodal-runs/qwen4b-v6-fresh/` | v6 本地训练的日志、配置、可推理检查点和优化器快照。 |
+| `multimodal-runs/qwen4b-training/` | 正式模型训练的日志、配置、可推理检查点和优化器快照。 |
 
-目前教程中的公开下载链接对应 v1 已发布权重，本地 v6 检查点的位置及用途列在发布章节。 [检查点与版本](multimodal-release.md)
+在其他机器上复现训练时，将命令中的数据路径改为当地的 JSONL 分片及媒体目录。通过公开链接下载的正式权重可直接推理。 [训练检查点与发布模型](multimodal-release.md)
