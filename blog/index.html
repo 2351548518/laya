@@ -91,9 +91,9 @@
           <h2>模型架构</h2>
           <p>处理器将状态、题目和引用的视觉内容组织为输入序列。Qwen3.5-4B 的视觉编码器把图像和视频帧拆成 patch，视觉合并层把视觉向量投影到 2,560 维，再填入语言序列中的媒体位置。共享语言骨干有 32 层，每组包含三层 Gated DeltaNet 和一层门控全注意力。</p>
           <figure class="architecture-art">
-            <a href="assets/architecture.svg"><img src="assets/model-flow.zh.png" width="1160" height="624" loading="lazy"
-              alt="文本和媒体经处理器和共享骨干编码后分流至候选打分头与单框定位头"></a>
-            <figcaption>输入数据经过共享骨干，按题型进入两个任务头。<a href="assets/architecture.svg">打开详细张量维度图</a></figcaption>
+            <a href="assets/architecture.png"><img src="assets/architecture.png" width="1672" height="941" loading="lazy"
+              alt="自下而上的 Qwen3.5-4B 架构图。文本 token 和视觉 token 进入共享语言骨干，最终隐藏状态由候选打分头和单框定位头读取。"></a>
+            <figcaption>从下往上阅读，文本、图像和视频画面先经过编码，再按题型进入对应的任务头。<a href="assets/architecture.png">打开高清 PNG</a></figcaption>
           </figure>
           <p>候选打分头分别取序列末尾与候选标记位置的隐藏状态，投影到 256 维后做归一化点积，得到 Choice、Noul 和 Score 使用的候选概率。单框定位头从查询和图像位置的隐藏状态预测四个归一化边界值及质量分。运行时直接读取两个头部的输出，报告的答案生成 token 数为 0。 <a href="../zh-CN/project-readme/architecture/">架构与代码详解</a></p>
           <h3>训练和导出</h3>
