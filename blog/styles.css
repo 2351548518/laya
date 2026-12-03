@@ -120,7 +120,8 @@ table .model-cell { white-space: nowrap; }
 .example-card h3, .example-card h4 { margin: 0 0 .6rem; }
 .example-card p:last-child { margin-bottom: 0; }
 .example-card blockquote { margin: .7rem 0; padding: .45rem .72rem; border-inline-start: 3px solid #229282; background: var(--teal-pale); color: #173b3a; }
-.result-list { display: grid; gap: .6rem; margin: .8rem 0 .3rem; font-size: .93rem; line-height: 1.55; }
+.result-list { display: grid; gap: .5rem; margin: .8rem 0 .3rem; font-size: .93rem; line-height: 1.55; }
+.result-list > div { padding-block-end: .4rem; border-block-end: 1px dashed #b0bfce; }
 .result-list dt { color: var(--ink); font-weight: 650; }
 .result-list dd { margin: .15rem 0 0; color: var(--subtle); overflow-wrap: anywhere; }
 .result-list strong { color: var(--ink); }
