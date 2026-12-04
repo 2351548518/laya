@@ -95,7 +95,7 @@
               alt="自下而上的 Qwen3.5-4B 架构图。文本 token 和视觉 token 进入共享语言骨干，最终隐藏状态由候选打分头和单框定位头读取。"></a>
             <figcaption>从下往上阅读，文本、图像和视频画面先经过编码，再按题型进入对应的任务头。<a href="assets/architecture.png?v=c0991da891">打开高清 PNG</a></figcaption>
           </figure>
-          <p>候选打分头分别取序列末尾与候选标记位置的隐藏状态，投影到 256 维后做归一化点积，得到 Choice、Noul 和 Score 使用的候选概率。单框定位头从查询和图像位置的隐藏状态预测四个归一化边界值及质量分。运行时直接读取两个头部的输出，报告的答案生成 token 数为 0。 <a href="../zh-CN/project-readme/architecture/">架构与代码详解</a></p>
+          <p>候选打分头分别取序列末尾与候选标记位置的隐藏状态，投影到 256 维后计算带缩放的归一化点积，再将得分转换为 Choice、Noul 和 Score 使用的候选概率。单框定位头读取最后一个有效 token 的隐藏状态，其中已融合文本和视觉信息，据此预测四个归一化边界坐标和定位质量分。每道题直接读取对应任务头的输出，生成的答案 token 数为 0。 <a href="../zh-CN/project-readme/architecture/">架构与代码详解</a></p>
           <h3>训练和导出</h3>
           <p>先在 30,720 条记录上预热两个任务头，再用 150 万条记录联合微调任务头、语言 LoRA 和视觉合并层。候选任务的主要监督目标是标签分布的交叉熵，Box 使用坐标 L1、GIoU 和质量损失。正式检查点取联合训练第 23,438 步，发布时已合并语言 LoRA。 <a href="../zh-CN/project-readme/training-method/">训练方法与超参数</a> · <a href="https://huggingface.co/Qwen/Qwen3.5-4B">基座模型</a></p>
         </section>
