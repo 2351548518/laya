@@ -68,6 +68,10 @@ checkpoint's effective `max_len` raise an error.
 Questions that use the same state can share media decoding. For Qwen3.5, the runtime can also
 reuse matching visual features across questions during inference.
 
+CPU inference uses FP32 by default. With explicit `dtype=torch.bfloat16`, the backbone and
+visual feature extraction use CPU autocast so they can run the FP32 visual merger. The
+candidate scorer and Box head still compute in FP32.
+
 For runnable file-based examples and a checkpoint smoke test, use the examples and verification
 commands from the repository root. [Native example](https://github.com/2351548518/laya/blob/main/examples/README.md) ·
 [Checkpoint smoke test](https://github.com/2351548518/laya/blob/main/verify/README.md) ·

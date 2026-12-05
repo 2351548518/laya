@@ -24,13 +24,14 @@
 1. **把媒体绑定到引用位置。** `normalize_record` 以 JSONL 所在目录为基准解析相对路径。
    `record_input` 为该题构造请求。图片可以位于状态、题目或选项内。Box 题选择一张搜索图。
    [加载和输入绑定](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py)
-2. **构造对应的输入模板。** `MultimodalAgent._prepare` 为候选题渲染 `Candidate 1: … ->` 一类的候选行，
-   为 Box 题渲染目标描述。处理器展开媒体占位符，返回 token ID、注意力掩码和对应的像素张量及网格。
-   候选标记的位置依据媒体展开后的 tokenizer 偏移量计算。
-   [预处理和提示模板](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/multimodal.py#L528)
-3. **形成骨干模型序列。** 视觉向量填入展开的媒体占位位置，其余位置使用文本或模板的嵌入。微批拼接时
-   把各序列左填充到同一长度，候选位置同步后移等量。这次训练的单条上下文上限为 16,384 token。
-   [微批拼接](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L428)
+2. **构造对应的输入模板。** `models/prompts.py` 用 `Candidate 1: … ->` 一类的标记渲染决策提示词。
+   `MultimodalAgent._prepare` 用目标描述构造 Box 提示词，并把有明确类型的媒体交给处理器。
+   处理器展开媒体占位符，返回 token ID、注意力掩码、像素张量和网格。候选标记的位置根据 tokenizer
+   偏移量计算。选项中内嵌的图片只改变它之后的标记位置。
+   [提示词格式](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/prompts.py) · [媒体预处理](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/multimodal.py)
+3. **形成骨干模型序列。** 视觉向量填入展开的媒体占位位置，其余位置使用文本或模板的嵌入。
+   `collate_multimodal_inputs` 将微批中的各序列左填充至同一长度，候选位置同步后移等量。
+   入门配置的单条上下文上限为 16,384 token。[批次与显存设置](../finetune.md#batch-and-memory-settings)
 
 该 Qwen 检查点处理文本、图片和视频画面。样例对视频设置 `video_audio: false`，根据记录抽取 4、8 或 16 帧。
 音频波形由具备音频能力且已训练的 Gemma 检查点处理。[音频与视频推理](multimodal.md#audio-and-video)
@@ -78,8 +79,8 @@
 | 门控 MLP | 上投影和门投影均为 9216 维，门投影经 SiLU 后与上投影逐元素相乘。 | 下投影前 `[B, L, 9216]` |
 
 注意力输出投影和 MLP 下投影恢复 2560 维，以完成残差相加。末层 RMSNorm 保留
-`last_hidden_state [B, L, 2560]`。两个任务分支通过 `base.model(..., use_cache=False)` 得到这一张量。
-[骨干前向和候选 logits](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/multimodal.py#L720)
+`last_hidden_state [B, L, 2560]`。候选打分和 Box 分支共用同一骨干前向调用，并设置 `use_cache=False`。
+[骨干与读出源码](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/multimodal.py)
 
 <a name="candidate-scorer"></a>
 
@@ -102,7 +103,7 @@
 解码时恢复选项的规范顺序并应用可用的概率校准。Choice 取概率最大的选项键，Noul 取 `P(true)`，Score 返回
 等级索引的期望 `Σ i × p[i]`，索引从 0 开始。例如三个档位的概率为 `[0.2, 0.5, 0.3]`，期望为 1.1，
 而准确率评测中使用的最大概率档位是 1。
-[输出解码](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/multimodal.py#L768) · [HTTP 置信度字段](../http-api.md#confidence-three-numbers-not-interchangeable)
+[HTTP 置信度字段](../http-api.md#confidence-three-numbers-not-interchangeable)
 
 <a name="single-box-head"></a>
 

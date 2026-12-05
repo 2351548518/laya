@@ -29,15 +29,18 @@ the target. [Open the image and complete JSON](multimodal-current-examples.md#ro
    to the JSONL directory. `record_input` builds the model request for the target question.
    Images can appear in the state, question or criteria. A Box question selects a single search
    image. [Loader and input binding](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py)
-2. **Build a template for the selected head.** `MultimodalAgent._prepare` renders candidate
-   strings such as `Candidate 1: … ->` for the scorer, or a target description for Box. The
-   processor expands image or video placeholders and returns token IDs, an attention mask and
-   the corresponding pixels and grids. Candidate positions are resolved from tokenizer offsets
-   after expansion. [Processor and prompt construction](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/multimodal.py#L528)
+2. **Build a template for the selected head.** `models/prompts.py` renders decision
+   prompts with markers such as `Candidate 1: … ->`. `MultimodalAgent._prepare` builds the
+   Box prompt from the target description and passes typed media to the processor. The processor
+   expands media placeholders and returns token IDs, an attention mask, and the pixels and grids.
+   Candidate positions are then resolved from the tokenizer offsets. Images inline in options
+   shift only the candidate markers after them.
+   [Prompt formatting](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/prompts.py) · [Media preparation](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/multimodal.py)
 3. **Form the backbone sequence.** Visual embeddings occupy the expanded placeholder positions.
-   Other positions contain text and template embeddings. Example sequences are left-padded
-   to the longest request in their microbatch, and candidate positions shift by the same padding
-   amount. Training uses a 16,384-token context limit. [Batch collation](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L428)
+   Other positions contain text and template embeddings. `collate_multimodal_inputs` left-pads
+   sequences to the longest request in their microbatch and shifts candidate positions by the
+   same amount. The starter recipes use a 16,384-token context limit.
+   [Batch and memory settings](../finetune.md#batch-and-memory-settings)
 
 The Qwen checkpoint reads text, images and video frames. Its video requests supply four, eight or sixteen
 frames depending on the row and use `video_audio: false`. Waveform input uses a trained
@@ -89,8 +92,9 @@ layer**, eight times. Both variants receive and return a residual stream of shap
 | Gated MLP | Up and gate branches each project to 9216. SiLU gates the up branch. | `[B, L, 9216]` before the down projection |
 
 The attention output projection and the MLP down projection restore width 2560 for their residual
-additions. The final RMSNorm preserves `last_hidden_state [B, L, 2560]`. The task paths call
-`base.model(..., use_cache=False)` and read this tensor. [Backbone forward and task logits](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/multimodal.py#L720)
+additions. The final RMSNorm preserves `last_hidden_state [B, L, 2560]`. The candidate and Box
+paths use the same backbone call with `use_cache=False`.
+[Backbone and readout implementation](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/multimodal.py)
 
 <a name="candidate-scorer"></a>
 
@@ -118,7 +122,7 @@ The decoder restores canonical candidate order and applies the available probabi
 Choice returns the most probable candidate key. Noul returns `P(true)`. Score returns the expected
 level index `Σ i × p[i]`, with levels starting at zero. For probabilities `[0.2, 0.5, 0.3]`
 on levels 0–2 the reported score is 1.1. The modal level for accuracy calculations is 1.
-[Decoding](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/multimodal.py#L768) · [Confidence fields](../http-api.md#confidence-three-numbers-not-interchangeable)
+[Confidence fields](../http-api.md#confidence-three-numbers-not-interchangeable)
 
 <a name="single-box-head"></a>
 

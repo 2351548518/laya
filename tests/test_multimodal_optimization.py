@@ -352,7 +352,8 @@ def test_qwen_text_batch_keeps_state_order_and_media_boundaries(monkeypatch, bud
 
 
 @pytest.mark.parametrize("kind", ["image", "video"])
-def test_real_native_qwen_vision_reuse_preserves_full_sequence_logits(kind):
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_real_native_qwen_vision_reuse_preserves_full_sequence_logits(kind, dtype):
     from test_decision_backbones import tiny_qwen_config
     Qwen3_5ForConditionalGeneration = pytest.importorskip(
         "transformers.models.qwen3_5.modeling_qwen3_5").Qwen3_5ForConditionalGeneration
@@ -360,7 +361,9 @@ def test_real_native_qwen_vision_reuse_preserves_full_sequence_logits(kind):
     torch.manual_seed(105)
     torch.set_num_threads(1)
     agent = tiny_agent()
-    agent.model = Qwen3_5ForConditionalGeneration(tiny_qwen_config()).eval()
+    agent.dtype = dtype
+    agent.model = Qwen3_5ForConditionalGeneration(tiny_qwen_config()).to(dtype=dtype).eval()
+    agent.model.model.visual.merger.float()
     agent.model.decision_scorer = CandidateScorer(32, 16).eval()
     from laya_multimodal.models.grounding import GroundingHead
     agent.model.grounding_head = GroundingHead(32, 16, 1, "single-v1").eval()
@@ -371,7 +374,7 @@ def test_real_native_qwen_vision_reuse_preserves_full_sequence_logits(kind):
                   _candidate_positions=torch.tensor([[3, 4]]))
     vision = agent.model.config.vision_config
     width = vision.in_channels * vision.temporal_patch_size * vision.patch_size**2
-    inputs["pixel_values" if kind == "image" else "pixel_values_videos"] = torch.randn(4, width)
+    inputs["pixel_values" if kind == "image" else "pixel_values_videos"] = torch.randn(4, width, dtype=dtype)
     inputs[kind + "_grid_thw"] = torch.tensor([[1, 2, 2]])
     with torch.no_grad():
         expected = agent._logits(inputs, 2)

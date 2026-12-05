@@ -126,6 +126,8 @@ class GroundingHead(nn.Module):
             raise ValueError("single-box architecture does not support multi-object detection")
         with torch.autocast(device_type=hidden.device.type, enabled=False):
             if not multiple:
+                # Four coordinates and one quality logit use the same final valid state.
+                # 四个坐标值和一个质量 logit 都由最后一个有效 token 的隐藏状态读出。
                 query = last_valid_state(hidden, attention_mask).float()
                 raw = self.single(query)[:, None]
                 return {"boxes": ordered_boxes(raw[..., :4]), "quality_logits": raw[..., 4]}

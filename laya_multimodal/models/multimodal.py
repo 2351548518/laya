@@ -1,9 +1,4 @@
-"""Local multimodal backbones with a compact, non-generative typed decision head.
-
-The language model's vocabulary projection is replaced with a projection onto option slots.
-Its image/audio encoders and temporal frame inputs remain part of the trainable backbone.
-No captioner, speech recognizer, generation loop or hosted inference service is involved.
-"""
+"""Native media processing, backbone inference and typed decision answers."""
 from __future__ import annotations
 
 import inspect
@@ -17,7 +12,6 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 import shutil
 import string
 import tempfile
@@ -28,11 +22,13 @@ import numpy as np
 import torch
 
 from .base import DecisionAgent
+from ..data import input_modality
 from ..decisions.questions import QTYPES, render_criterion, render_options, serialize_state, unpermute_probs
 from ..decisions.calibration import confidence_from_probs, temp_bucket
 from ..decisions.confidence import apply_confidence_gate, check_min_confidence
 from ..decisions.hooks import PredictContext, aggregate_usage, compose_hooks, dispatch, normalise_hooks, validate_timeout
 from .readout import CandidateScorer, candidate_positions
+from .prompts import CANDIDATE_MARKER, render_decision_prompt, replace_candidate_markers
 from .modality_calibration import ordinal_probabilities, validate_ordinal_calibration
 from .revisions import default_checkpoint, resolve_revision, snapshot_revision, verify_digests
 from ..decisions.image_assets import ImageReferences
@@ -528,54 +524,19 @@ class MultimodalAgent(DecisionAgent):
     def _prepare(self, request, qdef, *, max_len=None, load_media=None, load_image=None, box_image_scale=1.):
         q = self._to_internal(qdef)
         is_box = q["t"] == "box"
-        options = [] if is_box else render_options(q)
         candidate = not is_box and getattr(self, "readout", "letter") == "candidate"
-        if candidate and q["t"] == "choice":
-            options = [render_criterion(value) if value not in (None, "") and re.fullmatch(r"(?:[A-Za-z]|c\d+|\d+)", str(key))
-                       else options[i] for i, (key, value) in enumerate(q["crit"].items())]
-        capacity = 256 if candidate else len(self.symbols)
-        if len(options) > capacity:
-            raise ValueError("multimodal questions support at most %d options; shortlist or split the question" % capacity)
-        order = q.get("option_order", list(range(len(options))))
         image_refs = request.get("image")
         image_refs = image_refs if isinstance(image_refs, ImageReferences) else None
-        if image_refs is not None:
-            content, images, audios, metadata = [], [], [], {}
-        else:
-            content, images, audios, metadata = self._media(request) if load_media is None else load_media()
+        state_text = request.get("text", "")
         spans = []
         if is_box:
-            if image_refs is None and (len(images) != 1 or request.get("video") is not None):
-                raise ValueError("Box currently requires exactly one image; select a video frame or image explicitly")
-            state_text = request.get("text", "")
             if image_refs is not None:
                 state_text = image_refs.box_state(state_text, q["ins"])
             prompt = "State: %s\nLocate in the image: %s\nReturn the target bounding box." % (state_text, q["ins"])
-        elif candidate:
-            parts = ["State: %s\n%s question: %s\nOptions:\n" % (request.get("text", ""), q["t"], q["ins"])]
-            # Insert markers before the chat template adds image tokens, so the
-            # suffix positions can be recovered from the rendered prompt.
-            suffix = image_refs.candidate_marker if image_refs is not None else " ->"
-            offset = len(parts[0])
-            for slot, index in enumerate(order):
-                row = "Candidate %d: %s" % (slot + 1, options[index])
-                start = offset + len(row)
-                spans.append((start, start + len(suffix)))
-                parts.append(row + suffix + "\n")
-                offset = start + len(suffix) + 1
-            parts.append("Decide using the full state, question and candidates.")
-            prompt = "".join(parts)
-        elif getattr(self, "prompt_version", "v1") == "v2":
-            if q["t"] == "choice":
-                options = [render_criterion(value) if value not in (None, "") else str(key)
-                           for key, value in q["crit"].items()]
-            prompt = "State: %s\n%s question: %s\n" % (request.get("text", ""), q["t"], q["ins"])
-            prompt += "\n".join("%s: %s" % (self.symbols[slot], options[index]) for slot, index in enumerate(order))
-            prompt += "\nReturn only one answer label from: " + ", ".join(self.symbols[:len(options)]) + "."
         else:
-            prompt = "%s question: %s\n" % (q["t"], q["ins"])
-            prompt += "\n".join("%s: %s" % (self.symbols[slot], options[index]) for slot, index in enumerate(order))
-            prompt += "\nState: %s\nSelect exactly one option. Answer with its letter or digit only." % request.get("text", "")
+            marker = image_refs.candidate_marker if candidate and image_refs is not None else CANDIDATE_MARKER
+            prompt, spans = render_decision_prompt(q, state_text, self.symbols, candidate=candidate,
+                                                   version=getattr(self, "prompt_version", "v1"), marker=marker)
         if image_refs is not None:
             content, image_ids = image_refs.split_prompt(prompt)
             if is_box and q["ins"] not in image_refs.box_targets and len(set(image_ids)) != 1:
@@ -583,23 +544,19 @@ class MultimodalAgent(DecisionAgent):
             decode = load_image or read_image
             selected = (image_refs.images[i] for i in image_ids)
             images = [decode(os.fspath(value)) if isinstance(value, (str, os.PathLike)) else value for value in selected]
-            metadata["images"] = len(images)
+            audios, metadata = [], {"images": len(images)}
         else:
+            content, images, audios, metadata = self._media(request) if load_media is None else load_media()
+            if is_box and (len(images) != 1 or request.get("video") is not None):
+                raise ValueError("Box currently requires exactly one image; select a video frame or image explicitly")
             content = [*content, {"type": "text", "text": prompt}]
         messages = [{"role": "user", "content": content}]
         text = self.processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
                                                    enable_thinking=False)
         if candidate and image_refs is not None:
-            parts = text.split(image_refs.candidate_marker)
-            if len(parts) != len(spans) + 1:
-                raise ValueError("processor template changed the candidate suffix")
-            spans = []
-            offset = 0
-            for part in parts[:-1]:
-                start = offset + len(part)
-                offset = start + len(" ->")
-                spans.append((start, offset))
-            text = " ->".join(parts)
+            # Recover the candidate markers at their actual positions between typed media parts.
+            # 按聊天模板的实际排布恢复候选标记，保留其在媒体片段之间的位置。
+            text, spans = replace_candidate_markers(text, image_refs.candidate_marker, len(spans))
         kwargs = {"text": text, "return_tensors": "pt", "padding": False}
         metadata = metadata.copy()
         native_frames = metadata.pop("_native_video_frames", None)
@@ -645,6 +602,8 @@ class MultimodalAgent(DecisionAgent):
             elif images:
                 replacements = inputs.pop("text_replacement_offsets", [])
                 if replacements and replacements[0]:
+                    # Only replacements before a marker shift that marker's tokenizer offset.
+                    # 只有位于某个候选标记前的媒体展开，才会改变该标记的偏移。
                     ends = [(item["span"][1], item["new_span"][1] - item["span"][1])
                             for item in replacements[0]]
                     text_length += ends[-1][1]
@@ -675,10 +634,8 @@ class MultimodalAgent(DecisionAgent):
             raise ValueError("this checkpoint has no grounding head; train a grounding checkpoint first")
         if multiple and base.grounding_head.architecture == "single-v1":
             raise ValueError("single-box architecture does not support multi-object detection")
-        values = {key: value for key, value in inputs.items() if not key.startswith("_")}
-        with torch.autocast(device_type=self.device.type, dtype=self.dtype, enabled=self.device.type == "cuda"):
-            out = base.model(**values, use_cache=False, return_dict=True)
-        result = base.grounding_head(out.last_hidden_state, inputs.get("attention_mask"), multiple=multiple)
+        hidden = self._backbone_hidden_state(base, inputs)
+        result = base.grounding_head(hidden, inputs.get("attention_mask"), multiple=multiple)
         if any(not torch.isfinite(value).all() for value in result.values()):
             raise RuntimeError("multimodal backbone returned nonfinite grounding predictions")
         return result
@@ -717,15 +674,28 @@ class MultimodalAgent(DecisionAgent):
         return {"model": self.model_id, "objects": sorted(objects, key=lambda value: -value["confidence"]),
                 "usage": {"input_tokens": tokens, "output_tokens": 0, "forward_passes": len(labels), "truncated": False}}
 
+    def _backbone_autocast(self):
+        device_type = self.device.type
+        # Reduced-precision activations can meet FP32 projector weights on CPU and CUDA.
+        # CPU 和 CUDA 上的低精度激活都可能经过保留为 FP32 的投影层。
+        cpu_mixed_precision = device_type == "cpu" and self.dtype in (torch.bfloat16, torch.float16)
+        return torch.autocast(device_type=device_type, dtype=self.dtype,
+                              enabled=device_type == "cuda" or cpu_mixed_precision)
+
+    def _backbone_hidden_state(self, base, inputs):
+        # Head-only fields stay local to the readout, and a decision needs no generation cache.
+        # 仅任务头使用的字段不传入骨干，一次决策也无需生成缓存。
+        values = {key: value for key, value in inputs.items() if not key.startswith("_")}
+        with self._backbone_autocast():
+            return base.model(**values, use_cache=False, return_dict=True).last_hidden_state
+
     def _logits(self, inputs, count):
-        with torch.autocast(device_type=self.device.type, dtype=self.dtype,
-                            enabled=self.device.type == "cuda"):
-            if getattr(self, "readout", "letter") == "candidate":
-                values = {key: value for key, value in inputs.items() if key != "_candidate_positions"}
-                base = self.model.get_base_model() if _is_adapter_model(self.model) else self.model
-                out = base.model(**values, use_cache=False, return_dict=True)
-                logits = base.decision_scorer(out.last_hidden_state, inputs["_candidate_positions"])[:, :count].float()
-            else:
+        if getattr(self, "readout", "letter") == "candidate":
+            base = self.model.get_base_model() if _is_adapter_model(self.model) else self.model
+            hidden = self._backbone_hidden_state(base, inputs)
+            logits = base.decision_scorer(hidden, inputs["_candidate_positions"])[:, :count].float()
+        else:
+            with self._backbone_autocast():
                 out = self.model(**inputs, use_cache=False, return_dict=True, **self._forward_options)
                 logits = out.logits[:, -1, :count].float()
         if not torch.isfinite(logits).all():
@@ -747,7 +717,7 @@ class MultimodalAgent(DecisionAgent):
                 or any(not callable(getattr(encoder, "get_" + kind + "_features", None)) for kind, _, _ in fields)):
             return inputs
         features = {}
-        with torch.autocast(device_type=self.device.type, dtype=self.dtype, enabled=self.device.type == "cuda"):
+        with self._backbone_autocast():
             for kind, pixel, grid in fields:
                 pixels, geometry = inputs[pixel], inputs.get(grid)
                 if geometry is None:
@@ -915,8 +885,7 @@ class MultimodalAgent(DecisionAgent):
                 results = []
                 with self._lock:
                     self.model.eval()
-                    requests = ((request, next((kind for kind in ("video", "audio", "image")
-                                                if request.get(kind) is not None), "text"))
+                    requests = ((request, input_modality(request))
                                 for request in map(self._input, ctx.states))
                     for packed, group in groupby(requests, key=lambda item: batch_text and item[1] == "text"):
                         if packed:

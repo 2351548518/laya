@@ -177,6 +177,8 @@ def sample_frames(path: str, n: int = 4, duration_s: Optional[float] = None) -> 
     if duration_s <= 0:
         times = [0.0]
     else:
+        # Sample slice centers to avoid overrepresenting opening and closing frames.
+        # 在等长时间片的中点采帧，避免开头和结尾画面占比过高。
         times = [duration_s * (i + 0.5) / n for i in range(n)]
     frames, got = [], []
     for t in times:

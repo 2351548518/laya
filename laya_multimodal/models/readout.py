@@ -19,6 +19,8 @@ class CandidateScorer(nn.Module):
         self.log_scale = nn.Parameter(torch.tensor(math.log(10.)))
 
     def forward(self, hidden, positions):
+        # Batch collation left-pads inputs, so the last position holds the complete prompt state.
+        # 微批输入采用左填充，序列的最后一个位置包含完整提示的上下文。
         mask = positions >= 0
         gathered = hidden.gather(1, positions.clamp_min(0)[..., None].expand(-1, -1, hidden.shape[-1]))
         with torch.autocast(device_type=hidden.device.type, enabled=False):
@@ -39,6 +41,7 @@ def candidate_positions(offsets, original_text_length, spans):
     if boundaries is not None and boundaries.dtype == torch.long:
         # Most tokenizers emit ordered offsets; ignore special/padding tokens.
         # Resolve all candidate markers with one scan and batched binary search.
+        # 跳过特殊及补齐 token。在偏移有序时，用批量二分查找候选标记。
         valid = (offsets[:, 1] > offsets[:, 0]).nonzero().flatten()
         ordered = offsets[valid]
         if len(ordered) and bool((ordered[1:] >= ordered[:-1]).all()):

@@ -64,6 +64,9 @@ JSON 中的布尔值写作 `false`。用 `video_frames` 设置采样帧数，并
 检查点有效 `max_len` 的请求会报错。[视频实测](project-readme/recorded-inference.md#video-decision)
 
 同一输入下的多道题可共享解码后的媒体。Qwen3.5 在推理时还可以在多道题之间复用符合条件的视觉特征。
+
+CPU 推理默认使用 FP32。显式指定 `dtype=torch.bfloat16` 时，骨干前向和视觉特征提取通过 CPU
+autocast 执行，以便处理保留 FP32 权重的视觉合并层。候选打分头和单框定位头仍使用 FP32 计算。
 [可运行示例](https://github.com/2351548518/laya/blob/main/examples/README.md) · [检查点冒烟测试](https://github.com/2351548518/laya/blob/main/verify/README.md) · [CLI](cli-mcp.md) · [Python API](reference/multimodal.md)
 
 <a name="from-input-to-answer"></a>

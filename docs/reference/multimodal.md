@@ -4,8 +4,9 @@
 
 Load a trained native checkpoint with `laya_multimodal.MultimodalAgent(path, device="cpu")`. Use
 `predict(state, questions)` for one input or `predict_batch(states, questions)` to apply
-the same question definitions to each state in order. Each question has its own prompt and
-forward pass. Results contain `answers`, `usage`, the input `modality` and decoded media metadata.
+the same question definitions to each state in order. Each question has its own prompt.
+Compatible Qwen3.5 candidate text prompts can share a forward pass with `batch_size > 1`.
+Results contain `answers`, `usage`, the input `modality` and decoded media metadata.
 
 Pass local media paths in the state object or as keyword arguments to `predict`.
 Video requests can set `video_frames` and `video_audio` in the state object. Native waveform
