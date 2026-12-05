@@ -201,6 +201,15 @@ def test_visual_only_training_rejects_lost_audio_and_wrong_native_processor(tmp_
     validate_visual_training(tmp_path, 'models/Qwen3.5-4B')
     with pytest.raises(ValueError, match='context budgets'):
         validate_visual_training(tmp_path, 'models/Qwen3.5-4B', 8192)
+    path = tmp_path / 'train.jsonl'
+    sample = json.loads(path.read_text())
+    sample['training_admission']['tokens'] = 16385
+    path.write_text(json.dumps(sample) + '\n')
+    with pytest.raises(ValueError, match='token count.*train'):
+        validate_visual_training(tmp_path, 'models/Qwen3.5-4B', 16384)
+    sample['training_admission']['tokens'] = 16384
+    path.write_text(json.dumps(sample) + '\n')
+    validate_visual_training(tmp_path, 'models/Qwen3.5-4B', 16384)
     for state in ({'audio': 'clip.wav'}, {'video': 'clip.mp4'}, {'video': 'clip.mp4', 'video_audio': True}):
         (tmp_path / 'train.jsonl').write_text(json.dumps({'id': 'unsafe', 'state': state, 'questions': questions}) + '\n')
         with pytest.raises(ValueError, match='audio cannot be discarded'):

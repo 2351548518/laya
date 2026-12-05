@@ -139,7 +139,9 @@ uses the model's observed IoU against the target.
 | `shuffle_options` | Permute order-safe choices and realign targets to the original keys. |
 | `distributed_decision_eval` | Shard decision evaluation across the training ranks and restore the original order before reporting. |
 
-A processed example above `max_micro_tokens` runs on its own within the `max_len` context limit.
+The padded workload is the longest processed input length multiplied by the number of records
+in the microbatch. With an 8,192-token budget, two compatible 4,000-token records can share a
+microbatch. A single 12,000-token record runs in its own microbatch when `max_len` is 16,384.
 
 For Qwen LoRA, the visual encoder stays frozen. The default recipe trains language adapters,
 the visual merger and both readouts. Gradient checkpointing, group learning rates and cosine

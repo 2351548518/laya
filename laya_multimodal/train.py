@@ -1028,13 +1028,21 @@ def _visual_row_validator(model, max_len, require_admission):
             raise ValueError('training_admission must be an object')
         admitted = admission.get('processor')
         if split == 'train' and not admitted and require_admission:
-            raise ValueError('Qwen3.5 training requires native processor admission for every training row')
+            raise ValueError('Qwen3.5 training requires native processor admission for every training row: '
+                             + str(row.get('id')))
+        if admitted is not None and (not isinstance(admitted, str) or not admitted):
+            raise ValueError('training_admission.processor must be a nonempty path')
         if admitted and admitted not in verified_processors:
             if Path(admitted).resolve() != expected_processor:
                 raise ValueError('Training view was admitted using a different backbone processor: ' + str(admitted))
             verified_processors.add(admitted)
         if max_len is not None and admitted and admission.get('max_len') != max_len:
             raise ValueError('Native admission and training context budgets must match')
+        if admitted and 'tokens' in admission:
+            tokens = admission['tokens']
+            if type(tokens) is not int or tokens < 1 or (max_len is not None and tokens > max_len):
+                raise ValueError('Native admission token count is outside the training context budget: '
+                                 + str(row.get('id')))
 
     return validate
 

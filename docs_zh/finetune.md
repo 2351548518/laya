@@ -135,7 +135,8 @@ python -m json.tool "$work/native/test.jsonl"
 | `shuffle_options` | 重排允许换序的选择题，将目标对齐原候选键。 |
 | `distributed_decision_eval` | 将决策评测分给训练 rank，汇总指标前恢复原顺序。 |
 
-单条样本处理后超过 `max_micro_tokens` 时会独立成批，单条上下文上限由 `max_len` 控制。
+微批补齐后的 token 数等于其中最长输入的 token 数乘以样本数。预算为 8,192 时，两条各 4,000 token
+的兼容样本可以合批。`max_len` 为 16,384 时，一条 12,000 token 的样本会独立运行。
 
 Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、视觉特征合并模块（visual merger）和
 两个模型头。可配置梯度检查点、分组学习率以及预热后的余弦衰减。
