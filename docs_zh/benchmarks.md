@@ -11,8 +11,9 @@
 ## 准确率与校准
 
 使用 `scripts/multimodal/evaluate.py` 运行测试。`--suite-manifest` 读取 `prepare_dataset.py`
-生成的清单，并核对指定 JSONL 的校验值。直接评测已有文件时，可用 `--decisions` 指定决策记录，
-用 `--grounding` 指定定位记录。
+生成的清单。评测器核对所选 JSONL 的 SHA-256 及已声明的数量。`records` 统计 JSONL 记录数，
+`decisions` 统计实际评分的全部题目数，包含 Box。直接评测已有文件时，可用 `--decisions`
+指定决策记录，用 `--grounding` 指定定位记录。
 
 ```bash
 model=models/jev-multimodal-qwen3.5-4b
@@ -45,6 +46,25 @@ python scripts/multimodal/evaluate.py --model "$model" \
 | 离线评测的 `harmonic_accuracy` | 全体决策样本的准确率，每条决策权重相同。只有同时评测决策和正例框时才输出。 |
 
 [文本评测器](evals.md) · [同开发集结果](project-readme/multimodal-current.md#matched-development)
+
+<a name="public-benchmark-protocols"></a>
+
+## 公开评测协议
+
+在评测清单的分片条目中设置 `protocol`，就能从同一批预测中计算附加指标。单分片 `--suite`
+和全量 `--all-suites` 都会将附加指标写入分片报告的 `decisions.diagnostics`。
+全量评测的输出目录还包含 `summary.json`，汇总各分片的主要指标。
+
+| 评测集 | `protocol` | 附加指标 |
+| --- | --- | --- |
+| ProcessBench | `processbench` | 各子集分别计算首错定位准确率和全对解答的识别准确率。两者的调和平均是该基准的 F1，再计算各子集的平均 F1。转换后的选项键 `0` 表示全对。 |
+| AgentProcessBench | `agent_process` | 步骤质量各类别的召回率、混淆计数和宏平均 F1，首错步骤准确率，以及分上下文长度的准确率。 |
+| HelpSteer3 偏好强度 | `preference_strength` | 精确档位、相差至多一档和偏好方向准确率。方向按偏好回复一、持平、偏好回复二的三组概率质量比较。 |
+| Who&When | `failure_attribution` | 责任 Agent 准确率和关键错误步骤准确率，另记录允许相差一步的准确率。 |
+
+每个分片使用单一公开来源。若受数据转换或上下文上限影响而筛除样本，记录原始规模与实际覆盖。
+横向比较固定候选决策和公开的生成式结果时，注明提示词与候选项。
+[ProcessBench 评分代码](https://github.com/QwenLM/ProcessBench/blob/main/code/run_eval.py) · [HelpSteer3 标注](https://huggingface.co/datasets/nvidia/HelpSteer3) · [Who&When 论文](https://proceedings.mlr.press/v267/zhang25cq.html)
 
 <a name="calibrate-confidence"></a>
 

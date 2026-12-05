@@ -7,6 +7,7 @@ import os
 import numpy as np
 import torch
 
+from .decision_diagnostics import DECISION_PROTOCOLS
 from ..decisions.questions import QTYPES, unpermute_probs
 from ..decisions.calibration import ece_score, temp_bucket
 from ..training.reporting import log_training_event
@@ -110,14 +111,17 @@ def collect_records(agent, rows, micro_batch=4, *, max_micro_tokens=None):
         inputs = prepared[0] if len(prepared) == 1 else collate_multimodal_inputs(
             prepared, getattr(agent.tok, "pad_token_id", 0) or 0)
         logits = agent._logits(inputs, max(len(entry[4]) for entry in metadata)).detach().cpu().numpy()
-        for values, (index, row, qid, q, target, modality) in zip(logits, metadata):
+        for values, (index, row, qid, q, target, modality, length) in zip(logits, metadata):
             values = unpermute_probs(values[:len(target)], q.get("option_order"))
             records[index] = {"qtype": QTYPES[q["t"]], "logits": values, "target": np.asarray(target),
                             "k": len(target), "modality": modality, "id": row.get("id"), "qid": qid,
                             "example_hash": example_hash(row, qid, row["questions"][qid]), "group": row.get("group"),
                             "calibration_group": _calibration_group(row),
                             "source": row.get("source", row.get("dataset", "custom")),
-                            "task": (row.get("quality") or {}).get("decision_task") or row.get("benchmark_task")}
+                            "task": (row.get("quality") or {}).get("decision_task") or row.get("benchmark_task"),
+                            "category": row.get("category") if isinstance(row.get("category"), str) else None,
+                            "choice_keys": tuple(q.get("crit", ())) if q["t"] == "choice" else None,
+                            "input_tokens": length}
         old = finished
         finished += len(metadata)
         if old // 200 < finished // 200:
@@ -144,18 +148,18 @@ def collect_records(agent, rows, micro_batch=4, *, max_micro_tokens=None):
         modality = record_modality(row)
         if row.get("_image_assets") and media.get("images") == 0:
             modality = "text"
-        metadata.append((index, row, qid, q, target, modality))
+        metadata.append((index, row, qid, q, target, modality, length))
     if prepared:
         collect_batch()
     return records
 
 
 def metrics(records, temperature=None, temperature_by_options=None, modality_calibration=None,
-            ordinal_calibration=None, *, slices=False):
+            ordinal_calibration=None, *, slices=False, protocol=None):
     """Compute exact-level accuracy, NLL, Brier and ECE with modality slices."""
     temperature = temperature or [1.0] * 3
     temperature_by_options = temperature_by_options or {}
-    scores = []
+    scores, protocol_rows = [], []
     for rec in records:
         qt, k = rec["qtype"], rec["k"]
         calibration = (modality_calibration or {}).get(rec["modality"], {})
@@ -170,6 +174,8 @@ def metrics(records, temperature=None, temperature_by_options=None, modality_cal
             p = np.exp(z - z.max())
             p /= p.sum()
         target = rec["target"]
+        if protocol is not None:
+            protocol_rows.append((rec, p))
         correct = int(target[p.argmax()] == target.max())
         confidence = float(p.max())
         ordinal = np.arange(k) @ (p - target) if qt == QTYPES["score"] else None
@@ -177,6 +183,7 @@ def metrics(records, temperature=None, temperature_by_options=None, modality_cal
                        "nll": float(-(target * np.log(np.maximum(p, 1e-12))).sum()),
                        "brier": float(((p - target) ** 2).sum()), "modality": rec["modality"],
                        "qtype": qt, "source": rec.get("source"), "task": rec.get("task"),
+                       "category": rec.get("category"),
                        "score_mae": float(abs(ordinal)) if ordinal is not None else None,
                        "score_normalized_mae": float(abs(ordinal) / max(1, k - 1)) if ordinal is not None else None,
                        "score_rps": float(np.square(np.cumsum(p - target)[:-1]).sum() / max(1, k - 1))
@@ -199,10 +206,13 @@ def metrics(records, temperature=None, temperature_by_options=None, modality_cal
                               for m in sorted({r["modality"] for r in scores})},
               "by_type": {name: summarize([r for r in scores if r["qtype"] == qt]) for name, qt in QTYPES.items()}}
     if slices:
-        for key in ("source", "task"):
+        for key in ("source", "task", "category"):
             groups = {}
             for row in scores:
                 if row[key] is not None:
                     groups.setdefault(row[key], []).append(row)
-            result["by_" + key] = {name: summarize(group) for name, group in sorted(groups.items())}
+            if groups or key != "category":
+                result["by_" + key] = {name: summarize(group) for name, group in sorted(groups.items())}
+    if protocol_rows:
+        result["diagnostics"] = {"protocol": protocol, **DECISION_PROTOCOLS[protocol](protocol_rows)}
     return result

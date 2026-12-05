@@ -13,6 +13,7 @@ from laya_multimodal.training.qwen_delta import qwen_training_delta
 from laya_multimodal.models.multimodal import MultimodalAgent
 from laya_multimodal.models.modality_calibration import (fit_ordinal_calibration, ordinal_probabilities,
                                         validate_ordinal_calibration)
+from laya_multimodal.decisions.questions import QTYPES
 from laya_multimodal.evaluation.native_metrics import metrics
 from test_multimodal import tiny_agent
 
@@ -63,6 +64,41 @@ def test_missing_ordinal_bucket_preserves_fitted_modality_temperature():
     identity = agent._decode(logits, question)
     assert not identity["calibrated"]
     assert identity["score"] == round(float(np.arange(3) @ ordinal_probabilities(record["logits"])), 4)
+
+
+def test_benchmark_protocols_score_individual_failure_modes():
+    def record(keys, target, predicted, *, kind="choice", **metadata):
+        logits, labels = np.zeros(len(keys)), np.zeros(len(keys))
+        logits[predicted], labels[target] = 10.0, 1.0
+        return dict(k=len(keys), qtype=QTYPES[kind], logits=logits, target=labels,
+                    modality="text", choice_keys=keys, **metadata)
+
+    normal = [record(keys, 0, predicted, category="math") for keys, predicted in [
+        (("0", "1", "2"), 0), (("1", "0", "2"), 0), (("2", "1", "0"), 2),
+    ]]
+    report = metrics(normal, slices=True, protocol="processbench")
+    assert report["by_category"]["math"]["accuracy"] == pytest.approx(2 / 3)
+    assert report["diagnostics"]["macro_f1"] == pytest.approx(2 / 3)
+
+    choices = ("correct", "neutral", "error")
+    steps = [record(choices, target, predicted, task="step_quality", input_tokens=16384)
+             for target, predicted in [(0, 0), (1, 0), (2, 2)]]
+    steps.append(record(("none", "3", "5"), 2, 1, task="first_error", input_tokens=16385))
+    report = metrics(steps, protocol="agent_process")["diagnostics"]
+    assert report["step_quality"]["by_class"]["neutral"]["recall"] == 0.0
+    assert report["step_quality"]["confusion"]["neutral"]["correct"] == 1
+    assert report["first_error"]["error_step_accuracy"] == 0.0
+    assert report["by_context_length"]["first_error:over_16384"]["n"] == 1
+
+    preference = [record(tuple(range(7)), 1, 2, kind="score")]
+    report = metrics(preference, protocol="preference_strength")
+    assert report["overall"]["accuracy"] == 0.0
+    assert report["diagnostics"]["within_one_accuracy"] == report["diagnostics"]["direction_accuracy"] == 1.0
+
+    attribution = [record(("alice", "bob"), 0, 0, qid="responsible_agent"),
+                   record(("0", "1", "2"), 1, 2, qid="decision")]
+    report = metrics(attribution, protocol="failure_attribution")["diagnostics"]
+    assert (report["agent_accuracy"], report["step_accuracy"], report["step_within_one_accuracy"]) == (1, 0, 1)
 
 
 @pytest.mark.parametrize("mutation", ["bucket", "nan", "size", "negative", "sum", "kind"])

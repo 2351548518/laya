@@ -313,8 +313,16 @@ def test_example_verifier_and_benchmark_execute_the_native_contract(tmp_path, mo
     evaluate.main(args)
     frozen = json.loads(evaluation_output.read_text(encoding="utf-8"))
     assert frozen["decisions"] == report["decisions"] and frozen["grounding"] == report["grounding"]
-    assert frozen["datasets"]["suite"]["name"] == "mixed"
+    assert frozen["datasets"]["suite"]["name"] == "mixed" and frozen["records"] == 2
     suite_spec = json.loads(manifest.read_text(encoding="utf-8"))
+    snapshot = evaluation_output.read_bytes()
+    for field, message in (("records", "Evaluated 2 records"), ("decisions", "Scored 2 questions")):
+        suite_spec["splits"]["mixed"][field] = 3
+        manifest.write_text(json.dumps(suite_spec), encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
+            evaluate.main(args)
+        assert evaluation_output.read_bytes() == snapshot
+        suite_spec["splits"]["mixed"][field] = 2
     suite_spec["splits"]["mixed"]["max_len"] = 32768
     manifest.write_text(json.dumps(suite_spec), encoding="utf-8")
     evaluate.main(args)

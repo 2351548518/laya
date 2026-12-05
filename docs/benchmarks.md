@@ -10,8 +10,10 @@ each result. [Training data splits](finetune.md#prepare-jsonl)
 ## Accuracy and calibration
 
 Use `scripts/multimodal/evaluate.py` to score a prepared test suite. `--suite-manifest` takes
-the manifest from `prepare_dataset.py` and verifies the selected JSONL's checksum. For existing
-split files, pass `--decisions` for decision records and `--grounding` for single-box records.
+the manifest from `prepare_dataset.py`. The evaluator checks the selected JSONL's SHA-256
+and any declared counts. `records` counts JSONL records, while `decisions` counts all scored
+questions, including Box. For existing split files, pass `--decisions` for decision records
+and `--grounding` for single-box records.
 
 ```bash
 model=models/jev-multimodal-qwen3.5-4b
@@ -46,6 +48,25 @@ single-box Acc@IoU ≥ 0.5. Record the definition of `A` when comparing scores.
 | Offline evaluator's `harmonic_accuracy` | Overall accuracy, giving each evaluated decision equal weight. This field appears when both decisions and positive boxes are present. |
 
 [Text evaluator](evals.md) · [Matched development results](project-readme/multimodal-current.md#matched-development)
+
+## Public benchmark protocols
+
+Set `protocol` in a suite's manifest entry to compute additional metrics from the same
+predictions. Both `--suite` and `--all-suites` write these metrics under `decisions.diagnostics`
+in the suite report. The `--all-suites` output directory also contains `summary.json` with
+selected metrics for each suite.
+
+| Suite | Manifest protocol | Additional metrics |
+| --- | --- | --- |
+| ProcessBench | `processbench` | Per-subset first-error and all-correct accuracies, their harmonic mean (the benchmark's F1), and mean F1 across subsets. The conversion uses choice key `0` for all-correct solutions. |
+| AgentProcessBench | `agent_process` | Per-label recall, confusion counts and macro F1 for step quality, exact first-error localization, and accuracy by context length. |
+| HelpSteer3 preference | `preference_strength` | Exact-level accuracy, within-one-level accuracy and preference direction accuracy. Direction compares the total probability for response 1, a tie and response 2. |
+| Who&When | `failure_attribution` | Responsible-agent accuracy and decisive-step accuracy, with a separate result allowing one step of tolerance. |
+
+Keep each public source in a separate suite. Record the original size and the retained
+coverage if conversion or context limits exclude examples. Report the exact prompt and
+candidate set when comparing fixed-choice predictions with published generative results.
+[ProcessBench scorer](https://github.com/QwenLM/ProcessBench/blob/main/code/run_eval.py) · [HelpSteer3 annotations](https://huggingface.co/datasets/nvidia/HelpSteer3) · [Who&When paper](https://proceedings.mlr.press/v267/zhang25cq.html)
 
 ## Calibrate confidence
 

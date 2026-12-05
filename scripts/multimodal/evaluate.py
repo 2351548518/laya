@@ -1,4 +1,4 @@
-"""Evaluate local typed decisions and single-box targets without dataset-specific tooling."""
+"""Evaluate local typed decisions and single-box targets."""
 import argparse
 import json
 from pathlib import Path
@@ -11,8 +11,9 @@ from laya_multimodal.models.multimodal import MultimodalAgent
 from laya_multimodal.data import load_rows, read_records
 from laya_multimodal.evaluation.native_metrics import harmonic_accuracy as harmonic_accuracy
 from laya_multimodal.evaluation.benchmark_suites import (
-    BenchmarkSettings, collect_native, load_benchmark_suites, run_benchmarks, score_native,
+    BenchmarkSettings, _score_suite, _verify_suite, collect_native, load_benchmark_suites, run_benchmarks, score_native,
 )
+from laya_multimodal.training.checkpoint import _atomic_json
 from laya_multimodal.training.distributed import distributed_context
 
 
@@ -33,24 +34,20 @@ def main(argv=None):
     parser.add_argument('--video-cache')
     parser.add_argument('--video-cache-size', type=int, default=0, help='decoded clips to retain in memory')
     args = parser.parse_args(argv)
-    suite_path = None
-    suite_max_len = None
+    suite = None
     if args.all_suites:
         if not args.suite_manifest or args.suite or args.decisions or args.grounding:
             parser.error('--all-suites requires --suite-manifest without individual inputs')
     elif args.suite_manifest or args.suite:
         if not args.suite_manifest or not args.suite or args.decisions or args.grounding:
             parser.error('Use --suite and --suite-manifest together, or pass individual files')
-        manifest = json.loads(args.suite_manifest.read_text(encoding='utf-8'))
-        entry = manifest.get('splits', {}).get(args.suite)
-        if manifest.get('status') != 'complete' or not entry:
-            parser.error('Suite is missing from the completed manifest')
-        suite_max_len = entry.get('max_len')
-        if suite_max_len is not None and (type(suite_max_len) is not int or suite_max_len < 1):
-            parser.error('Suite max_len must be a positive integer')
-        suite_path = args.suite_manifest.parent / entry['file']
-        if file_fingerprint(suite_path) != entry['sha256']:
-            parser.error('Suite contents differ from the manifest')
+        try:
+            suite = load_benchmark_suites(args.suite_manifest).get(args.suite)
+            if suite is None:
+                parser.error('Suite is missing from the completed manifest')
+            identity = _verify_suite(suite)
+        except (ValueError, OSError) as error:
+            parser.error(str(error))
     elif not args.decisions and not args.grounding:
         parser.error('Provide --decisions, --grounding, or a named suite')
     if min(args.micro_batch, args.grounding_micro_batch, args.max_micro_tokens) < 1 or (
@@ -76,12 +73,12 @@ def main(argv=None):
             raise RuntimeError(f"Benchmark evaluation failed. See {args.out / 'summary.json'}")
         return
     output = args.out.resolve()
-    for source in (args.decisions, args.grounding, suite_path, args.suite_manifest):
+    for source in (args.decisions, args.grounding, suite.path if suite else None, args.suite_manifest):
         if source and (output == source.resolve() or
                        (output.is_file() and source.is_file() and output.samefile(source))):
             parser.error('--out must refer to a separate file from the input datasets')
     agent = MultimodalAgent(args.model, device=args.device)
-    context_limit = args.max_len if args.max_len is not None else suite_max_len
+    context_limit = args.max_len if args.max_len is not None else suite.max_len if suite else None
     if context_limit is not None:
         agent.max_len = context_limit
     if args.video_cache:
@@ -94,20 +91,22 @@ def main(argv=None):
         video_cache_size=args.video_cache_size, output_tokens=0, datasets={})
     decision_rows = load_rows(args.decisions) if args.decisions else []
     box_rows = load_grounding_rows(args.grounding) if args.grounding else []
-    if suite_path:
-        for row in read_records(suite_path):
+    if suite:
+        for row in read_records(suite.path):
             (box_rows if 'grounding' in row else decision_rows).append(row)
-        result['datasets']['suite'] = dict(name=args.suite, path=str(suite_path.resolve()), sha256=entry['sha256'])
+        result['datasets']['suite'] = dict(name=suite.name, path=str(suite.path), sha256=suite.sha256)
     part = collect_native(agent, decision_rows, box_rows, grounding_metrics, settings)
-    result.update(score_native(agent, [part]))
+    if suite:
+        result.update(_score_suite(agent, suite, identity, [(len(decision_rows) + len(box_rows), part)]))
+    else:
+        result.update(score_native(agent, [part]))
     if decision_rows and args.decisions:
         result['datasets']['decisions'] = dict(path=str(args.decisions.resolve()), sha256=file_fingerprint(args.decisions))
     if box_rows and args.grounding:
         result['datasets']['grounding'] = dict(path=str(args.grounding.resolve()), sha256=file_fingerprint(args.grounding))
-    report = json.dumps(result, ensure_ascii=False, indent=2)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(report + '\n', encoding='utf-8')
-    print(report)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_json(output, result)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == '__main__':

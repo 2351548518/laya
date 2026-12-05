@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from time import perf_counter
 
+from .decision_diagnostics import DECISION_PROTOCOLS
 from .evaluator import file_fingerprint
 from .native_metrics import collect_records, harmonic_accuracy, merge_grounding, metrics
 from ..data import read_records
@@ -26,6 +27,7 @@ class BenchmarkSuite:
     questions: int | None
     max_len: int | None
     role: str
+    protocol: str | None = None
 
 
 @dataclass(frozen=True)
@@ -51,24 +53,36 @@ def _suite(name, path, entry):
     limit = entry.get("max_len")
     if limit is not None and (type(limit) is not int or limit < 1):
         raise ValueError("Suite max_len must be a positive integer")
-    digest = entry.get("sha256", "")
-    if not re.fullmatch(r"[a-f0-9]{64}", digest):
+    digest = entry.get("sha256")
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
         raise ValueError(f"Invalid evaluation digest for {name}")
+    records, questions = entry.get("records"), entry.get("decisions")
+    if any(count is not None and (type(count) is not int or count < 0) for count in (records, questions)):
+        raise ValueError(f"Invalid record or question count for {name}")
+    protocol = entry.get("protocol")
+    if protocol is not None and (not isinstance(protocol, str) or protocol not in DECISION_PROTOCOLS):
+        raise ValueError(f"Unknown decision protocol for {name}: {protocol!r}")
     roles = {"calibration": "calibration", "decision_dev": "development", "dev": "development"}
-    return BenchmarkSuite(name, path.resolve(), digest, entry.get("records"), entry.get("decisions"),
-                          limit, roles.get(path.stem, "benchmark"))
+    return BenchmarkSuite(name, path.resolve(), digest, records, questions, limit,
+                          roles.get(path.stem, "benchmark"), protocol)
 
 
 def load_benchmark_suites(manifest_path):
     """Read declared suites and any evaluation receipts from their dataset release."""
     manifest_path = Path(manifest_path).resolve()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("status") != "complete" or not manifest.get("splits"):
+    splits = manifest.get("splits") if isinstance(manifest, dict) else None
+    if not isinstance(splits, dict) or not splits or manifest.get("status") != "complete":
         raise ValueError(f"Evaluation manifest is incomplete: {manifest_path}")
     folder = manifest_path.parent
-    suites = {name: _suite(name, folder / entry["file"], entry)
-              for name, entry in manifest["splits"].items()
-              if name not in {"train", "warmup"}}
+    suites = {}
+    for name, entry in splits.items():
+        if name in {"train", "warmup"}:
+            continue
+        filename = entry.get("file") if isinstance(entry, dict) else None
+        if not isinstance(filename, str) or not filename.strip():
+            raise ValueError(f"Evaluation suite {name} needs a file path")
+        suites[name] = _suite(name, folder / filename, entry)
     if not suites:
         raise ValueError(f"Evaluation manifest has no evaluation splits: {manifest_path}")
     release = folder.parent / "manifest.json"
@@ -106,13 +120,16 @@ def collect_native(agent, decision_rows, box_rows, box_metrics, settings):
     return records, geometry
 
 
-def score_native(agent, parts):
+def score_native(agent, parts, *, protocol=None):
     result = {}
     records = list(chain.from_iterable(part[0] for part in parts))
     geometry = [part[1] for part in parts if part[1] is not None]
     if records:
         result["decisions"] = metrics(records, agent.temperature, agent.temperature_by_options,
-                                      agent.modality_calibration, agent.ordinal_calibration, slices=True)
+                                      agent.modality_calibration, agent.ordinal_calibration, slices=True,
+                                      protocol=protocol)
+    elif protocol is not None:
+        raise ValueError(f"{protocol} requires decision questions")
     if geometry:
         result["grounding"] = geometry[0] if len(geometry) == 1 else merge_grounding(geometry)
     combined = harmonic_accuracy(result.get("decisions"), result.get("grounding"))
@@ -163,7 +180,7 @@ def _score_suite(agent, suite, identity, shards):
     count = sum(shard[0] for shard in shards)
     if not count or (suite.records is not None and count != suite.records):
         raise ValueError(f"Evaluated {count} records, manifest expects {suite.records}")
-    result = score_native(agent, [shard[1] for shard in shards])
+    result = score_native(agent, [shard[1] for shard in shards], protocol=suite.protocol)
     questions = result.get("decisions", {}).get("overall", {}).get("n", 0)
     questions += result.get("grounding", {}).get("evaluated", 0)
     if suite.questions is not None and questions != suite.questions:
@@ -173,6 +190,7 @@ def _score_suite(agent, suite, identity, shards):
 
 def _result_summary(result):
     decisions = result.get("decisions", {}).get("overall", {})
+    diagnostics = result.get("decisions", {}).get("diagnostics", {})
     boxes = result.get("grounding", {})
     return {key: value for key, value in {
         "decision_n": decisions.get("n"), "decision_accuracy": decisions.get("accuracy"),
@@ -181,6 +199,14 @@ def _result_summary(result):
         "box_n": boxes.get("single_n"), "acc_iou50": boxes.get("acc_iou50"),
         "acc_iou75": boxes.get("acc_iou75"), "miou": boxes.get("miou"),
         "harmonic_accuracy": result.get("harmonic_accuracy"),
+        "decision_protocol": diagnostics.get("protocol"),
+        "process_macro_f1": diagnostics.get("macro_f1"),
+        "step_quality_macro_f1": diagnostics.get("step_quality", {}).get("macro_f1"),
+        "first_error_accuracy": diagnostics.get("first_error", {}).get("accuracy"),
+        "score_within_one_accuracy": diagnostics.get("within_one_accuracy"),
+        "preference_direction_accuracy": diagnostics.get("direction_accuracy"),
+        "attribution_agent_accuracy": diagnostics.get("agent_accuracy"),
+        "attribution_step_accuracy": diagnostics.get("step_accuracy"),
     }.items() if value is not None}
 
 
