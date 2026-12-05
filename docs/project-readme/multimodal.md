@@ -35,9 +35,9 @@ CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py
 | `worked_calculations.score_parts.ordinal_rps` | About `0.005` | Cumulative probability error across levels |
 | `worked_calculations.single_box_loss` | About `2.0132` | Weighted coordinate, GIoU and quality loss |
 
-With the local training corpus, add `--data` to verify both sample indexes. Expect
-`verified_training_examples = {"io": 30, "tasks": 192}`. The script seeks to each row and checks its ID,
-question type, target and media references.
+With the same local training corpus used for the published model, add `--data` to verify both
+sample indexes. Expect `verified_training_examples = {"io": 30, "tasks": 192}`. The script seeks
+to each row and checks its ID, question type, target and media references.
 
 ```bash
 CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py \
@@ -70,8 +70,10 @@ audio. The replay guide identifies the checkpoint and preprocessing for each rec
 
 ## Reproduce the two training stages
 
-The packaged `laya-multimodal train` and the repository training script use
-`laya_multimodal/train.py`. [Training API](../reference/train.md)
+This example reproduces the published model with its recorded corpus and recipes. The packaged
+`laya-multimodal train` and the repository training script use `laya_multimodal/train.py`.
+For general-purpose starter recipes, see [Train a multimodal decision model](../finetune.md).
+[Training API](../reference/train.md)
 
 ### Prepare the original backbone, data and four GPUs
 
@@ -141,33 +143,36 @@ selected checkpoint. `sft/last` holds the final update.
 
 ## Read a run and resume training
 
-Set `active_run` to the run you want to inspect.
+Set `stage` to the exact directory passed to `--out`. The Stage B example above uses `"$run/sft"`.
 
 ```bash
-active_run="$PWD/multimodal-runs/qwen4b-training"
-train_log="$active_run/sft/train.log"
-test -f "$train_log" || train_log="$active_run/train.log"
+stage="$run/sft"
+train_log="$stage/train.log"
 rg '^(grounding|[^ ]+ TRAIN) step=' "$train_log" | tail -5
-cat "$active_run/sft/checkpoint_latest.json"
+if [ -f "$stage/checkpoint_latest.json" ]; then
+  cat "$stage/checkpoint_latest.json"
+fi
 ```
 
-The trainer appends events to `train.log` in the directory passed to `--out`. The completed
-training run stores its original console capture at the run root. The following lines come from
-a four-GPU smoke run and use ISO 8601 timestamps with the machine's UTC offset.
+The archived release run uses `multimodal-runs/qwen4b-training/sft` as its SFT stage directory.
+To read that archive, set `train_log` to the console capture at
+`multimodal-runs/qwen4b-training/train.log`. The following lines come from a four-GPU smoke run
+and use ISO 8601 timestamps with the machine's UTC offset.
 
 ```text
 2026-12-03T16:28:06+08:00 TRAIN step=3 loss=3.15271 elapsed=6.5s ranks=4
 2026-12-03T16:28:07+08:00 DEV_START step=3 phase=final
 ```
 
-- `step` counts completed optimizer updates. The planned denominator for this recipe is 23,438.
-  Use the difference between two `elapsed` values to estimate the rate, including checkpoint
-  saves and development runs within that interval.
+- `step` counts completed optimizer updates. The planned total depends on the dataset size,
+  `global_batch_size`, `epochs` and any `max_steps` cap. The recorded SFT recipe used 23,438
+  updates. Estimate the rate from two `elapsed` values in the same launch because the timer
+  starts again when resuming. The interval includes checkpoint saves and development runs.
 - `loss` averages the training objective for the current global window.
 - `DEV` holds development metrics as JSON. `EVAL` shows the decision evaluation progress
-  for the current worker. The SFT recipe evaluates every 500 steps.
-- The optimizer snapshot interval is 250 steps, with additional saves after evaluations
-  and at the final step. The recoverable step can trail the most recent log entry.
+  for the current worker. The recorded SFT recipe sets `eval_every` to 500.
+- The recorded SFT recipe sets `checkpoint_every` to 250, which also saves snapshots after
+  periodic evaluations and at the final update. The recoverable step can trail the most recent log entry.
 
 ```bash
 python - "$train_log" <<'PY'
@@ -191,19 +196,18 @@ else:
 PY
 ```
 
-To continue a stopped run, keep its original model, data, configuration, rank count and
-output directory. The following command continues the run identified by `active_run` above.
-Read its starting model from `sft/initialization.json`. The snapshot restores the step,
-trainable weights, optimizer, sample order and RNG states.
+To continue a stopped run, use the original launch command with the same model, data, recipe,
+device layout and output directory, and add `--resume "$stage"`. The example below continues
+Stage B, using the same `data` and `recipes` variables. The snapshot restores the optimizer
+step, trainable weights, optimizer state, sample order and RNG states.
 
 ```bash
 resume_model=$(python -c 'import json, sys; print(json.load(sys.stdin)["model"])' \
-  < "$active_run/sft/initialization.json")
+  < "$stage/initialization.json")
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$resume_model" --data "$data" \
-  --config "$recipes/sft-config.json" --out "$active_run/sft" \
-  --resume "$active_run/sft"
+  --config "$recipes/sft-config.json" --out "$stage" --resume "$stage"
 ```
 
 Look for the timestamped `RESUME step=...` record. Use a selected checkpoint for
@@ -275,7 +279,7 @@ python scripts/multimodal/evaluate.py \
 | --- | --- |
 | `decisions.overall.accuracy` | Decision accuracy pooled across rows |
 | `decisions.by_modality` and `decisions.by_type` | Per-input and per-output slices, with counts |
-| `grounding.single_n`, `miou` and `acc_iou50` | Number of positive boxes, mean IoU and the fraction with IoU ≥ 0.5 |
+| `grounding.single_n`, `grounding.miou` and `grounding.acc_iou50` | Number of positive boxes, mean IoU and the fraction with IoU ≥ 0.5 |
 | `harmonic_accuracy` | Harmonic mean of pooled decision accuracy and box Acc@IoU≥0.5 |
 | `datasets`, `max_len` and `video_audio` | Split hashes and inference conditions |
 
@@ -284,10 +288,10 @@ levels or options. Score MAE compares expected indexes. A prediction `[0.1, 0.5,
 target `[0, 0.6, 0.4]` both peak at 1, and their expected indexes 1.3 and 1.4 differ by 0.1.
 Check NLL, Brier and ECE alongside accuracy.
 
-During training, checkpoint selection uses a fixed 512-record grounding subset and modality-macro
-decision accuracy. The command above evaluates the full development files. For final testing, keep the
-rows, sampling, budget and aggregation fixed for all models. The frozen evaluation suites are listed
-under the dataset root's `evaluation/manifest.json`.
+In the recorded SFT run, checkpoint selection uses a fixed 512-record grounding subset and
+modality-macro decision accuracy. The command above evaluates the full development files.
+For final testing, keep the rows, sampling, budget and aggregation fixed for all models.
+The frozen evaluation suites are listed in the dataset root's `evaluation/manifest.json`.
 [Matched measurements](multimodal-current.md#matched-development) · [Benchmark protocol](../benchmarks.md)
 
 ### Fit probability calibration on a separate split

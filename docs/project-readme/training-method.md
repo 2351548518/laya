@@ -5,7 +5,7 @@
 Training uses two supervised stages through `python -m laya_multimodal.train`. Head warmup starts
 from the original Qwen3.5-4B weights. Joint LoRA supervised fine-tuning (SFT) starts from the
 selected warmup checkpoint. In both stages, each JSONL row contributes its own decision or Box
-loss to the same optimizer loop. [Joint trainer](https://github.com/2351548518/laya/blob/main/laya_multimodal/train.py#L699) · [Reproduce the run](multimodal.md#reproduce)
+loss to the optimizer loop in `train_multimodal`. [Joint training API](../reference/train.md#training-and-validation) · [Reproduce the run](multimodal.md#reproduce)
 
 [![Training from head warmup and LoRA through microbatches, losses and parameter updates](assets/training.en.svg)](assets/training.en.svg)
 
@@ -65,7 +65,7 @@ false/true order. The KoNViD-1k example stores a zero-based Score of 2.3, assign
 level index 2 and 0.3 to index 3.
 When present for the question, a `gold` distribution supplies the target directly.
 If training permutes options, it restores the logits to canonical order before applying the loss.
-[Target conversion](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L374) · [KoNViD-1k input and label](multimodal-current-examples.md#row-1108835)
+[Target conversion](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L387) · [KoNViD-1k input and label](multimodal-current-examples.md#row-1108835)
 
 For the candidate head, logits, targets and masks have shape `[B, K]`. For the Box head, one
 record supplies an ordered, normalized `[left, top, right, bottom]` target. Predictions have
@@ -110,7 +110,7 @@ trainer detaches the computed IoU before using it as the target for binary cross
 
 The run counts optimizer updates. Warmup takes `30,720 / 64 = 480` updates. SFT takes
 `ceil(1,500,000 / 64) = 23,438`, with the last 32 rows in the final update.
-[Training loop](https://github.com/2351548518/laya/blob/main/laya_multimodal/train.py#L833) · [Distributed gradient sum](https://github.com/2351548518/laya/blob/main/laya_multimodal/training/distributed.py)
+[Joint training API](../reference/train.md#training-and-validation) · [Distributed gradient sum](https://github.com/2351548518/laya/blob/main/laya_multimodal/training/distributed.py)
 
 ## Select, resume and evaluate
 
@@ -122,8 +122,9 @@ Box Acc@IoU ≥ 0.5. Warmup ranks evaluated checkpoints by `(D + G) / 2`. SFT us
 percentage points of the SFT starting evaluation and that Box accuracy stays within five.
 [Matched development results](multimodal-current.md#matched-development)
 
-Use the selected model in `best` for evaluation or export. The trainer writes `last` after its
-final evaluation. To resume, use the run directory and `checkpoint_latest.json`, which identifies
-a training snapshot with optimizer state, sample order and per-rank RNG state. Use separate
-calibration and held-out benchmark splits for the final report.
+For evaluation or export, use the selected model path in `training_report.json`. This launch
+selected `best/`. The trainer saves the final weights under `last/`. When snapshotting is
+enabled, `checkpoint_latest.json` in the stage directory identifies the latest snapshot with
+optimizer state, sample order and per-rank RNG state. Use separate calibration and held-out
+benchmark splits for the final report.
 [Resume a run](multimodal.md#resume) · [Evaluation protocol](multimodal.md#evaluate) · [Checkpoint roles](multimodal-release.md)

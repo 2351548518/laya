@@ -37,7 +37,7 @@ the target. [Open the image and complete JSON](multimodal-current-examples.md#ro
 3. **Form the backbone sequence.** Visual embeddings occupy the expanded placeholder positions.
    Other positions contain text and template embeddings. Example sequences are left-padded
    to the longest request in their microbatch, and candidate positions shift by the same padding
-   amount. Training uses a 16,384-token context limit. [Batch collation](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L407)
+   amount. Training uses a 16,384-token context limit. [Batch collation](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L428)
 
 The Qwen checkpoint reads text, images and video frames. Its video requests supply four, eight or sixteen
 frames depending on the row and use `video_audio: false`. Waveform input uses a trained

@@ -50,9 +50,9 @@ Restart the preview to load edits from `docs/` and `docs_zh/`.
 | Path | Contents |
 | --- | --- |
 | `docs/project-readme/assets/` | Diagrams, original sample rows and media, processor traces, training recipes and the CPU exercise |
-| `multimodal-data/qwen-training/native/` | Local training, warmup, development and calibration rows |
+| `multimodal-data/qwen-training/native/` | Local splits used to reproduce the published checkpoint |
 | `models/pretrained/Qwen3.5-4B/` | Original backbone for training |
-| `multimodal-runs/qwen4b-training/` | Run logs, checkpoints and optimizer snapshots |
+| `multimodal-runs/qwen4b-training/` | Archived release run, including logs, checkpoints and optimizer snapshots |
 
 On another machine, point the training commands to your local JSONL splits and media. The
 download commands load the published weights for inference.

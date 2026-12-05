@@ -151,8 +151,9 @@ Git 忽略这四个本地目录。
 [原始 JSONL 样例与媒体](docs_zh/project-readme/multimodal-current-examples.md)
 
 以下示例使用四张空闲 NVIDIA 显卡和上一步的数据。通过 `CUDA_VISIBLE_DEVICES`
-选择四张卡，首次使用时下载原始 Qwen 基座。示例配置的全局 batch 为 64 条，单条输入的
-上下文预算与补齐后的微批预算分别配置。每个阶段把选中的检查点路径写入 `training_report.json`。
+选择四张卡，首次使用时下载原始 Qwen 基座。示例配置每次优化器更新在所有 rank 上合计处理最多 64 条记录。
+单条输入的上下文上限与补齐后的微批预算独立配置，这两份配方均将两项设为 16,384 token。
+每个阶段把选中的检查点路径写入 `training_report.json`。
 
 ```bash
 base=models/pretrained/Qwen3.5-4B
@@ -176,10 +177,10 @@ torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
 核验的训练行。训练包含音频的模型时，可使用具备音频能力的 Gemma 4 基座和对应数据集，
 省略 `--visual-only`。[训练流程图](docs/project-readme/assets/training.svg) · [复现训练与续训](docs_zh/project-readme/multimodal.md)
 
-用 `laya-multimodal train --help` 查看配置参数。在配方里设置 `checkpoint_every`
-可定期保存恢复快照，续训时用原有设置并传入 `--resume`。
-终点开发集指标写入阶段输出目录下的 `train.log`。训练 `train` 分片时，若数据集版本提供
-`evaluation/manifest.json`，选模后会自动用保存的检查点评测。用 `--evaluation-manifest`
+用 `laya-multimodal train --help` 查看配置参数。将 `checkpoint_every` 设为正整数，按优化器更新步数保存恢复快照。
+续训时沿用原有设置并传入 `--resume`。阶段目录的 `train.log` 以含 `phase=final` 的 `DEV` 事件记录末步开发集指标。
+训练 `train` 分片时，若数据集版本提供 `evaluation/manifest.json`，选模后会自动用保存的检查点评测。
+用 `--evaluation-manifest`
 指定其他清单，或用 `--skip-evaluation` 在终点开发集评测后结束运行。基准日志与 JSON
 报告保存在运行目录的 `evaluation/` 下。 [全量评测与单独重跑](scripts/multimodal/README.md#prepare-and-evaluate-local-splits)
 

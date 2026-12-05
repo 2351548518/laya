@@ -24,6 +24,15 @@ python scripts/multimodal/evaluate.py --model "$model" \
   --device cuda:0 --out multimodal-runs/eval/test.json
 ```
 
+上下文上限依次取命令行 `--max-len`、分片的 `max_len`、检查点配置中第一个已设置的值。
+`--micro-batch` 和 `--grounding-micro-batch` 分别限制决策与定位微批的最大条数，默认均为 1。
+`--max-micro-tokens` 限制合批补齐后的 token 数，默认 4,096。符合上下文上限的单条输入即使
+超过合批预算，也可以单独评测。
+
+运行完整清单时，将 `--suite test` 换成 `--all-suites`。`--out` 此时是输出目录，保存
+`summary.json`、`evaluation.log` 和各分片报告。使用 `torchrun` 进行多卡评测时，省略 `--device`，
+由各 rank 使用分配给自己的显卡。
+
 | 输出 | 报告中查看的指标 |
 | --- | --- |
 | `choice` 和 `noul` | 按最高概率标签计算的准确率，以及负对数似然（NLL）、Brier 分数和期望校准误差（ECE）。 |

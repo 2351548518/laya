@@ -4,8 +4,8 @@
 
 两个监督训练阶段统一使用 `python -m laya_multimodal.train`。头部预热从原始 Qwen3.5-4B 权重
 开始，联合 LoRA 监督微调（SFT）从预热选中的检查点开始。每条 JSONL 记录根据题型计算决策或单框损失，
-两个分支的梯度在同一个优化器循环中汇总。
-[联合训练器](https://github.com/2351548518/laya/blob/main/laya_multimodal/train.py#L699) · [复现命令](multimodal.md#reproduce)
+两个分支的梯度在 `train_multimodal` 的优化器循环中汇总。
+[联合训练接口](../reference/train.md#training-and-validation) · [复现命令](multimodal.md#reproduce)
 
 [![联合训练流程图，展示头部预热、LoRA、四卡微批、损失和参数更新](../../docs/project-readme/assets/training.svg)](../../docs/project-readme/assets/training.svg)
 
@@ -59,7 +59,7 @@ SFT 使用 rank 32、alpha 64 和语言层的 `all-linear` 范围。该范围包
 false/true 顺序下转为 `[1, 0]`。KoNViD-1k 样例的 Score 标签为 2.3，给索引为 2 的档位 0.7，
 给索引为 3 的档位 0.3。存在同题的 `gold` 分布时直接使用该分布。训练打乱显示顺序后，先把 logits
 映射回规范顺序再计算损失。
-[标签转换](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L374) · [KoNViD-1k 输入与标签](multimodal-current-examples.md#row-1108835)
+[标签转换](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L387) · [KoNViD-1k 输入与标签](multimodal-current-examples.md#row-1108835)
 
 候选头的 logits、目标概率和掩码为 `[B, K]`。单框样本给出一组有序的归一化坐标
 `[left, top, right, bottom]`。模型预测框坐标的形状为 `[B, 1, 4]`，质量 logit 的形状为 `[B, 1]`。
@@ -95,7 +95,7 @@ RPS（ranked probability score）比较有序等级的累计概率。该项只�
 
 日志中的步数按优化器更新计数。头部预热为 `30,720 / 64 = 480` 步。SFT 共
 `ceil(1,500,000 / 64) = 23,438` 步，最后一步处理 32 条。
-[训练循环](https://github.com/2351548518/laya/blob/main/laya_multimodal/train.py#L833) · [多卡梯度求和](https://github.com/2351548518/laya/blob/main/laya_multimodal/training/distributed.py)
+[联合训练接口](../reference/train.md#training-and-validation) · [多卡梯度求和](https://github.com/2351548518/laya/blob/main/laya_multimodal/training/distributed.py)
 
 ## 选模、续训和评测
 
@@ -105,7 +105,7 @@ Acc@IoU ≥ 0.5。头部预热按 `(D + G) / 2` 选模。SFT 按调和平均 `2D
 并检查各决策模态相对 SFT 初始结果的下降不超过 3 个百分点，单框准确率的下降不超过 5 个百分点。
 [同集评测结果](multimodal-current.md#matched-development)
 
-用 `best` 中选中的权重做评测或导出。训练结束后保存末步权重到 `last`。续训从运行目录和
-`checkpoint_latest.json` 恢复，快照包含优化器、采样顺序和各 rank 随机状态。最终报告应分别使用独立的
-校准集和留出评测集。
+评测或导出时读取 `training_report.json` 中选中的模型路径。本次运行选中 `best/`，末步权重保存在
+`last/`。启用快照保存后，阶段目录中的 `checkpoint_latest.json` 指向最近的快照，包含优化器状态、
+样本顺序和各 rank 随机状态。最终报告使用独立的校准集和留出评测集。
 [续训命令](multimodal.md#resume) · [评测口径](multimodal.md#evaluate) · [检查点用途](multimodal-release.md)

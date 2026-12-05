@@ -88,7 +88,7 @@ IoU 达到 0.5 的概率。 [Box 校准](benchmarks.md#calibrate-confidence) ·
 `state.frames[1].photo`。坐标需有限，位于图像内，并满足左小于右、上小于下。`task: "single"` 每题选择一个
 被指代的物体。空 `boxes` 以 0 监督质量头，并跳过坐标损失。
 
-`finetune_grounding` 可将定位行与 `choice`、`noul`、`score` 混合训练。框损失包含坐标 L1、
+`train_multimodal` 可将定位行与 `choice`、`noul`、`score` 混合训练。框损失包含坐标 L1、
 广义 IoU（GIoU）和以实测 IoU 为监督的质量损失。开发集选模可以组合框命中率与按模态宏平均的决策准确率。
 [联合训练](finetune.md) · [张量维度](project-readme/architecture.md)
 

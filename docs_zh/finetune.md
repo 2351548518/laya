@@ -127,7 +127,7 @@ python -m json.tool "$work/native/test.jsonl"
 | --- | --- |
 | `global_batch_size` | 所有 rank 每次优化更新的总样本数，入门配方为 64。 |
 | `micro_batch`、`max_micro_tokens` | 组合兼容样本时限制样本数和补齐 token 数，入门配置为 4 和 16,384。 |
-| `max_len` | 单条处理后请求的上下文上限。 |
+| `max_len` | 单条请求经处理后的上下文上限，包含媒体 token。入门配方为 16,384。 |
 | `length_bucketing`、`balance_ranks` | 将长度相近的请求分组，平衡每个 rank 的已准入负载。 |
 | `video_cache_dir`、`video_cache_size`、`prefetch_video` | 控制磁盘缓存、每个 rank 的内存缓存和 CPU 解码预取。 |
 | `activation_offload_min_tokens` | 达到 token 门槛的微批将反向传播所需的激活保存到 CPU。 |
@@ -135,8 +135,10 @@ python -m json.tool "$work/native/test.jsonl"
 | `shuffle_options` | 重排允许换序的选择题，将目标对齐原候选键。 |
 | `distributed_decision_eval` | 将决策评测分给训练 rank，汇总指标前恢复原顺序。 |
 
-微批补齐后的 token 数等于其中最长输入的 token 数乘以样本数。预算为 8,192 时，两条各 4,000 token
-的兼容样本可以合批。`max_len` 为 16,384 时，一条 12,000 token 的样本会独立运行。
+微批补齐后的 token 数等于其中最长输入的 token 数乘以样本数。例如，`max_micro_tokens` 设为 8,192 时，
+两条各 4,000 token 的兼容样本可以合批。在同一微批预算下，若 `max_len` 为 16,384，
+一条符合上下文限制的 12,000 token 样本会独立运行。
+各 rank 的梯度在求和前，按每个微批占全局批次的样本比例加权。末批样本不足时，分母使用实际样本数。
 
 Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、视觉特征合并模块（visual merger）和
 两个模型头。可配置梯度检查点、分组学习率以及预热后的余弦衰减。
@@ -149,12 +151,16 @@ Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、�
 
 ## 续训与监控
 
-导出或最终评测时，从 `training_report.json` 的 `checkpoint` 字段读取选中的检查点。`after` 字段记录
-`last/` 所保存末步模型的开发集指标。入门 LoRA 配置先检查性能退化限制，再按单框 Acc@IoU ≥ 0.5 和模态宏平均
-决策准确率的调和平均值给合格检查点排序。[检查点选择与测试指标](benchmarks.md)
+导出或最终评测时，从 `training_report.json` 的 `checkpoint` 字段读取选中的检查点。
+有检查点满足选模条件时，该字段指向 `best/`，否则回退到 `initial/`。`after` 字段记录 `last/`
+中末步模型的开发集指标。入门 LoRA 配置先检查性能退化限制，再按单框 Acc@IoU ≥ 0.5 和模态宏平均
+决策准确率的调和平均值给合格检查点排序。将 `eval_every` 设为 0 会关闭周期评测，训练结束时仍会写入最终 `DEV` 事件。
+[检查点选择与测试指标](benchmarks.md)
 
-设置 `checkpoint_every` 可以保存优化器快照。`checkpoint_latest.json` 指向最新可恢复快照。
-续训使用 `--resume RUN_DIRECTORY`，并保持原有模型、数据、配方、显卡数和确定性设置。
+将 `checkpoint_every` 设为正整数可按优化器更新步数保存快照。两份入门配方沿用默认值 0，关闭快照保存。
+启用后，`checkpoint_latest.json` 指向最新保存的快照。
+续训使用 `--resume STAGE_DIRECTORY`，`--out` 仍指向该阶段原输出目录，并沿用原有模型、数据、配方、
+显卡数和确定性设置。
 快照恢复对应步数的优化器、抽样顺序和各 rank 的随机状态。需要对比续训与不中断的训练时，
 在首次启动和续训时都传入 `--deterministic`，并沿用相同的显卡布局和软件版本。
 [续训教程](project-readme/multimodal.md#resume)
@@ -163,6 +169,6 @@ Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、�
 登录后用 `--swanlab online --swanlab-project PROJECT` 在线记录。rank 0 上报优化器步数、
 损失、梯度范数、学习率和开发指标。 [SwanLab](project-readme/multimodal.md#swanlab)
 
-Python 调用使用 `laya_multimodal.train` 中的 `GroundingTrainConfig` 和 `finetune_grounding`。
+Python 调用使用 `laya_multimodal.train` 中的 `TrainingConfig` 和 `train_multimodal`。
 回放使用与训练相同的分组键，排除与任一开发集分组重叠的记录。
 命令行和 Python API 使用同一训练器。使用保存的检查点进行独立评测和校准。 [训练 API](reference/train.md)

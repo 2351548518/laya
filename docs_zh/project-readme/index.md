@@ -47,8 +47,8 @@ python scripts/docs_site.py serve --dev-addr 127.0.0.1:8001
 | 路径 | 用途 |
 | --- | --- |
 | `docs/project-readme/assets/` | 教程图、真实样例索引、处理器形状记录、两阶段配置和 CPU 演示。 |
-| `multimodal-data/qwen-training/native/` | 本地的训练、预热、验证、校准 JSONL 和对应的媒体引用。 |
+| `multimodal-data/qwen-training/native/` | 复现正式发布模型使用的本地分片。 |
 | `models/pretrained/Qwen3.5-4B/` | 从头训练时的原始基座。 |
-| `multimodal-runs/qwen4b-training/` | 正式模型训练的日志、配置、可推理检查点和优化器快照。 |
+| `multimodal-runs/qwen4b-training/` | 正式发布模型的归档训练，包含日志、配置、检查点和优化器快照。 |
 
 在其他机器上复现训练时，将命令中的数据路径改为当地的 JSONL 分片及媒体目录。通过公开链接下载的正式权重可直接推理。 [训练检查点与发布模型](multimodal-release.md)

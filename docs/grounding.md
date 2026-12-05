@@ -93,7 +93,7 @@ Each box needs finite, ordered coordinates within the image. For `task: "single"
 distinct referred object for each question. An empty `boxes` list gives the quality head a target
 of zero and skips the coordinate losses.
 
-`finetune_grounding` can mix these rows with `choice`, `noul` and `score` decisions. The box loss
+`train_multimodal` can mix these rows with `choice`, `noul` and `score` decisions. The box loss
 combines L1 coordinate error, generalized IoU (GIoU) and quality supervision from the observed
 IoU. During development, joint selection can combine box accuracy with macro decision accuracy
 across modalities.

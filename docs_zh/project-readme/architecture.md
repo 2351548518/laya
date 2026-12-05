@@ -30,7 +30,7 @@
    [预处理和提示模板](https://github.com/2351548518/laya/blob/main/laya_multimodal/models/multimodal.py#L528)
 3. **形成骨干模型序列。** 视觉向量填入展开的媒体占位位置，其余位置使用文本或模板的嵌入。微批拼接时
    把各序列左填充到同一长度，候选位置同步后移等量。这次训练的单条上下文上限为 16,384 token。
-   [微批拼接](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L407)
+   [微批拼接](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L428)
 
 该 Qwen 检查点处理文本、图片和视频画面。样例对视频设置 `video_audio: false`，根据记录抽取 4、8 或 16 帧。
 音频波形由具备音频能力且已训练的 Gemma 检查点处理。[音频与视频推理](multimodal.md#audio-and-video)

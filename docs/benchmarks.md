@@ -24,6 +24,16 @@ python scripts/multimodal/evaluate.py --model "$model" \
   --device cuda:0 --out multimodal-runs/eval/test.json
 ```
 
+The context limit comes from `--max-len` when passed, then the suite's `max_len` if set,
+then the checkpoint. `--micro-batch` and `--grounding-micro-batch` set the maximum group
+sizes for decisions and boxes respectively. Both default to one. `--max-micro-tokens`
+limits padded tokens when packing rows together and defaults to 4,096. A request within the
+context limit can run alone even if longer than that packing budget.
+
+Use `--all-suites` in place of `--suite test` to run a complete manifest. In that mode,
+`--out` names a directory for `summary.json`, `evaluation.log` and the per-suite reports.
+For multi-GPU evaluation under `torchrun`, omit `--device` so each rank uses its assigned GPU.
+
 | Output | Read in the report |
 | --- | --- |
 | `choice` and `noul` | Accuracy from the most probable label, plus negative log-likelihood (NLL), Brier score and expected calibration error (ECE). |

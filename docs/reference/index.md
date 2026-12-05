@@ -10,7 +10,7 @@ These pages describe the public local inference and training APIs.
   the choice.
 - [Helpers](helpers.md): language detection, email cleaning, question presets, shortlisting
   and calibration utilities.
-- [Fine-tuning](train.md) covers `finetune_grounding`, `GroundingTrainConfig`, and the shared
+- [Fine-tuning](train.md) covers `train_multimodal`, `TrainingConfig`, and the shared
   decision label conversion in `laya_multimodal.train`.
 - [LangChain components](langchain.md): `LayaRouter`, `LayaGuardrail`, `LayaTriage` and
   `LayaEvaluator`.

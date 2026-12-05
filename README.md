@@ -161,8 +161,9 @@ with coordinate L1, GIoU and box quality losses.
 
 The following example uses four available NVIDIA GPUs and the splits prepared above. Select the
 four GPUs with `CUDA_VISIBLE_DEVICES`. Download the original Qwen backbone once. The starter recipes
-use a global batch of 64 records, with separate budgets for single-request context and padded
-microbatches. Each stage writes the selected checkpoint path to `training_report.json`.
+use up to 64 records per optimizer update across all ranks. The processor context limit and the
+padded microbatch budget are separate settings, each set to 16,384 tokens in these recipes.
+Each stage writes the selected checkpoint path to `training_report.json`.
 
 ```bash
 base=models/pretrained/Qwen3.5-4B
@@ -187,9 +188,10 @@ recipe uses admitted rows checked against the original Qwen processor. For audio
 use a Gemma 4 backbone and an audio-capable dataset without the `--visual-only` flag.
 [Training diagram](docs/project-readme/assets/training.en.svg) · [Reproduce training or resume a run](docs/project-readme/multimodal.md)
 
-Run `laya-multimodal train --help` for settings. Enable `checkpoint_every` in the recipe to
-save recoverable training snapshots, and resume using the original settings with `--resume`.
-The terminal development metrics appear in `train.log` under the stage's output directory.
+Run `laya-multimodal train --help` for settings. Set `checkpoint_every` to a positive number
+of optimizer updates to save recoverable snapshots. Resume with the original settings and
+`--resume`. The final development evaluation appears as a `DEV` event with `phase=final`
+in the stage's `train.log`.
 The `train` split also runs the dataset release's `evaluation/manifest.json` on the selected
 checkpoint when present. Use
 `--evaluation-manifest` to choose another manifest or `--skip-evaluation` to end the run after

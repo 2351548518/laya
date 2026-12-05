@@ -32,7 +32,9 @@ CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py
 | `worked_calculations.score_parts.ordinal_rps` | 约 `0.005` | 评分档位的累积概率误差。 |
 | `worked_calculations.single_box_loss` | 约 `2.0132` | L1、GIoU 和定位质量项的加权和。 |
 
-有本地训练语料时，再加一次 `--data`，核对两份附录的样例索引。输出中的 `verified_training_examples` 应为 `{"io": 30, "tasks": 192}`。脚本按字节位置逐条读取，检查记录 ID、题型、标签和媒体引用。
+如果本地有正式发布模型使用的同一份语料，可以加上 `--data` 核对两份附录的样例索引。
+输出中的 `verified_training_examples` 应为 `{"io": 30, "tasks": 192}`。脚本按字节位置逐条读取，
+检查记录 ID、题型、标签和媒体引用。
 
 ```bash
 CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py \
@@ -45,7 +47,7 @@ CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py \
 
 <a name="python-inference"></a>
 
-用已发布的 检查点复跑保存的文本和图片请求。样例附带原图、正式模型的实测预测框和完整响应。
+用已发布的检查点复跑保存的文本和图片请求。样例附带原图、正式模型的实测预测框和完整响应。
 [运行本地推理](../multimodal.md#local-prediction) · [实测请求与响应](recorded-inference.md)
 
 <a name="systemone-http"></a>
@@ -62,8 +64,8 @@ Qwen3.5 读取采样后的画面。处理音频波形时，使用已训练且支
 
 ## 复现两阶段训练
 
-联合训练实现位于 `laya_multimodal/train.py`。仓库训练脚本和
-`laya-multimodal train` 共用同一个命令入口。
+本节按记录的语料和配方复现已发布模型。仓库训练脚本和 `laya-multimodal train`
+共用 `laya_multimodal/train.py` 的命令入口。通用入门配方见[多模态训练指南](../finetune.md)。
 [训练接口参考](../reference/train.md)
 
 ### 准备本地基座、数据和可用 GPU
@@ -127,28 +129,35 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 
 ## 查看进度与续训
 
-要查看正式模型的训练记录，给 `active_run` 使用以下目录。查看你复现的运行时，将它替换为自己的输出目录。
+将 `stage` 设为启动该阶段时传给 `--out` 的目录。上面的联合微调示例使用 `"$run/sft"`。
 
 ```bash
-active_run="$PWD/multimodal-runs/qwen4b-training"
-train_log="$active_run/sft/train.log"
-test -f "$train_log" || train_log="$active_run/train.log"
+stage="$run/sft"
+train_log="$stage/train.log"
 rg '^(grounding|[^ ]+ TRAIN) step=' "$train_log" | tail -5
-cat "$active_run/sft/checkpoint_latest.json"
+if [ -f "$stage/checkpoint_latest.json" ]; then
+  cat "$stage/checkpoint_latest.json"
+fi
 ```
 
-训练器将事件追加到 `--out` 目录下的 `train.log`。已完成的训练运行保留了捕获的终端输出，
-位置在运行根目录。下面两行来自四卡冒烟测试，时间戳采用 ISO 8601，包含本地时间及 UTC 偏移。
+正式发布模型的归档训练中，联合微调的阶段目录是 `multimodal-runs/qwen4b-training/sft`。
+查看该归档时，将 `train_log` 指向 `multimodal-runs/qwen4b-training/train.log` 的终端输出记录。
+下面两行来自四卡冒烟测试，时间戳采用 ISO 8601，包含本地时间及 UTC 偏移。
 
 ```text
 2026-12-03T16:28:06+08:00 TRAIN step=3 loss=3.15271 elapsed=6.5s ranks=4
 2026-12-03T16:28:07+08:00 DEV_START step=3 phase=final
 ```
 
-- `step` 是已经完成的优化器更新。用 `step / 23438` 得到本轮 SFT 进度。如果只想估算剩余时间，用跨度较大的两行 `elapsed` 之差除以步数差，再乘以剩余步数。跨过开发集评测和保存的窗口会把这些耗时计入估算。
+- `step` 是已经完成的优化器更新。计划步数由数据量、`global_batch_size`、`epochs` 及可选的
+  `max_steps` 决定，归档中的联合微调共 23,438 步。用同一次启动的两条 `elapsed` 记录估算步速，
+  因为续训会重新计时。期间的评测与快照保存也计入耗时。
 - `loss` 是当前全局窗口的平均训练损失。样本的任务、长度和难度会影响单步数值，趋势可用一段窗口的平均值看。
-- `DEV` 以 JSON 记录开发集指标，`EVAL` 显示当前进程的决策评测进度。SFT 每 500 步评测，检查 `decisions.overall.accuracy`、`decisions.by_modality` 和 `acc_iou50`。定位与决策同时用于选模。
-- 优化器快照每 250 步保存，在开发集评测和最终步也会保存。最新指针给出可恢复的步数，期间已写到日志的步数可能更多。
+- `DEV` 以 JSON 记录开发集指标，`EVAL` 显示当前进程的决策评测进度。归档的联合微调配方将
+  `eval_every` 设为 500。通过 `decisions.overall.accuracy`、`decisions.by_modality`
+  和 `acc_iou50` 查看决策与定位结果，两类指标同时用于选模。
+- 归档的联合微调配方将 `checkpoint_every` 设为 250，周期评测后和最后一步也会保存快照。
+  快照可恢复的步数可能落后于训练日志中的最新步数。
 
 查看最后一次开发集评测可只打印主要字段。
 
@@ -174,18 +183,17 @@ else:
 PY
 ```
 
-继续已停止的训练时，沿用原运行的模型、数据、配置、设备数量和输出目录。以下命令恢复上面
-`active_run` 指定的运行，从 `sft/initialization.json` 读取起始模型，并从快照恢复步数、训练权重、
-优化器、采样顺序和随机状态。
+继续已停止的训练时，沿用原启动命令中的模型、数据、配方、设备布局和输出目录，并追加
+`--resume "$stage"`。以下命令继续上面的联合微调，沿用 `data` 和 `recipes`。
+快照恢复优化器步数、训练权重、优化器状态、样本顺序和随机状态。
 
 ```bash
 resume_model=$(python -c 'import json, sys; print(json.load(sys.stdin)["model"])' \
-  < "$active_run/sft/initialization.json")
+  < "$stage/initialization.json")
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$resume_model" --data "$data" \
-  --config "$recipes/sft-config.json" --out "$active_run/sft" \
-  --resume "$active_run/sft"
+  --config "$recipes/sft-config.json" --out "$stage" --resume "$stage"
 ```
 
 开始后查看带时间戳的 `RESUME step=...` 记录。续训使用优化器快照，推理和导出使用训练报告选中的检查点或校准后的模型。
@@ -252,7 +260,10 @@ python scripts/multimodal/evaluate.py \
 
 决策准确率检查预测概率最大的选项是否属于目标分布的最高概率档。评分题额外查看 `score_mae`，它衡量预测等级期望与目标等级期望的差。比如预测分布 `[0.1, 0.5, 0.4]` 和目标 `[0, 0.6, 0.4]` 都以等级 1 为最高概率档，这一题在准确率中计为正确，期望分数分别为 `1.3` 和 `1.4`，这一题的绝对误差为 `0.1`。概率质量可结合 NLL、Brier 和 ECE 判断。 [评分损失例子](training-method.md#worked-losses)
 
-在线选模的定位分片固定抽取 512 条。完整分片和抽样分片分别报告。若比较两个模型，把上述命令中的 `--model` 和 `--out` 换成另一个检查点及另一个报告路径，保持数据、采样范围、推理预算和聚合方法一致。冻结测试分片与来源记录在数据根目录的 `evaluation/manifest.json`。 [同集结果](multimodal-current.md#matched-development) · [基准评测](../benchmarks.md)
+归档训练从定位开发集固定抽取 512 条用于联合微调选模。这个命令评测完整分片，两者的结果分别报告。
+比较两个模型时，保持数据、采样范围、推理预算和聚合方法一致，为各检查点指定独立报告路径。
+冻结测试分片与来源记录在数据根目录的 `evaluation/manifest.json`。
+[同集结果](multimodal-current.md#matched-development) · [基准评测](../benchmarks.md)
 
 ### 在独立分片上校准概率
 

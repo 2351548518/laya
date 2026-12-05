@@ -131,7 +131,7 @@ uses the model's observed IoU against the target.
 | --- | --- |
 | `global_batch_size` | Records per optimizer step across all ranks. The starter value is 64. |
 | `micro_batch`, `max_micro_tokens` | Limit sample count and padded tokens when grouping compatible examples. Starter values are 4 and 16,384. |
-| `max_len` | Context limit for a single processed request. |
+| `max_len` | Context limit for one processed request, including media tokens. The starter value is 16,384. |
 | `length_bucketing`, `balance_ranks` | Group similar lengths and spread admitted work across ranks. |
 | `video_cache_dir`, `video_cache_size`, `prefetch_video` | Control disk cache, in-memory clips per rank and CPU decode overlap. |
 | `activation_offload_min_tokens` | Offload saved activations to CPU for sufficiently large training microbatches. |
@@ -140,8 +140,11 @@ uses the model's observed IoU against the target.
 | `distributed_decision_eval` | Shard decision evaluation across the training ranks and restore the original order before reporting. |
 
 The padded workload is the longest processed input length multiplied by the number of records
-in the microbatch. With an 8,192-token budget, two compatible 4,000-token records can share a
-microbatch. A single 12,000-token record runs in its own microbatch when `max_len` is 16,384.
+in the microbatch. For example, with `max_micro_tokens` set to 8,192, two compatible
+4,000-token records fit together. With that same packing budget and `max_len` at 16,384,
+a valid 12,000-token record runs on its own.
+Each microbatch's loss is weighted by its share of the global batch before gradients are summed
+across ranks. A short final batch uses its actual record count as the denominator.
 
 For Qwen LoRA, the visual encoder stays frozen. The default recipe trains language adapters,
 the visual merger and both readouts. Gradient checkpointing, group learning rates and cosine
@@ -155,15 +158,19 @@ processor settings.
 
 ## Resume and monitor
 
-For export and final evaluation, read `checkpoint` from `training_report.json`. The `after` field
-reports metrics for the final weights saved under `last/`. The starter LoRA recipe applies the regression limits, then ranks
-eligible checkpoints by the harmonic mean of single-box Acc@IoU ≥ 0.5 and modality-macro decision
-accuracy. [Checkpoint selection and test metrics](benchmarks.md)
+For export and final evaluation, read `checkpoint` from `training_report.json`. It points to
+`best/` when a checkpoint qualifies for selection and falls back to `initial/` otherwise.
+The `after` field reports metrics for the final weights in `last/`. The starter LoRA recipe
+applies the regression limits, then ranks eligible checkpoints by the harmonic mean of single-box
+Acc@IoU ≥ 0.5 and modality-macro decision accuracy. The trainer also writes a final `DEV` event
+when periodic evaluation is disabled with `eval_every: 0`. [Checkpoint selection and test metrics](benchmarks.md)
 
-Set `checkpoint_every` to save optimizer snapshots. `checkpoint_latest.json` points to the
-latest recoverable snapshot. Resume with
-`--resume RUN_DIRECTORY` and the original model, data, configuration, GPU count and deterministic
-settings. The snapshot restores the optimizer, sample order and rank RNG state at the saved step.
+Set `checkpoint_every` to a positive number of optimizer updates to save optimizer snapshots.
+Both starter recipes use the default of zero, which disables snapshot creation.
+When enabled, `checkpoint_latest.json` points to the latest saved snapshot. Resume with
+`--resume STAGE_DIRECTORY`, using the same directory for `--out` and keeping the original
+model, data, recipe, GPU count and deterministic settings. The snapshot restores the optimizer,
+sample order and rank RNG state at the saved step.
 To compare a resumed run with an uninterrupted run, pass `--deterministic` at the start and again
 on resume. Use the same GPU layout and software versions for both runs.
 [Resume tutorial](project-readme/multimodal.md#resume)
@@ -173,7 +180,7 @@ or authenticate and use `--swanlab online --swanlab-project PROJECT`. Rank zero 
 steps, losses, gradient norms, learning rates and development metrics.
 [SwanLab](project-readme/multimodal.md#swanlab)
 
-For Python calls use `GroundingTrainConfig` and `finetune_grounding` in `laya_multimodal.train`.
+For Python calls use `TrainingConfig` and `train_multimodal` in `laya_multimodal.train`.
 Replay uses the same group keys as the training split and excludes rows that overlap either development split.
 Both the command and the Python API use this trainer. Run held-out evaluation and calibration
 on its saved checkpoints. [Training API](reference/train.md)
