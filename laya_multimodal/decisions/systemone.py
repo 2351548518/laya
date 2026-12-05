@@ -196,6 +196,8 @@ class _ContextBudget:
     used: int = 0
 
     def reserve(self, length, checkpoint_limit):
+        # Apply the per-question limit before charging that question to the request total.
+        # 先校验单题上限，再计入整个请求的已用 token 数。
         limit = min(checkpoint_limit, self.per_question)
         if length > limit:
             raise ContextLengthError(length, limit)

@@ -1,1 +1,1 @@
-"""Request options, response parsing, and exceptions shared across adapters."""
+"""Request options, HTTP transport, response parsing and errors shared across adapters."""

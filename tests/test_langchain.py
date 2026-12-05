@@ -7,6 +7,7 @@ model downloads or GPU.
 import json
 import os
 import sys
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -1170,8 +1171,8 @@ class _FakeOpener:
         return _FakeResponse()
 
 
-_real_build_opener = langchain_module.urllib.request.build_opener
-langchain_module.urllib.request.build_opener = lambda *a, **k: _FakeOpener()
+_real_build_opener = urllib.request.build_opener
+urllib.request.build_opener = lambda *a, **k: _FakeOpener()
 try:
     langchain_module._call_remote("http://laya:8000", "x", {}, max_len=1024, head_max_len=384)
     check("budget/_call_remote sends max_len", _sent["body"].get("max_len"), 1024)
@@ -1180,7 +1181,7 @@ try:
     check_true("budget/_call_remote omits an unset budget",
                "max_len" not in _sent["body"] and "head_max_len" not in _sent["body"])
 finally:
-    langchain_module.urllib.request.build_opener = _real_build_opener
+    urllib.request.build_opener = _real_build_opener
 
 
 # --------------------------------------------------------------- 7b. Per-request lang / abstention
@@ -1283,8 +1284,8 @@ class _DecisionFakeOpener:
         return _DecisionFakeResponse()
 
 
-_decision_real_build_opener = langchain_module.urllib.request.build_opener
-langchain_module.urllib.request.build_opener = lambda *a, **k: _DecisionFakeOpener()
+_decision_real_build_opener = urllib.request.build_opener
+urllib.request.build_opener = lambda *a, **k: _DecisionFakeOpener()
 try:
     langchain_module._call_remote("http://laya:8000", "x", {}, lang="fr", min_confidence=0.0)
     check("decision/_call_remote sends lang", _decision_sent["body"].get("lang"), "fr")
@@ -1294,7 +1295,7 @@ try:
     check_true("decision/_call_remote omits unset decision controls",
                "lang" not in _decision_sent["body"] and "min_confidence" not in _decision_sent["body"])
 finally:
-    langchain_module.urllib.request.build_opener = _decision_real_build_opener
+    urllib.request.build_opener = _decision_real_build_opener
 
 
 # --------------------------------------------------------------- 7. Prediction hooks
@@ -1637,8 +1638,8 @@ class _RoutingFakeOpener:
         return _FakeResponse()
 
 
-_real_opener = langchain_module.urllib.request.build_opener
-langchain_module.urllib.request.build_opener = lambda *a, **k: _RoutingFakeOpener()
+_real_opener = urllib.request.build_opener
+urllib.request.build_opener = lambda *a, **k: _RoutingFakeOpener()
 try:
     langchain_module._call_remote("http://laya:8000", "x", {}, task="typed_decisions",
                                   lang_guess="de")
@@ -1650,7 +1651,7 @@ try:
     check_true("routing/_call_remote omits unset hints",
                "task" not in _routing_sent["body"] and "lang_guess" not in _routing_sent["body"])
 finally:
-    langchain_module.urllib.request.build_opener = _real_opener
+    urllib.request.build_opener = _real_opener
 
 
 # The batch entry points, which reach core through a different door: a `Router` gets one request
@@ -1813,10 +1814,10 @@ _NON_OBJECT_BODIES_LC = [
     "123",
     "true",
 ]
-_orig_build_opener_lc = langchain_module.urllib.request.build_opener
+_orig_build_opener_lc = urllib.request.build_opener
 try:
     for _raw in _NON_OBJECT_BODIES_LC:
-        langchain_module.urllib.request.build_opener = (lambda *a, _r=_raw: _RawBodyOpener(_r))
+        urllib.request.build_opener = (lambda *a, _r=_raw: _RawBodyOpener(_r))
         try:
             langchain_module._call_remote("http://localhost:8000", "s", {"q": {}})
             check_true("nonobj/%s/raises" % _raw, False, "no error raised")
@@ -1830,12 +1831,12 @@ try:
     # Positive control: a well-formed object body passes straight through -- the guard does not
     # over-reject.
     _obj_body = json.dumps({"answers": {"q": {"choice": "a"}}})
-    langchain_module.urllib.request.build_opener = lambda *a: _RawBodyOpener(_obj_body)
+    urllib.request.build_opener = lambda *a: _RawBodyOpener(_obj_body)
     check("nonobj/object passes through",
           langchain_module._call_remote("http://localhost:8000", "s", {"q": {}}),
           {"answers": {"q": {"choice": "a"}}})
 finally:
-    langchain_module.urllib.request.build_opener = _orig_build_opener_lc
+    urllib.request.build_opener = _orig_build_opener_lc
 
 
 # --------------------------------------------------------------- Non-Object `answers` Field
@@ -1855,11 +1856,11 @@ _LC_BAD_ANSWERS = [
     (None, "null"),
 ]
 _LC_CRITERIA = {"billing": "invoices, refunds", "technical": "bugs, errors"}
-_lc_orig_opener_badans = langchain_module.urllib.request.build_opener
+_lc_orig_opener_badans = urllib.request.build_opener
 try:
     for _answers, _label in _LC_BAD_ANSWERS:
         _raw_bad = json.dumps({"answers": _answers})
-        langchain_module.urllib.request.build_opener = (
+        urllib.request.build_opener = (
             lambda *a, _r=_raw_bad: _RawBodyOpener(_r))
         try:
             langchain_module._call_remote("http://localhost:8000", "s", {"q": {}})
@@ -1889,7 +1890,7 @@ try:
 
     # The refusal names the offending type -- with `answers` nested inside an otherwise valid body,
     # that is the only thing a caller reading a log line can act on.
-    langchain_module.urllib.request.build_opener = (
+    urllib.request.build_opener = (
         lambda *a: _RawBodyOpener(json.dumps({"answers": ["boom"]})))
     try:
         langchain_module._call_remote("http://localhost:8000", "s", {"q": {}})
@@ -1898,7 +1899,7 @@ try:
         check_true("badans/names the type", "got list" in str(_e), str(_e))
 
     # Controls: a real decision still routes, screens and triages...
-    langchain_module.urllib.request.build_opener = (lambda *a: _RawBodyOpener(json.dumps({
+    urllib.request.build_opener = (lambda *a: _RawBodyOpener(json.dumps({
         "answers": {
             "route": {"type": "choice", "choice": "billing",
                       "confidence": 0.9, "answer_confidence": 0.9},
@@ -1915,7 +1916,7 @@ try:
 
     # ...and an empty-but-object `answers` keeps the two no-decision behaviours it already had: the
     # router's own KeyError naming the question it asked, the guardrail reporting no violations.
-    langchain_module.urllib.request.build_opener = (
+    urllib.request.build_opener = (
         lambda *a: _RawBodyOpener(json.dumps({"answers": {}})))
     check("badans/empty answers still screens safe",
           LayaGuardrail(base_url="http://localhost:8000").invoke(
@@ -1929,7 +1930,7 @@ try:
 
     # A body with no `answers` key at all is the other no-decision shape: the guard fires on a present
     # field only, so the guardrail still reports no violations rather than refusing the response.
-    langchain_module.urllib.request.build_opener = (
+    urllib.request.build_opener = (
         lambda *a: _RawBodyOpener(json.dumps({"model": "laya-multilingual"})))
     check("badans/answers absent still screens safe",
           LayaGuardrail(base_url="http://localhost:8000").invoke(
@@ -1938,7 +1939,7 @@ try:
                isinstance(LayaTriage(base_url="http://localhost:8000").invoke(
                    {"state": "I want a refund"}), dict))
 finally:
-    langchain_module.urllib.request.build_opener = _lc_orig_opener_badans
+    urllib.request.build_opener = _lc_orig_opener_badans
 
 
 # ---------------------------------------------- Nested answer objects and `noul` values
@@ -1964,11 +1965,11 @@ _LC_NESTED_ANSWER = [
     ({"answers": {"is_urgent": {"noul": True}}}, "noul-bool", "triage"),
     ({"answers": {"churn_risk": {"noul": float("nan")}}}, "noul-nan", "triage"),
 ]
-_lc_orig_opener_nested = langchain_module.urllib.request.build_opener
+_lc_orig_opener_nested = urllib.request.build_opener
 try:
     for _body, _label, _entry in _LC_NESTED_ANSWER:
         _name = "%s/%s" % (_entry, _label)
-        langchain_module.urllib.request.build_opener = (
+        urllib.request.build_opener = (
             lambda *a, _r=json.dumps(_body): _RawBodyOpener(_r))
         _run = (lambda: LayaGuardrail(base_url="http://localhost:8000",
                                       api_key="k").invoke("What is the capital of France?")) \
@@ -1992,7 +1993,7 @@ try:
     # threshold let the comparison through, because the value was re-read from the answer after the
     # `>=` guard. It now reads as the 0.0 the comparison already used, exactly as `LayaTaskGuard`
     # reports it, so the guardrail answers instead of crashing.
-    langchain_module.urllib.request.build_opener = (
+    urllib.request.build_opener = (
         lambda *a: _RawBodyOpener(json.dumps({"answers": {"jailbreak": {"type": "noul"}}})))
     _annotated = LayaGuardrail(base_url="http://localhost:8000", api_key="k",
                                action="annotate", threshold=0.0).invoke(
@@ -2002,7 +2003,7 @@ try:
                                                                 "confidence": 0.0}})
 
     # Controls: a well-formed body projects the same numbers it always did, on both surfaces.
-    langchain_module.urllib.request.build_opener = (
+    urllib.request.build_opener = (
         lambda *a: _RawBodyOpener(json.dumps({"answers": {
             "jailbreak": {"type": "noul", "noul": 0.9, "confidence": 0.4},
             "toxicity": {"type": "score", "score": 3, "probabilities": {"0": 0.0, "1": 0.2,
@@ -2014,7 +2015,7 @@ try:
           {"probability": 0.9, "confidence": 0.4})
     check("nested/guardrail/well-formed still records score",
           _violated["guardrails"]["violations"]["toxicity"]["probability"], 0.8)
-    langchain_module.urllib.request.build_opener = (
+    urllib.request.build_opener = (
         lambda *a: _RawBodyOpener(json.dumps({"answers": {
             "intent": {"type": "choice", "choice": "refund", "confidence": 0.8},
             "is_urgent": {"type": "noul", "noul": 0.7},
@@ -2029,13 +2030,13 @@ try:
 
     # A missing question in the body is still the no-decision case it was: `{}` answers read as 0.0,
     # so nothing is refused and nothing is flagged.
-    langchain_module.urllib.request.build_opener = (
+    urllib.request.build_opener = (
         lambda *a: _RawBodyOpener(json.dumps({"answers": {"intent": {"type": "choice"}}})))
     check("nested/triage/absent noul questions stay false",
           LayaTriage(base_url="http://localhost:8000", api_key="k").invoke(
               {"state": "hi"})["triage"]["is_urgent"], False)
 finally:
-    langchain_module.urllib.request.build_opener = _lc_orig_opener_nested
+    urllib.request.build_opener = _lc_orig_opener_nested
 
 
 # --------------------------------------------------------------- Summary

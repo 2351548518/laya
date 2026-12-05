@@ -12,11 +12,7 @@ deployments (your own `laya-multimodal-serve`) without requiring PyTorch on edge
 from __future__ import annotations
 
 import asyncio
-import json
 import threading
-import urllib.error
-import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Union
 
@@ -63,6 +59,7 @@ except ImportError:
 # The per-call control rules are shared with the other two integrations: they end at the same
 # `predict` call and the same laya-multimodal-serve request body, and three copies of the rule is how two of
 # them came to forward only `model`.
+from .shared.http import request_decision as _call_remote  # noqa: E402
 from .shared.request_options import budget_kwargs as _budget_kwargs, hook_kwargs as _hook_kwargs  # noqa: E402
 from .shared.request_options import decision_kwargs as _decision_kwargs  # noqa: E402
 from .shared.request_options import (
@@ -126,106 +123,6 @@ def _format_choices_criteria(choices: Sequence[Union[ToolMetadata, Dict[str, Any
             criteria[key] = str(desc)
 
     return criteria
-
-
-class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Do not forward bearer credentials across an origin or HTTPS downgrade."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        old = urllib.parse.urlsplit(req.full_url)
-        new = urllib.parse.urlsplit(newurl)
-        old_port = old.port or (443 if old.scheme.lower() == "https" else 80)
-        new_port = new.port or (443 if new.scheme.lower() == "https" else 80)
-        if (
-            old.scheme.lower() != new.scheme.lower()
-            or (old.hostname or "").lower() != (new.hostname or "").lower()
-            or old_port != new_port
-        ):
-            raise urllib.error.URLError("refusing cross-origin or HTTPS-downgrade redirect")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-def _call_remote(
-    base_url: str,
-    state: Any,
-    questions: Dict[str, Any],
-    api_key: Optional[str] = None,
-    model: Optional[str] = None,
-    timeout: float = 10.0,
-    max_len: Optional[int] = None,
-    head_max_len: Optional[int] = None,
-    lang: Optional[str] = None,
-    min_confidence: Optional[float] = None,
-    task: Optional[str] = None,
-    lang_guess: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Send decision request to a remote laya-multimodal-serve HTTP instance using standard library urllib.
-
-    `max_len` / `head_max_len` travel in the body; laya-multimodal-serve applies them up to its
-    `LAYA_MAX_TOKEN_BUDGET` ceiling and answers a larger value with 422. `lang` / `min_confidence`
-    ride in the same body (they are laya-multimodal-serve `BODY_CONTROLS` too): the language codes the state
-    is routed and answered in, and core's abstention gate. `task` names the checkpoint that answers
-    and `lang_guess` is the language code routing reads before its own detection -- both are
-    laya-multimodal-serve body controls too, and only `lang_guess`'s string form has a wire representation
-    (`reject_remote_lang_guess` refuses the callable before the request).
-    """
-    url = base_url.rstrip("/")
-    if not url.endswith("/v1/systemone"):
-        url = f"{url}/v1/systemone"
-
-    payload: Dict[str, Any] = {"state": state, "questions": questions}
-    if model:
-        payload["model"] = model
-    if max_len is not None:
-        payload["max_len"] = max_len
-    if head_max_len is not None:
-        payload["head_max_len"] = head_max_len
-    if lang is not None:
-        payload["lang"] = lang
-    if min_confidence is not None:
-        payload["min_confidence"] = min_confidence
-    if task is not None:
-        payload["task"] = task
-    if lang_guess is not None:
-        payload["lang_guess"] = lang_guess
-
-    data = json.dumps(payload).encode("utf-8")
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    opener = urllib.request.build_opener(_SameOriginRedirectHandler())
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            parsed = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Laya server error {e.code}: {body}") from e
-    except Exception as e:
-        raise RuntimeError(f"Failed to connect to Laya server at {url}: {e}") from e
-    # A remote laya-multimodal-serve answers with a JSON object, but `json.loads` accepts any top-level value:
-    # a gateway, a mis-pointed `base_url`, or a proxy error page can reply with a bare array, string,
-    # number or `true`/`null`. Consumers read the result with `res.get("answers", …)` (the selector
-    # and route lookups), so a non-object leaks ``AttributeError: 'list' object has no attribute
-    # 'get'`` instead of the ``RuntimeError`` every other remote failure here already raises. The
-    # check sits after the ``try`` so it is not swallowed by the catch-all connect handler above.
-    if not isinstance(parsed, dict):
-        raise RuntimeError(
-            f"Malformed decision response from Laya server at {url}: "
-            f"expected a JSON object, got {type(parsed).__name__}"
-        )
-    # `parsed` is an object now, but its `answers` field is the same arbitrary JSON: a gateway can
-    # answer `{"answers": []}`. The selector, the multi-selector and the query router each read it as
-    # `res.get("answers", {})` and then call `.get("selector"/"route", …)` on it, so a non-object there
-    # leaks AttributeError past the same fail-closed paths -- this is the guard above one level deeper.
-    # A missing `answers` is left alone: that is the no-decision case they already handle.
-    if "answers" in parsed and not isinstance(parsed["answers"], dict):
-        raise RuntimeError(
-            f"Malformed decision response from Laya server at {url}: "
-            f"'answers' must be a JSON object, got {type(parsed['answers']).__name__}"
-        )
-    return parsed
 
 
 _DEFAULT_ROUTER = None

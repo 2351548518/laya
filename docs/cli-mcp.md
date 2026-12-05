@@ -33,6 +33,16 @@ or `[::1]` bypass the proxy. For other server addresses, the MCP process follows
 such as `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. If the service requires bearer authentication,
 use its final URL and set `LAYA_API_KEY`. [HTTP API](http-api.md)
 
+`LAYA_REMOTE_TIMEOUT` sets the timeout for each HTTP call in seconds (default 300).
+`LAYA_USER_AGENT` overrides the default `laya-multimodal/<version>` client identifier.
+
+In remote mode, `laya_route` still computes routing in the MCP process. Keep its model
+registry and default checkpoint aligned with the HTTP service. The service routes the
+actual prediction. `laya_predict_batch` sends one request per item so each item can carry
+its own questions and controls. Shortlist, tournament and windowed prediction require a
+compatible local backend. Use the HTTP media extension to submit audio or video.
+[Batch and media requests](http-api.md#batch-and-media-requests)
+
 `LAYA_EXTRA_MODELS` accepts the same checkpoint registry as the HTTP service. Set
 `LAYA_PRELOAD=0` to load on the first prediction. For native requests use `max_len`
 for the token budget. A separate `head_max_len` requires an attached backend that supports it.

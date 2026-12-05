@@ -107,6 +107,8 @@ class RemoteRouter(Router):
         req = urllib.request.Request(self.base_url + path, data=data, headers=headers,
                                      method="POST" if data is not None else "GET")
         if self.api_key:
+            # Attach credentials to the initial URL only.
+            # Bearer 凭据只随初始请求发送。
             req.add_unredirected_header("Authorization", "Bearer " + self.api_key)
         host = urllib.parse.urlsplit(req.full_url).hostname
         try:
@@ -245,6 +247,8 @@ class RemoteRouter(Router):
         checkpoint grouping to report (#1111), so the dict is accepted and left untouched.
         The server applies its own batching inside each call.
         """
+        # Each item holds its own questions, so send it as an independent decision request.
+        # 批内每项可携带不同的问题集，因此逐项发送独立决策请求。
         results: List[Dict[str, Any]] = []
         if hooks_timeout is not None:
             raise RemoteError("unsupported_remote", "hooks_timeout belongs to the server's hooks")

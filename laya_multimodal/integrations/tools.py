@@ -13,16 +13,13 @@ deployments (self-hosted `laya-multimodal-serve`) without heavy client dependenc
 from __future__ import annotations
 
 import asyncio
-import json
 import math
 import threading
-import urllib.error
-import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
 # Shared per-call control rules across integrations
+from .shared.http import request_decision as _call_remote
 from .shared.request_options import budget_kwargs as _budget_kwargs
 from .shared.request_options import decision_kwargs as _decision_kwargs
 from .shared.request_options import hook_kwargs as _hook_kwargs
@@ -124,69 +121,6 @@ def _format_tools_criteria(
     return criteria, lookup
 
 
-class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Refuse redirects that switch origins or downgrade from HTTPS to HTTP."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        old = urllib.parse.urlparse(req.full_url)
-        new = urllib.parse.urlparse(newurl)
-        old_port = old.port or (443 if old.scheme.lower() == "https" else 80)
-        new_port = new.port or (443 if new.scheme.lower() == "https" else 80)
-        if (
-            old.scheme.lower() != new.scheme.lower()
-            or (old.hostname or "").lower() != (new.hostname or "").lower()
-            or old_port != new_port
-        ):
-            raise urllib.error.URLError("refusing cross-origin or HTTPS-downgrade redirect")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-def _call_remote(
-    base_url: str,
-    state: Any,
-    questions: Dict[str, Any],
-    api_key: Optional[str] = None,
-    model: Optional[str] = None,
-    timeout: float = 10.0,
-    max_len: Optional[int] = None,
-    head_max_len: Optional[int] = None,
-    lang: Optional[str] = None,
-    min_confidence: Optional[float] = None,
-) -> Dict[str, Any]:
-    """Send decision request to a remote laya-multimodal-serve HTTP instance using standard library urllib."""
-    url = base_url.rstrip("/")
-    if not url.endswith("/v1/systemone"):
-        url = f"{url}/v1/systemone"
-
-    payload: Dict[str, Any] = {"state": state, "questions": questions}
-    if model:
-        payload["model"] = model
-    if max_len is not None:
-        payload["max_len"] = max_len
-    if head_max_len is not None:
-        payload["head_max_len"] = head_max_len
-    if lang is not None:
-        payload["lang"] = lang
-    if min_confidence is not None:
-        payload["min_confidence"] = min_confidence
-
-    data = json.dumps(payload).encode("utf-8")
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    opener = urllib.request.build_opener(_SameOriginRedirectHandler())
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Laya server error {e.code}: {body}") from e
-    except Exception as e:
-        raise RuntimeError(f"Failed to connect to Laya server at {url}: {e}") from e
-
-
 _DEFAULT_ROUTER = None
 _DEFAULT_ROUTER_LOCK = threading.Lock()
 
@@ -225,7 +159,7 @@ def _execute_decision(
         budget = _budget_kwargs(max_len, head_max_len)
         decision = _decision_kwargs(lang, min_confidence)
         return _call_remote(base_url, state, questions, api_key=api_key, model=model,
-                            **budget, **decision)
+                            validate_envelope=False, **budget, **decision)
     runner = agent if agent is not None else _get_default_router()
     kwargs = _predict_kwargs(model, max_len, head_max_len, lang, min_confidence)
     kwargs.update(hook_kwargs)

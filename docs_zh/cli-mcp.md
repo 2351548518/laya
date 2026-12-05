@@ -35,6 +35,14 @@ LAYA_MULTIMODAL_MODEL=/path/to/checkpoint LAYA_DEVICE=cpu laya-multimodal-mcp-se
 认证时，填写无需重定向的服务地址并设置 `LAYA_API_KEY`。
 [HTTP API](http-api.md)
 
+`LAYA_REMOTE_TIMEOUT` 设置单次 HTTP 调用的超时秒数，默认 300 秒。
+`LAYA_USER_AGENT` 可覆盖默认的 `laya-multimodal/<version>` 客户端标识。
+
+远程模式下，`laya_route` 仍由 MCP 进程本地计算。两端应使用一致的模型注册表和默认检查点，
+实际预测由 HTTP 服务自行选择模型。`laya_predict_batch` 逐项发送请求，每项可携带独立的问题
+和推理参数。候选缩减、分组淘汰和滑窗预测需要兼容的本地后端。音频和视频通过 HTTP 媒体扩展提交。
+[批量与媒体请求](http-api.md#batch-and-media-requests)
+
 `LAYA_EXTRA_MODELS` 使用与 HTTP 服务相同的检查点注册格式。`LAYA_PRELOAD=0`
 将加载时机延迟到第一次预测。原生请求以 `max_len` 控制 token 预算。`head_max_len`
 用于支持独立候选项预算的后端。

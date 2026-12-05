@@ -1327,11 +1327,8 @@ def create_app(router: Optional[Any] = None):
     # running when it is first awaited, and `create_app` may be called before that loop
     # exists (module scope, TestClient startup, a preload script).
     gate: Optional[asyncio.Lock] = None
-    # Admission bound, same late-creation reason as the gate. Checked before any
-    # body byte is read and held through inference, so the bodies buffered at
-    # once stay bounded no matter how many clients connect (#330). The inference
-    # gate is still joined only after the body is complete, so a slow client
-    # holds an admission slot but never an inference slot.
+    # Admission bounds buffered bodies. The inference gate is acquired after body reads finish.
+    # 接入名额限制同时缓冲的请求体数量，读取完成后才进入推理队列。
     max_concurrent = _resolve_max_concurrent()
     body_read_timeout = _resolve_body_read_timeout()
     admission: Optional[asyncio.Semaphore] = None
@@ -1448,25 +1445,26 @@ def create_app(router: Optional[Any] = None):
         if not _authorized(authorization):
             return LIVENESS_ONLY
 
+        # Derive every per-checkpoint field from the same list of resident names.
+        # 每个检查点字段都以同一份常驻模型列表为准。
+        loaded = list(router.loaded or [])
+        revisions = getattr(router, "loaded_revisions", {}) or {}
         checkpoint_devices: Dict[str, str] = {}
-        for name in (router.loaded or []):
-            device = agent_device(router_agent(router, name))
+        fallbacks = {}
+        for name in loaded:
+            agent = router_agent(router, name)
+            device = agent_device(agent)
             if device:
                 checkpoint_devices[name] = device
-        actual = next(iter(checkpoint_devices.values()), None)
-
-        # Read optional backend counters without loading or reordering resident checkpoints.
-        fallbacks = {}
-        for name in router.loaded or []:
-            agent = router_agent(router, name)
             fallbacks[name] = {"count": getattr(agent, "cpu_fallback_count", 0),
                                "last_reason": getattr(agent, "last_fallback_reason", None)}
+        actual = next(iter(checkpoint_devices.values()), None)
         idle = ({"idle_unload_seconds": idle_unload_seconds,
                  "idle_seconds": round(time.monotonic() - last_request, 1)} if idle_unload_seconds else {})
         return {
             "status": "ok",
-            "loaded": router.loaded,
-            "revisions": getattr(router, "loaded_revisions", {}),
+            "loaded": loaded,
+            "revisions": {name: revisions[name] for name in loaded if name in revisions},
             "device": actual or resolve_device(),
             "device_is_preference": actual is None,
             "checkpoint_devices": checkpoint_devices,

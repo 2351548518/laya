@@ -23,6 +23,10 @@ LAYA_HOST=127.0.0.1 LAYA_DEVICE=cpu LAYA_PRELOAD=0 laya-multimodal-serve
 在 ASGI 服务中嵌入 FastAPI 应用时可调用 `create_app()`，也可用 `create_app(router)` 传入
 已配置的路由器。[下载检查点](multimodal.md) · [使用 SDK](multimodal-clients.md)
 
+Python 框架适配器共用发往 `POST /v1/systemone` 的客户端。`base_url` 接受服务根地址或完整接口地址。
+客户端仅跟随协议、主机名和有效端口均与原请求一致的重定向。
+[通过 HTTP 选择工具](tools.md#6-remote-http-mode-laya-multimodal-serve) · [MCP 客户端](cli-mcp.md#mcp-server)
+
 <a name="endpoints"></a>
 
 ## 接口
@@ -284,6 +288,9 @@ TypeSafe 图片或上下文头的请求仍返回 System One 格式。批量接�
  "cpu_fallbacks": {"multimodal": {"count": 0, "last_reason": null}}}
 ```
 
+每次探测只读取一次常驻检查点列表。即使读取详情期间模型发生变化，`revisions`、
+`checkpoint_devices` 和 `cpu_fallbacks` 中的检查点名仍来自这份列表。
+
 - `status` 值为 `ok` 时表示进程能应答。
 - `loaded` 列出常驻检查点，惰性加载前或空闲卸载后可为空。
 - `revisions` 对应每个常驻检查点的修订号。
@@ -430,6 +437,9 @@ TypeSafe 的协议上限为每题 32,768 token、每次请求 65,536 token。本
 
 ## 并发
 
-认证通过后，服务先检查接入名额。请求体读取完毕后才进入推理队列。同步模型前向在一个
-工作线程中执行，事件循环仍可响应健康检查。读取超时会释放名额。客户端取消等待后，已开始的
-服务端工作可能继续。
+决策接口在读取请求体前检查接入名额。`LAYA_MAX_CONCURRENT` 限制同时接入的请求数。
+`LAYA_BODY_READ_TIMEOUT` 控制请求体的读取时限，默认 10 秒。超时后服务返回 `408`
+并释放该名额。
+
+请求体读取完毕后才可进入推理队列。模型前向由单个工作线程执行，事件循环仍可响应健康检查。
+客户端取消等待后，已开始的前向计算可以继续完成。

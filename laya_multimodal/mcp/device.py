@@ -209,8 +209,11 @@ def router_agent(router: Any, name: str) -> Any | None:
     agents = getattr(router, "_agents", None)
     if not isinstance(agents, dict):
         return None
-    if name in agents:
-        return agents[name]
+    # Fetch in one lookup so concurrent eviction cannot invalidate a separate presence check.
+    # 一次读取完成查找，避免并发卸载发生在存在性检查和取值之间。
+    agent = agents.get(name)
+    if agent is not None:
+        return agent
     # Routers key _agents by the normalised name (Router.load normalises the
     # same way); try the core normaliser for aliased inputs, without heavy
     # imports at module level.

@@ -143,8 +143,8 @@ def _ensure_router() -> Any:
             options["models"] = extra_models
         base_url = _remote_base_url()
         if base_url:
-            # Remote mode: no checkpoint is built here, no torch is imported. The RemoteRouter
-            # routes locally (pure Python) and answers over HTTP from a running laya-multimodal-serve.
+            # Resolve routing hints here. The HTTP service owns the weights and executes predictions.
+            # 路由提示在本进程解析，权重加载和预测由 HTTP 服务负责。
             try:
                 from .remote import RemoteRouter
                 router = RemoteRouter(base_url, api_key=os.environ.get("LAYA_API_KEY") or None,

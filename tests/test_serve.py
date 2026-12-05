@@ -1083,6 +1083,30 @@ def test_health_names_each_checkpoint_device(monkeypatch):
     assert body["device"] == body["checkpoint_devices"][body["loaded"][0]], body
 
 
+def test_health_uses_one_list_of_resident_checkpoints(monkeypatch):
+    monkeypatch.delenv("LAYA_API_KEY", raising=False)
+
+    class ChangingRouter:
+        loaded_revisions = {"resident": "abc", "new": "def"}
+        _agents = {"resident": SimpleNamespace(device="cpu"), "new": SimpleNamespace(device="cuda")}
+
+        def __init__(self):
+            self.reads = 0
+
+        @property
+        def loaded(self):
+            self.reads += 1
+            return ["resident"] if self.reads == 1 else ["new"]
+
+    router = ChangingRouter()
+    body = TestClient(create_app(router=router)).get("/health").json()
+    assert router.reads == 1
+    assert body["loaded"] == ["resident"]
+    assert body["revisions"] == {"resident": "abc"}
+    assert body["checkpoint_devices"] == {"resident": "cpu"}
+    assert set(body["cpu_fallbacks"]) == {"resident"}
+
+
 def test_health_without_a_resident_checkpoint_flags_the_preference(monkeypatch):
     monkeypatch.setenv("LAYA_DEVICE", "cuda")
     body = TestClient(create_app(router=FakeRouter())).get("/health").json()

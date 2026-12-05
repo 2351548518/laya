@@ -23,6 +23,11 @@ the service responds. Use `create_app()` to embed the FastAPI app in an ASGI ser
 `create_app(router)` to supply a configured router.
 [Download the checkpoint](multimodal.md) · [Use the SDKs](multimodal-clients.md)
 
+The Python framework adapters share a client for `POST /v1/systemone`. Their `base_url`
+accepts the service root or the complete endpoint. The client follows redirects only when
+the scheme, host and effective port match the original request.
+[Tool selection over HTTP](tools.md#6-remote-http-mode-laya-multimodal-serve) · [MCP client](cli-mcp.md#mcp-server)
+
 ## Endpoints
 
 | Endpoint | Use |
@@ -310,9 +315,9 @@ no `LAYA_API_KEY` set, every caller gets the full payload shown here.
  "cpu_fallbacks": {"multimodal": {"count": 0, "last_reason": null}}}
 ```
 
-One server's answer, so the blocks agree with each other: every key of `revisions`,
-`checkpoint_devices` and `cpu_fallbacks` is a name in `loaded`. `tests/test_serve.py` holds this
-sample to the handler that produces it, field by field.
+The handler reads the resident checkpoint list once per probe. Every key in `revisions`,
+`checkpoint_devices` and `cpu_fallbacks` belongs to that list, even if active checkpoints
+change while the probe is reading details.
 
 With idle unloading enabled, authenticated health responses also include `idle_unload_seconds`
 (the configured window) and `idle_seconds` (time since the last inference request or completion).
@@ -516,13 +521,11 @@ cannot starve `/health`, and a retry can take the slot a refused client left.
 
 ## Concurrency model
 
-Inference is a synchronous torch call that takes hundreds of milliseconds to seconds on CPU, so it
-never runs on the event loop: requests are handed to a single-worker executor, which means one
-forward pass at a time -- the shape a single checkpoint on one device wants. Admission (the
-`LAYA_MAX_CONCURRENT` semaphore) is checked before any body byte is read and held through
-inference; the inference gate is joined only after the body is complete, so a slow client holds an
-admission slot but never an inference slot. That ordering is what bounds how many bodies are
-buffered at once, so the body read carries its own deadline (`LAYA_BODY_READ_TIMEOUT`, 10 s): a peer
-that sends a request head and then stops writing answers `408` and gives the slot back, rather than
-holding one of the `LAYA_MAX_CONCURRENT` slots -- and so both decision routes -- out of service for
-as long as it keeps the socket open.
+Admission for decision requests begins before the server reads the body. `LAYA_MAX_CONCURRENT`
+bounds the number of those requests the server accepts at once. Reading the body has its own
+deadline, controlled by `LAYA_BODY_READ_TIMEOUT` (default 10 seconds). On expiry the server
+returns `408` and releases the admission slot.
+
+Completed bodies can enter the single-worker inference queue. Forward passes run on that
+worker, so the event loop can serve health probes while inference is running. A forward pass
+that already started can finish after the client cancels its request.
