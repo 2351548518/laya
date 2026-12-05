@@ -121,8 +121,8 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 ```
 
 此阶段使用新优化器更新语言 LoRA、视觉 merger 和两个头。`sft/initialization.json` 记录预热检查点路径。
-训练中通过 `checkpoint_latest.json` 查看恢复点。结束后 `sft/training_report.json` 的 `status` 为
-`complete`，其中 `checkpoint` 指向选中的模型，`sft/last` 保存末步模型。
+训练中通过 `checkpoint_latest.json` 查看恢复点。最终开发集评测结束后，
+`sft/training_report.json` 的 `checkpoint` 指向选中的模型，`sft/last` 保存末步模型。
 [SFT 配置](../../docs/project-readme/assets/sft-config.json) · [一次参数更新](training-method.md#optimizer-step) · [训练入口](../reference/train.md)
 
 <a name="resume"></a>
@@ -232,10 +232,11 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 
 ## 评测并解读结果
 
-终点开发集指标写到 `sft/train.log`，对应带时间戳且 `phase=final` 的 `DEV` 事件。
-如果数据集版本提供 `evaluation/manifest.json`，SFT 选模后会在同一组 GPU 上加载保存的
-检查点并评测。查看 `sft/evaluation/evaluation.log` 跟踪进度，从
-`sft/evaluation/summary.json` 找到各分片报告。训练报告也会记录基准评测状态。
+最终开发集指标写到 `sft/train.log`，对应带时间戳且含 `phase=final` 的 `DEV` 事件。
+如果指定了评测清单，或训练器自动发现评测清单，选模后会在同一组 GPU 上评测选中的检查点。
+查看 `sft/evaluation/evaluation.log` 跟踪进度，从 `sft/evaluation/summary.json` 找到
+各分片报告。训练报告的 `evaluation.status` 单独记录基准评测是否完成。
+[基准评测配置](../finetune.md#run-held-out-benchmarks)
 
 SFT 结束后，沿用复现训练时定义的 `data` 和 `run`，从训练报告读取选中的检查点。以下命令同时评测
 决策开发集和包含 23,269 条记录的完整单框开发集。

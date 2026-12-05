@@ -158,7 +158,7 @@ def test_joint_optimizer_applies_head_and_projector_rates_without_duplicates():
 
 @pytest.mark.parametrize("portable", [False, True])
 def test_indexed_training_preserves_unicode_labels_random_access_and_validation(tmp_path, monkeypatch, portable):
-    from laya_multimodal.train import _IndexedTrainingRows, load_training_rows
+    from laya_multimodal.training.dataset import IndexedTrainingRows, load_training_rows
     if portable:
         monkeypatch.delattr(os, "pread", raising=False)
     path = tmp_path / 'train.jsonl'
@@ -167,21 +167,21 @@ def test_indexed_training_preserves_unicode_labels_random_access_and_validation(
         for i in range(5)]
     path.write_text('\n'.join(json.dumps(row, ensure_ascii=False) for row in rows), encoding='utf-8')
     groups = []
-    indexed = _IndexedTrainingRows(path, lambda row: groups.append(row['group']))
+    indexed = IndexedTrainingRows(path, lambda row: groups.append(row['group']))
     assert len(indexed) == 5 and list(indexed) == load_training_rows(path) == rows
     assert groups == [row['group'] for row in rows]
     assert [indexed[index] for index in [3, 0, -1, 2]] == [rows[index] for index in [3, 0, -1, 2]]
     assert len(indexed.offsets) * indexed.offsets.itemsize == 48
     with pytest.raises(IndexError): indexed[5]
     shared = indexed.share_index()
-    assert _IndexedTrainingRows(path, None, index=shared)[-1] == rows[-1]
+    assert IndexedTrainingRows(path, None, index=shared)[-1] == rows[-1]
     with path.open('a') as stream:
         stream.write('\n')
     with pytest.raises(ValueError, match='training file changed'):
-        _IndexedTrainingRows(path, None, index=shared)
+        IndexedTrainingRows(path, None, index=shared)
     path2 = tmp_path / 'invalid.jsonl'
     path2.write_text(json.dumps({**rows[0], 'questions': {'q': rows[0]['questions']['q'], 'extra': rows[0]['questions']['q']}}))
-    with pytest.raises(ValueError, match='exactly one'): _IndexedTrainingRows(path2, lambda row: None)
+    with pytest.raises(ValueError, match='exactly one'): IndexedTrainingRows(path2, lambda row: None)
 
 
 @pytest.mark.parametrize('values', [{'projector_learning_rate': 0}, {'projector_learning_rate': True},

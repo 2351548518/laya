@@ -13,6 +13,9 @@ import torch
 from .distributed import _atomic_torch_save
 
 
+_STAGING_PREFIX = ".partial-"
+
+
 def _atomic_json(path, value):
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
     temporary = Path(name)
@@ -25,22 +28,41 @@ def _atomic_json(path, value):
 
 
 def resolve_checkpoint(path):
+    """Resolve a stage directory or a completed optimizer snapshot."""
     directory = Path(path).resolve()
-    if (directory / "progress.json").is_file():
-        return directory
-    pointer = json.loads((directory / "checkpoint_latest.json").read_text())
-    snapshot = (directory / pointer["path"]).resolve()
-    if not snapshot.is_relative_to(directory / "optimizer-checkpoints"):
-        raise ValueError("checkpoint pointer must reference this run's optimizer-checkpoints")
+    snapshot = directory
+    if not directory.name.startswith(_STAGING_PREFIX) and not (directory / "progress.json").is_file():
+        pointer = json.loads((directory / "checkpoint_latest.json").read_text())
+        snapshot = (directory / pointer["path"]).resolve()
+        if not snapshot.is_relative_to(directory / "optimizer-checkpoints"):
+            raise ValueError("checkpoint pointer must reference this run's optimizer-checkpoints")
+    if snapshot.name.startswith(_STAGING_PREFIX):
+        raise ValueError("cannot resume from an unpublished optimizer checkpoint")
     return snapshot
 
 
+def _publish_checkpoint(output, staged, progress):
+    root = staged.parent
+    _atomic_json(staged / "progress.json", progress)
+    snapshot = root / ("step-%08d-%s" % (progress["steps"], staged.name.removeprefix(_STAGING_PREFIX)))
+    # Publish the directory before pointing readers to it, then prune older snapshots.
+    # 先发布完整目录，再更新续训指针，最后清理更旧的快照。
+    staged.replace(snapshot)
+    _atomic_json(output / "checkpoint_latest.json", {"path": str(snapshot.relative_to(output))})
+    previous = sorted((entry for entry in root.glob("step-*") if entry != snapshot and not entry.is_symlink()
+                       and (entry / "progress.json").is_file()),
+                      key=lambda entry: entry.stat().st_mtime_ns, reverse=True)
+    for expired in previous[1:]:
+        shutil.rmtree(expired)
+
+
 def save_checkpoint(output, agent, ctx, optimizer, progress, order, rng, option_rng):
+    """Collect rank-local state before publishing a shared recovery point."""
     root = output / "optimizer-checkpoints"
     directory = None
     if ctx.main:
         root.mkdir(exist_ok=True)
-        directory = tempfile.mkdtemp(prefix=".partial-", dir=root)
+        directory = tempfile.mkdtemp(prefix=_STAGING_PREFIX, dir=root)
     staged = Path(ctx.broadcast(directory))
     _atomic_torch_save(option_rng.getstate() if option_rng is not None else None,
                        staged / ("option_rng_rank%d.pt" % ctx.rank))
@@ -52,28 +74,19 @@ def save_checkpoint(output, agent, ctx, optimizer, progress, order, rng, option_
         del weights
         _atomic_torch_save({"order": torch.tensor(order, dtype=torch.int64), "rng": rng.getstate()},
                            staged / "sampler.pt")
-        # Selection snapshots are independent of the mutable best and initial
-        # directories. A restart can recover the selection at this exact step.
+        # Capture the selection at this step, since best/ can change in later evaluations.
+        # 保存本步的模型选择结果，后续评测可能更新 best/。
         for name in ("best", "initial"):
             if (output / name).is_dir():
                 shutil.copytree(output / name, staged / name)
     ctx.save_training_state(staged, optimizer)
     if ctx.main:
-        _atomic_json(staged / "progress.json", progress)
-        snapshot = root / ("step-%08d-%s" % (progress["steps"], staged.name.removeprefix(".partial-")))
-        staged.replace(snapshot)
-        _atomic_json(output / "checkpoint_latest.json", {"path": str(snapshot.relative_to(output))})
-        # Keep this snapshot and its most recent predecessor. Incomplete
-        # snapshots are never eligible to load or to displace a published one.
-        previous = sorted((entry for entry in root.glob("step-*") if entry != snapshot and not entry.is_symlink()
-                           and (entry / "progress.json").is_file()),
-                          key=lambda entry: entry.stat().st_mtime_ns, reverse=True)
-        for expired in previous[1:]:
-            shutil.rmtree(expired)
+        _publish_checkpoint(output, staged, progress)
     ctx.barrier()
 
 
 def load_checkpoint(path, output, agent, ctx, optimizer, identity, rng, option_rng):
+    """Validate snapshot compatibility before restoring the optimizer and data cursor."""
     from safetensors.torch import load_file
 
     directory = resolve_checkpoint(path)
@@ -85,6 +98,8 @@ def load_checkpoint(path, output, agent, ctx, optimizer, identity, rng, option_r
     count = identity["train_records"]
     batch = identity["config"]["global_batch_size"]
     steps, epoch, offset = progress["steps"], progress["epoch"], progress["next_offset"]
+    # An uneven tail still consumes one optimizer update.
+    # 每轮末尾不足一个全局批次的样本仍对应一次优化器更新。
     expected_step = epoch * math.ceil(count / batch) + math.ceil(offset / batch)
     if (len(order) != count or not 0 < steps <= identity["schedule_steps"]
             or not 0 <= epoch < identity["config"]["epochs"] or not 0 < offset <= count

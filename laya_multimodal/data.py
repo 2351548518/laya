@@ -71,82 +71,77 @@ def _restore_option_orders(questions, orders):
             if not isinstance(criteria, (dict, list)) or len(criteria) != len(order):
                 raise ValueError("option order and criteria differ in size for " + qid)
             # The wire request lists choices in display order. Labels use the original order.
+            # 请求按呈现顺序列出候选项，训练标签对应原始候选顺序。
             entries = list(criteria.items()) if isinstance(criteria, dict) else criteria
             original = [entry for _, entry in sorted(zip(order, entries))]
             question["criteria"] = dict(original) if isinstance(criteria, dict) else original
     return restored
 
 
-def normalize_record(row, directory, *, verify_media=True):
-    """Load labelled native, Kev or System One records into the local trainer's layout."""
-    if not isinstance(row, dict):
-        raise ValueError("each record must be an object")
-    row = {**row}
-    for key in ("expected", "gold"):
-        if key in row and not isinstance(row[key], dict):
-            raise ValueError(key + " must be keyed by question name")
-    request = row.pop("request", None)
-    if request is not None:
-        if not isinstance(request, dict) or "state" in row or "questions" in row:
-            raise ValueError("provide either a request envelope or state and questions")
-        if "state" not in request or "questions" not in request:
-            raise ValueError("request needs state and questions")
-        state = row["state"] = request["state"]
-        questions = request["questions"]
-        if isinstance(questions, dict):
-            questions = {qid: _adapt_request_question(question) for qid, question in questions.items()}
-        row["questions"] = questions
-        orders = row.pop("option_orders", {})
-        if not isinstance(orders, dict) or orders and not isinstance(questions, dict):
-            raise ValueError("option_orders must be keyed by question name")
-        if orders:
-            row["questions"] = _restore_option_orders(questions, orders)
-        media_files = row.pop("media_files", {})
-        if not isinstance(media_files, dict):
-            raise ValueError("media_files must be an object of local paths")
-        used_parts = set()
-        assets = request.get("assets", {})
-        if not isinstance(assets, dict):
-            raise ValueError("assets must be an object")
-        if assets:
-            if any(not ref.strip() for ref in assets):
-                raise ValueError("image references must be nonempty")
-            if any(not isinstance(asset, dict) or asset.get("type", "image") != "image" for asset in assets.values()):
-                raise ValueError("System One dataset assets must be images")
-            row["_image_assets"] = {ref: _resolve_file_part(asset, media_files, used_parts, directory, verify_media)
-                                    for ref, asset in assets.items()}
-        native_media = {}
-        for kind in MEDIA_FIELDS:
-            value = request.get(kind)
-            if value is None:
-                continue
-            if isinstance(value, list) and (not value or kind == "video"):
-                raise ValueError("each request needs one video part or nonempty image/audio parts")
-            parts = value if isinstance(value, list) else [value]
-            paths = [_resolve_file_part(part, media_files, used_parts, directory, verify_media) for part in parts]
-            native_media[kind] = paths if isinstance(value, list) else paths[0]
-        if used_parts != media_files.keys():
-            raise ValueError("each media_files entry needs a matching asset or media part")
-        if native_media:
-            if assets:
-                raise ValueError("combine media through the native extension or through image assets")
-            row["state"] = {"text": state, **native_media,
-                            **{key: request[key] for key in MEDIA_CONTROLS if key in request}}
-        elif not assets and isinstance(state, dict) and any(key in state for key in MEDIA_FIELDS):
-            row["state"] = serialize_state(state)
-    else:
-        state = row.get("state")
-        if isinstance(state, dict) and any(state.get(key) is not None for key in MEDIA_FIELDS):
-            state = row["state"] = {**state}
-            for key in MEDIA_FIELDS:
-                value = state.get(key)
-                if value is not None:
-                    state[key] = ([_resolve_media_path(path, directory, verify_media) for path in value]
-                                  if isinstance(value, list) else _resolve_media_path(value, directory, verify_media))
+def _normalize_request(row, request, directory, verify_media):
+    if not isinstance(request, dict) or "state" in row or "questions" in row:
+        raise ValueError("provide either a request envelope or state and questions")
+    if "state" not in request or "questions" not in request:
+        raise ValueError("request needs state and questions")
+    state = row["state"] = request["state"]
+    questions = request["questions"]
+    if isinstance(questions, dict):
+        questions = {qid: _adapt_request_question(question) for qid, question in questions.items()}
+    orders = row.pop("option_orders", {})
+    if not isinstance(orders, dict) or (orders and not isinstance(questions, dict)):
+        raise ValueError("option_orders must be keyed by question name")
+    row["questions"] = _restore_option_orders(questions, orders) if orders else questions
 
-    questions = row.get("questions")
-    if "state" not in row or not isinstance(questions, dict) or not questions:
-        raise ValueError("record needs state and a nonempty questions object")
+    media_files = row.pop("media_files", {})
+    if not isinstance(media_files, dict):
+        raise ValueError("media_files must be an object of local paths")
+    used_parts = set()
+    assets = request.get("assets", {})
+    if not isinstance(assets, dict):
+        raise ValueError("assets must be an object")
+    if assets:
+        if any(not ref.strip() for ref in assets):
+            raise ValueError("image references must be nonempty")
+        if any(not isinstance(asset, dict) or asset.get("type", "image") != "image" for asset in assets.values()):
+            raise ValueError("System One dataset assets must be images")
+        row["_image_assets"] = {ref: _resolve_file_part(asset, media_files, used_parts, directory, verify_media)
+                                for ref, asset in assets.items()}
+    native_media = {}
+    for kind in MEDIA_FIELDS:
+        value = request.get(kind)
+        if value is None:
+            continue
+        if isinstance(value, list) and (not value or kind == "video"):
+            raise ValueError("each request needs one video part or nonempty image/audio parts")
+        parts = value if isinstance(value, list) else [value]
+        paths = [_resolve_file_part(part, media_files, used_parts, directory, verify_media) for part in parts]
+        native_media[kind] = paths if isinstance(value, list) else paths[0]
+    if used_parts != media_files.keys():
+        raise ValueError("each media_files entry needs a matching asset or media part")
+    if native_media:
+        if assets:
+            raise ValueError("combine media through the native extension or through image assets")
+        row["state"] = {"text": state, **native_media,
+                        **{key: request[key] for key in MEDIA_CONTROLS if key in request}}
+    elif not assets and isinstance(state, dict) and any(key in state for key in MEDIA_FIELDS):
+        # Media-like keys in a structured System One state can hold application data.
+        # System One 的结构化状态中，同名媒体字段也可能存放业务数据。
+        row["state"] = serialize_state(state)
+
+
+def _resolve_state_media(row, directory, verify_media):
+    state = row.get("state")
+    if isinstance(state, dict) and any(state.get(key) is not None for key in MEDIA_FIELDS):
+        state = row["state"] = {**state}
+        for key in MEDIA_FIELDS:
+            value = state.get(key)
+            if value is not None:
+                state[key] = ([_resolve_media_path(path, directory, verify_media) for path in value]
+                              if isinstance(value, list) else _resolve_media_path(value, directory, verify_media))
+
+
+def _normalize_supervision(row):
+    questions = row["questions"]
     if any(isinstance(question, dict) and "label" in question for question in questions.values()):
         expected = dict(row.get("expected", {}))
         questions = row["questions"] = {qid: {**question} for qid, question in questions.items()}
@@ -167,11 +162,33 @@ def normalize_record(row, directory, *, verify_media=True):
         qid, question = next(iter(questions.items()))
         answer = row.get("expected", {}).get(qid)
         if isinstance(question, dict) and question.get("type") == "box" and isinstance(answer, dict) and answer.get("type") == "box":
+            # Box losses consume edges in a fixed order independent of JSON key order.
+            # Box 损失按固定顺序读取边界坐标，与 JSON 键的排列无关。
             coordinates = answer.get("box")
             if not isinstance(coordinates, dict) or set(coordinates) != set(BOX_EDGES):
                 raise ValueError("Box supervision needs four named coordinates")
             row["grounding"] = {"task": "single", "boxes": [[coordinates[key] for key in BOX_EDGES]],
                                 "ignored": row.get("ignored_boxes", [])}
+
+
+def normalize_record(row, directory, *, verify_media=True):
+    """Load labelled native, Kev or System One records into the local trainer's layout."""
+    if not isinstance(row, dict):
+        raise ValueError("each record must be an object")
+    row = {**row}
+    for key in ("expected", "gold"):
+        if key in row and not isinstance(row[key], dict):
+            raise ValueError(key + " must be keyed by question name")
+    request = row.pop("request", None)
+    if request is not None:
+        _normalize_request(row, request, directory, verify_media)
+    else:
+        _resolve_state_media(row, directory, verify_media)
+
+    questions = row.get("questions")
+    if "state" not in row or not isinstance(questions, dict) or not questions:
+        raise ValueError("record needs state and a nonempty questions object")
+    _normalize_supervision(row)
     return row
 
 
@@ -182,6 +199,8 @@ def read_records(path, *, verify_media=True, shard=None):
     if not 0 <= rank < world_size:
         raise ValueError("shard rank must be within world_size")
     with path.open("rb") as stream:
+        # Shard by record position and retain physical line numbers for errors.
+        # 按有效记录的位置分片，错误信息使用文件中的实际行号。
         lines = ((number, line) for number, line in enumerate(stream, 1)
                  if line.strip() and not line.lstrip().startswith(b"#"))
         for line_number, line in islice(lines, rank, None, world_size):
@@ -203,12 +222,16 @@ def load_rows(path):
     return rows
 
 
-def record_modality(row):
-    state = row["state"]
-    if row.get("_image_assets"):
-        return "image"
+def input_modality(state):
+    """Return the reporting and calibration modality of a normalized model input."""
+    # Group mixed inputs by their primary modality, with audiovisual clips counted as video.
+    # 混合输入按主要模态分组，带音轨的视频仍归为视频。
     return next((key for key in ("video", "audio", "image")
                  if isinstance(state, dict) and state.get(key) is not None), "text")
+
+
+def record_modality(row):
+    return "image" if row.get("_image_assets") else input_modality(row["state"])
 
 
 def record_media(row):
@@ -396,6 +419,7 @@ def record_input(agent, row, qid, question):
     if not images:
         return agent._input(row["state"]), question
     # Bind the complete request so a question can use only a subset of request assets.
+    # 先绑定完整请求，再按当前问题使用其中相关的图片。
     questions = {**row["questions"], qid: question}
     request, questions = bind_image_references(row["state"], questions, images, resolve_boxes=len(images) > 1)
     return request, questions[qid]
@@ -420,6 +444,7 @@ def can_shuffle_choice(question):
 def microbatch_needs_flush(size, longest_input_tokens, sample_limit, padded_token_limit):
     """Check whether adding a record would exceed the packing limits."""
     # The processor enforces the request context limit. A valid singleton can exceed the packing budget.
+    # 处理器检查单条上下文长度。符合上下文限制的样本可单独运行，即便超出合批预算。
     return size > 0 and (size >= sample_limit or (
         padded_token_limit is not None and longest_input_tokens * (size + 1) > padded_token_limit
     ))
@@ -439,6 +464,8 @@ def collate_multimodal_inputs(examples, pad_token_id):
     for key in set().union(*(example.keys() for example in examples)):
         values = [example[key] for example in examples if key in example]
         if key == "_candidate_positions":
+            # Left padding shifts valid token positions and preserves the negative sentinel.
+            # 左补齐会移动有效 token 的索引，负数占位值保持原样。
             length = max(example["input_ids"].shape[-1] for example in examples)
             values = [torch.where(example[key] < 0, example[key], example[key] + length - example["input_ids"].shape[-1])
                       for example in examples]

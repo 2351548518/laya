@@ -294,13 +294,13 @@ def test_grounding_rows_cannot_silently_discard_extra_questions(tmp_path):
 @pytest.mark.parametrize("change", ["replace", "remove"])
 def test_indexed_grounding_rows_detect_changed_path(tmp_path, change):
     import json
-    from laya_multimodal.train import _IndexedTrainingRows
+    from laya_multimodal.training.dataset import IndexedTrainingRows
 
     path = tmp_path / "train.jsonl"
     row = {"id": "original", "state": "Packing station",
            "questions": {"q": {"type": "noul", "instructions": "Ready?"}}, "expected": {"q": True}}
     path.write_text(json.dumps(row) + "\n")
-    rows = _IndexedTrainingRows(path, lambda row: None)
+    rows = IndexedTrainingRows(path, lambda row: None)
     with rows.stream:
         rows.check_unchanged()
         assert next(iter(rows))["id"] == "original"

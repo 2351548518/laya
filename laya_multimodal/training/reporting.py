@@ -105,6 +105,7 @@ class SwanLabReporter:
         self.ranks = config["world_size"]
         self.batch_size = config["global_batch_size"]
         # Training can roll back to a step already shown in the previous experiment.
+        # 续训可能回到已上报过的步数，单独命名以区分续训前后的曲线。
         name = f"{self.name}-resume-{starting_step}" if starting_step else self.name
         try:
             import swanlab

@@ -17,8 +17,9 @@ pytest.importorskip("scipy")
 pytestmark = pytest.mark.skipif(not dist.is_available() or not dist.is_gloo_available(), reason="needs PyTorch Gloo")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from laya_multimodal.training.distributed import DistributedContext, _atomic_torch_save, distributed_context  # noqa: E402
+from laya_multimodal.training.dataset import load_indexed_training_rows  # noqa: E402
 from laya_multimodal.train import (  # noqa: E402
-    TrainingConfig, _evaluate_development, _load_indexed_training_rows, train_multimodal,
+    TrainingConfig, _evaluate_development, train_multimodal,
 )
 from laya_multimodal.models.grounding import GroundingHead  # noqa: E402
 from laya_multimodal.data import load_rows  # noqa: E402
@@ -108,7 +109,7 @@ def _joint_development_worker(rank, world, directory):
     try:
         ctx = distributed_context()
         validated = []
-        rows = _load_indexed_training_rows(path / "train.jsonl", lambda row: validated.append(row["id"]), ctx)
+        rows = load_indexed_training_rows(path / "train.jsonl", lambda row: validated.append(row["id"]), ctx)
         expected = load_rows(path / "train.jsonl")
         assert list(rows) == expected and rows[-1] == expected[-1]
         assert validated == ([row["id"] for row in expected] if ctx.main else [])
@@ -229,6 +230,24 @@ def test_optimizer_restore_rejects_missing_rank_rng_before_mutating_optimizer(tm
     with pytest.raises(ValueError, match="RNG state"):
         distributed_context().restore_training_state(tmp_path, fresh)
     assert not fresh.state
+
+
+def test_resume_rejects_unpublished_checkpoint(tmp_path):
+    from laya_multimodal.training.checkpoint import resolve_checkpoint
+
+    previous = tmp_path / "optimizer-checkpoints" / "step-00000001-abc"
+    partial = previous.with_name(".partial-test")
+    for snapshot in (previous, partial):
+        snapshot.mkdir(parents=True)
+        (snapshot / "progress.json").write_text("{}")
+    pointer = tmp_path / "checkpoint_latest.json"
+    pointer.write_text(json.dumps({"path": str(previous.relative_to(tmp_path))}))
+    assert resolve_checkpoint(tmp_path) == previous
+    with pytest.raises(ValueError, match="unpublished"):
+        resolve_checkpoint(partial)
+    pointer.write_text(json.dumps({"path": str(partial.relative_to(tmp_path))}))
+    with pytest.raises(ValueError, match="unpublished"):
+        resolve_checkpoint(tmp_path)
 
 
 def test_failed_checkpoint_write_preserves_previous_file(tmp_path, monkeypatch):

@@ -4,12 +4,25 @@
 
 `TrainingConfig` defines the recipe for typed decisions and single-box grounding. Use
 `load_training_rows` to validate single-question JSONL records and `train_multimodal` to train
-both heads with one backbone and optimizer. The `training` package handles losses, distributed
-updates, optimizer snapshots and SwanLab reporting. [Fine-tuning guide](../finetune.md#run-the-joint-trainer)
+both heads with one backbone and optimizer. Import these names from `laya_multimodal.train`.
+[Fine-tuning guide](../finetune.md#run-the-joint-trainer)
 
-The trainer and standalone evaluator share media loading, batch limits and decision metrics.
-`grounding_metrics` scores box targets, and `models.modality_calibration` fits decision
-calibration on held-out data.
+## Implementation
+
+| Module | Responsibility |
+| --- | --- |
+| `train.py` | CLI setup, trainable parameter selection, optimizer loop, development evaluation and checkpoint selection. |
+| `data.py` | Normalize JSONL records and convert decision labels to target probabilities. |
+| `training/config.py` | Define and validate the training recipe. |
+| `training/dataset.py` | Validate single-question supervision and load training rows in memory or through a shared byte-offset index. |
+| `training/objectives.py` | Calculate decision losses, configure LoRA, build parameter groups and schedule learning rates. |
+| `training/distributed.py` | Synchronize trainable parameters and accumulated gradients across ranks. |
+| `training/checkpoint.py` | Publish optimizer snapshots and restore the state required to resume. |
+| `training/reporting.py` | Write timestamped training events and report metrics to SwanLab when enabled. |
+
+`grounding_metrics` scores Box targets. `models.modality_calibration` fits decision calibration
+on held-out data. The CLI uses the benchmark evaluator to score the selected saved weights.
+[Run held-out benchmarks](../finetune.md#run-held-out-benchmarks)
 
 ## Training and validation
 

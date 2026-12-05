@@ -135,8 +135,9 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 
 The optimizer updates language adapters, the visual merger and both heads.
 `sft/initialization.json` records the warmup source. `checkpoint_latest.json` points to
-recoverable training state. After completion, use `sft/training_report.json` to identify the
-selected checkpoint. `sft/last` holds the final update.
+recoverable training state. After the final development evaluation, use the `checkpoint`
+field in `sft/training_report.json` to identify the selected weights. `sft/last` holds the
+weights from the final update.
 [SFT recipe](assets/sft-config.json) · [One update](training-method.md#optimizer-step)
 
 <a name="resume"></a>
@@ -256,10 +257,12 @@ network recovery. [Local dashboard](https://docs.swanlab.cn/en/api/cli-swanlab-w
 ## Evaluate and read results
 
 The final development result appears as a timestamped `DEV` event with `phase=final` in
-`sft/train.log`. When the dataset release provides `evaluation/manifest.json`, SFT then
-loads the selected checkpoint and scores that manifest across the same ranks. Follow progress
-in `sft/evaluation/evaluation.log` and read per-suite metrics through
-`sft/evaluation/summary.json`. The training report records the benchmark status.
+`sft/train.log`. If a benchmark manifest is provided or discovered, the same ranks then
+score the selected checkpoint on that manifest. Follow progress in
+`sft/evaluation/evaluation.log` and read per-suite metrics through
+`sft/evaluation/summary.json`. The `evaluation.status` field in the training report tracks
+benchmark completion separately from training.
+[Benchmark configuration](../finetune.md#run-held-out-benchmarks)
 
 To score specific development files separately, use the same `data` and `run` paths and load
 the checkpoint selected in the training report. This command evaluates the decision

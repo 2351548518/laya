@@ -65,7 +65,7 @@ false/true order. The KoNViD-1k example stores a zero-based Score of 2.3, assign
 level index 2 and 0.3 to index 3.
 When present for the question, a `gold` distribution supplies the target directly.
 If training permutes options, it restores the logits to canonical order before applying the loss.
-[Target conversion](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L387) · [KoNViD-1k input and label](multimodal-current-examples.md#row-1108835)
+[Target conversion](../reference/train.md#decision-labels) · [KoNViD-1k input and label](multimodal-current-examples.md#row-1108835)
 
 For the candidate head, logits, targets and masks have shape `[B, K]`. For the Box head, one
 record supplies an ordered, normalized `[left, top, right, bottom]` target. Predictions have

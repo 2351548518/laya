@@ -59,7 +59,7 @@ SFT 使用 rank 32、alpha 64 和语言层的 `all-linear` 范围。该范围包
 false/true 顺序下转为 `[1, 0]`。KoNViD-1k 样例的 Score 标签为 2.3，给索引为 2 的档位 0.7，
 给索引为 3 的档位 0.3。存在同题的 `gold` 分布时直接使用该分布。训练打乱显示顺序后，先把 logits
 映射回规范顺序再计算损失。
-[标签转换](https://github.com/2351548518/laya/blob/main/laya_multimodal/data.py#L387) · [KoNViD-1k 输入与标签](multimodal-current-examples.md#row-1108835)
+[标签转换](../reference/train.md#decision-labels) · [KoNViD-1k 输入与标签](multimodal-current-examples.md#row-1108835)
 
 候选头的 logits、目标概率和掩码为 `[B, K]`。单框样本给出一组有序的归一化坐标
 `[left, top, right, bottom]`。模型预测框坐标的形状为 `[B, 1, 4]`，质量 logit 的形状为 `[B, 1]`。

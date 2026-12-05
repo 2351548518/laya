@@ -2,9 +2,10 @@
 
 [English](../docs/finetune.md) · **简体中文**
 
-使用 `laya-multimodal train` 在同一个基座模型上训练决策头和单框定位头。预热阶段冻结基座模型，
-只拟合两个模型头。联合 LoRA 微调从选中的预热检查点开始，并重新初始化优化器。下文使用仓库的
-入门配置。训练复现教程提供该次实验的具体数据和参数。[模型架构与训练目标](project-readme/training-method.md)
+两个阶段都调用 `laya-multimodal train`，在同一个基座模型上训练决策头和单框定位头。
+头部预热冻结基座模型，只拟合两个模型头。联合 LoRA 微调加载预热选出的检查点，并重新初始化优化器。
+下文的命令使用仓库的入门配置。[训练原理](project-readme/training-method.md)给出张量形状、
+损失计算示例以及正式发布模型的实验配置。
 
 ![正式模型训练时 先预热两个读出头，再用 LoRA 联合微调，最后用分开的决策与单框开发集选模。](../docs/project-readme/assets/training.png)
 
@@ -52,7 +53,7 @@ python scripts/multimodal/prepare_dataset.py --training \
   --out "$data"
 ```
 
-转换后的记录可用 `option_orders` 保存选项的呈现次序。Qwen 训练也可核对已有 `training_admission`
+转换后的记录可用 `option_orders` 保存选项的呈现次序。Qwen 训练会核对 `training_admission`
 记录中的处理器和 `max_len`。音频、视频以及超过 10 个等级的 Score 使用原生记录格式。用
 `prepare_systemone.py` 导出文本和图片请求，可通过 System One HTTP 评测。转换脚本输出各数据划分
 以及评测用的清单。
@@ -83,8 +84,9 @@ laya-multimodal train --model "$warmup_checkpoint" --data "$data" \
   --out "$run/sft" --config configs/train.json --visual-only --allow-unadmitted
 ```
 
-`--allow-unadmitted` 允许 Qwen 读取尚无处理器检查记录的本地 JSONL。训练仍会检查模态和上下文长度。
-Qwen 使用 `--visual-only`。处理波形音频时，使用 Gemma 4 的训练配置。通过 `CUDA_VISIBLE_DEVICES`
+`--allow-unadmitted` 允许训练样本缺少处理器检查记录。若样本带有该记录，训练器仍会核对它，
+处理器也会检查每条输入的上下文长度。Qwen 需要 `--visual-only` 和相应的数据，视频记录须将
+`state.video_audio` 显式设为 `false`。波形音频使用 Gemma 4。通过 `CUDA_VISIBLE_DEVICES`
 选择显卡。四卡训练可把两条命令中的 `laya-multimodal train`
 替换成 `torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train`，
 也可按训练教程的启动示例执行。 [两阶段训练示例](project-readme/multimodal.md#reproduce)
@@ -135,39 +137,83 @@ python -m json.tool "$work/native/test.jsonl"
 | `shuffle_options` | 重排允许换序的选择题，将目标对齐原候选键。 |
 | `distributed_decision_eval` | 将决策评测分给训练 rank，汇总指标前恢复原顺序。 |
 
+大规模训练 JSONL 使用字节偏移索引，各 rank 按需读取样本。多卡训练由 rank 0 校验并构建一次索引。
+训练和续训期间应保持该数据文件不变。
+
 微批补齐后的 token 数等于其中最长输入的 token 数乘以样本数。例如，`max_micro_tokens` 设为 8,192 时，
 两条各 4,000 token 的兼容样本可以合批。在同一微批预算下，若 `max_len` 为 16,384，
 一条符合上下文限制的 12,000 token 样本会独立运行。
 各 rank 的梯度在求和前，按每个微批占全局批次的样本比例加权。末批样本不足时，分母使用实际样本数。
 
+<a name="learning-rates"></a>
+
+## 学习率
+
 Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、视觉特征合并模块（visual merger）和
-两个模型头。可配置梯度检查点、分组学习率以及预热后的余弦衰减。
+两个模型头。三组峰值学习率分别由 `learning_rate`、`projector_learning_rate` 和
+`head_learning_rate` 设置。头部预热的两个模型头使用 `head_learning_rate`。每个阶段有独立的
+学习率调度。入门配置在本阶段前 5% 的优化器更新中线性升至各组峰值，再按余弦曲线衰减到峰值的
+10%。`warmup_ratio` 控制的是当前阶段内学习率上升所占的比例。
+[优化器分组与更新示例](project-readme/training-method.md#optimizer-step)
+
+<a name="small-box-targets"></a>
+
+## 小目标单框训练
 
 将 `box_small_scale` 设为大于 1 的值，可以对框面积不足全图 2% 的目标尝试整图放大。完成前
 三分之一的更新步后，训练器按种子选择约一半符合条件的 Box 样本进行放大。放大后继续使用原归一化
 坐标。超出上下文预算时，处理器回退到常规图片输入。评测使用常规处理器设置。
 
+<a name="read-the-stage-outputs"></a>
+
+## 查看阶段产物
+
+每个阶段将产物写入各自的 `--out` 目录。入门 LoRA 配置先检查开发集上的性能退化限制，再按
+单框 Acc@IoU ≥ 0.5 和模态宏平均决策准确率的调和平均值给合格检查点排序。
+[检查点选择与测试指标](benchmarks.md)
+
+| 路径 | 查看内容 |
+| --- | --- |
+| `initialization.json` | 起始模型或检查点、随机种子、读出方式、rank 数和执行设置。 |
+| `train.log` | rank 0 写入的带时间戳事件。`TRAIN` 计数优化器更新，`DEV` 记录开发集指标和选模结果。即使 `eval_every` 为 0，训练结束时也会写最终的 `DEV`。 |
+| `training_report.json` | `checkpoint` 是用于导出和评测的模型路径，通常指向 `best/`。`after` 是末步权重 `last/` 在开发集上的评测结果。 |
+| `initial/`、`best/`、`last/` | 分别保存起始权重、排名最高的合格权重和末步权重。启用 `include_initial_selection` 后，起始权重也可保留为 `best/`。若无合格权重，训练报告指向 `initial/`。 |
+| `checkpoint_latest.json` | 启用快照时指向最新的优化器快照，用于恢复该阶段的训练。 |
+
 <a name="resume-and-monitor"></a>
 
 ## 续训与监控
 
-导出或最终评测时，从 `training_report.json` 的 `checkpoint` 字段读取选中的检查点。
-有检查点满足选模条件时，该字段指向 `best/`，否则回退到 `initial/`。`after` 字段记录 `last/`
-中末步模型的开发集指标。入门 LoRA 配置先检查性能退化限制，再按单框 Acc@IoU ≥ 0.5 和模态宏平均
-决策准确率的调和平均值给合格检查点排序。将 `eval_every` 设为 0 会关闭周期评测，训练结束时仍会写入最终 `DEV` 事件。
-[检查点选择与测试指标](benchmarks.md)
+两份入门配置的 `checkpoint_every` 默认均为 0。需要续训时，在启动前将它设为正整数，指定每隔
+多少次优化器更新保存一次快照。启用后，周期性开发集评测及最后一次更新也会保存快照。训练器保留
+最近两份快照，日志中的最新步数可能领先于快照中的可恢复步数。
+可从阶段目录恢复，也可直接选择 `optimizer-checkpoints/` 下已发布的快照。
 
-将 `checkpoint_every` 设为正整数可按优化器更新步数保存快照。两份入门配方沿用默认值 0，关闭快照保存。
-启用后，`checkpoint_latest.json` 指向最新保存的快照。
-续训使用 `--resume STAGE_DIRECTORY`，`--out` 仍指向该阶段原输出目录，并沿用原有模型、数据、配方、
-显卡数和确定性设置。
-快照恢复对应步数的优化器、抽样顺序和各 rank 的随机状态。需要对比续训与不中断的训练时，
+续训使用 `--resume STAGE_DIRECTORY`，并沿用该阶段的 `--out`、起始模型、数据、配方、rank 数
+和执行设置。快照会恢复可训练权重、优化器状态、样本顺序和位置，以及各 rank 的随机状态。训练从
+下一次优化器更新继续，沿用本阶段原有的学习率调度。需要对比续训与不中断的训练时，
 在首次启动和续训时都传入 `--deterministic`，并沿用相同的显卡布局和软件版本。
 [续训教程](project-readme/multimodal.md#resume)
 
 安装 `.[multimodal,swanlab]` 后，用 `--swanlab local` 在 `OUT/swanlog` 记录日志，或在
 登录后用 `--swanlab online --swanlab-project PROJECT` 在线记录。rank 0 上报优化器步数、
-损失、梯度范数、学习率和开发指标。 [SwanLab](project-readme/multimodal.md#swanlab)
+损失、梯度范数、学习率和开发集指标。 [SwanLab](project-readme/multimodal.md#swanlab)
+
+<a name="run-held-out-benchmarks"></a>
+
+## 运行留出集基准评测
+
+传入 `--evaluation-manifest PATH` 后，命令行会在最终开发集评测结束后，加载选中的检查点进行
+基准评测。使用 `--train-split train` 时，也可自动发现数据集目录下与 `native/` 同级的
+`evaluation/manifest.json`。`--skip-evaluation` 跳过这一轮基准评测，开发集评测结果仍会写入。
+
+配置了基准评测时，查看 `training_report.json` 的 `evaluation.status` 确认评测状态。该文件
+顶层的 `status` 表示训练和最终开发集评测是否完成。`evaluation/summary.json` 提供各分片报告的
+路径，`train.log` 也会记录 `BENCHMARK_*` 事件。[评测指南](benchmarks.md)
+
+<a name="use-the-python-training-api"></a>
+
+## 使用 Python 训练接口
 
 Python 调用使用 `laya_multimodal.train` 中的 `TrainingConfig` 和 `train_multimodal`。
 回放使用与训练相同的分组键，排除与任一开发集分组重叠的记录。

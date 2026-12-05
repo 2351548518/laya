@@ -69,6 +69,8 @@ class DistributedContext:
         if self.world_size == 1:
             return
         parameters = tuple(parameters)
+        # Conditional heads and media towers can be active on different ranks in the same update.
+        # 同一次更新中，不同 rank 可能启用不同的任务头或媒体编码分支。
         present = torch.tensor([p.grad is not None for p in parameters], dtype=torch.int32, device=self.device)
         dist.all_reduce(present, op=dist.ReduceOp.MAX)
         active = [p for p, flag in zip(parameters, present.tolist()) if flag]

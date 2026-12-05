@@ -2,28 +2,29 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from array import array
 from collections import defaultdict
 import gc
 import hashlib
 from importlib.util import find_spec
 import json
 import math
-from numbers import Real
 import os
 from pathlib import Path
 import random
-import threading
 import time
 
 import torch
-from torch import distributed as dist
 from torch.nn import functional as F
 
 from .training.checkpoint import _atomic_json, load_checkpoint, save_checkpoint
+from .training.config import TrainingConfig, load_training_config
+from .training.dataset import (
+    IndexedTrainingRows, load_training_rows, load_training_split, visual_row_validator,
+    validate_visual_training as validate_visual_training,
+)
 from .training.distributed import distributed_context
 from .training.qwen_gated_delta import use_qwen_training_delta
 from .training.reporting import log_training_event, record_training_events
@@ -33,7 +34,7 @@ from .models.grounding import SMALL_BOX_AREA, box_area, box_iou, crowd_overlap, 
 from .models.multimodal import MultimodalAgent, _active_head, _is_adapter_model
 from .data import (
     can_shuffle_choice, collate_multimodal_inputs, decision_target, example_hash, load_rows, microbatch_needs_flush,
-    normalize_record, read_records, record_input, record_modality,
+    record_input, record_modality,
     target_from_expected as target_from_expected, target_from_gold as target_from_gold,
 )
 from .evaluation.native_metrics import (
@@ -44,270 +45,6 @@ from .evaluation.native_benchmarks import (
     validate_benchmark_outputs,
 )
 from .training.objectives import configure_training, decision_loss, learning_rate_factor, optimizer_groups
-
-
-def _is_finite_number(value):
-    if not isinstance(value, Real) or isinstance(value, bool):
-        return False
-    try:
-        return math.isfinite(value)
-    except OverflowError:
-        return False
-
-
-@dataclass
-class TrainingConfig:
-    """Configure joint decision and box head warmup, LoRA, or full adaptation."""
-    mode: str = "head"
-    epochs: int = 1
-    max_steps: int | None = None
-    global_batch_size: int = 32
-    learning_rate: float = 2e-5
-    head_learning_rate: float = 2e-4
-    lora_rank: int = 16
-    lora_alpha: int = 32
-    lora_targets: str = "attention"
-    slots: int = 1
-    max_len: int = 4096
-    replay_fraction: float = .2
-    replay_kl_weight: float = .1
-    train_readout_in_warmup: bool = False
-    max_decision_regression: float = .05
-    eval_every: int = 500
-    eval_limit: int = 256
-    decision_eval_micro_batch: int = 1
-    grounding_eval_micro_batch: int = 1
-    seed: int = 42
-    micro_batch: int = 4
-    max_micro_tokens: int = 4096
-    decision_ordinal_weight: float = 0.0
-    decision_brier_weight: float = 0.0
-    video_cache_dir: str | None = None
-    selection_metric: str = "joint"
-    include_initial_selection: bool = False
-    quality_matched_only: bool = False
-    retention_tagged_only: bool = False
-    batch_decisions: bool = False
-    max_grounding_regression: float | None = None
-    projector_learning_rate: float | None = None
-    warmup_ratio: float = .05
-    min_lr_ratio: float = .1
-    length_bucketing: bool = False
-    activation_offload_min_tokens: int | None = None
-    video_cache_size: int = 0
-    shuffle_options: bool = False
-    balance_ranks: bool = False
-    prefetch_video: bool = False
-    distributed_decision_eval: bool = False
-    checkpoint_every: int = 0
-    fused_adamw: bool = False
-    box_small_scale: float = 1.
-
-    def validate(self):
-        """Reject malformed recipe values before loading data or initializing a model."""
-        if self.mode not in ("head", "lora", "full"):
-            raise ValueError("mode must be head, lora or full")
-        if self.lora_targets not in ('qv', 'attention', 'all-linear'):
-            raise ValueError('lora_targets must be qv, attention or all-linear')
-        if self.selection_metric not in ('joint', 'decision_macro', 'harmonic'):
-            raise ValueError('invalid selection_metric')
-        if type(self.box_small_scale) not in (int, float) or not 1 <= self.box_small_scale <= 2:
-            raise ValueError("box_small_scale must be in [1, 2]")
-
-        for key in ("epochs", "global_batch_size", "micro_batch", "max_micro_tokens", "slots", "max_len",
-                    "eval_limit", "lora_rank", "lora_alpha", "decision_eval_micro_batch", "grounding_eval_micro_batch"):
-            value = getattr(self, key)
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise ValueError(key + " must be a positive integer")
-        for key in ("max_steps", "activation_offload_min_tokens"):
-            value = getattr(self, key)
-            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
-                raise ValueError(key + " must be a positive integer or None")
-        for key in ("eval_every", "checkpoint_every", "video_cache_size"):
-            value = getattr(self, key)
-            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise ValueError(key + " must be a nonnegative integer")
-
-        for key in ("learning_rate", "head_learning_rate", "projector_learning_rate"):
-            value = getattr(self, key)
-            if key == "projector_learning_rate" and value is None:
-                continue
-            if not _is_finite_number(value) or value <= 0:
-                raise ValueError(key + " must be finite and positive")
-        for key in ("replay_kl_weight", "decision_ordinal_weight", "decision_brier_weight"):
-            value = getattr(self, key)
-            if not _is_finite_number(value) or value < 0:
-                raise ValueError(key + " must be finite and nonnegative")
-        for key in ("warmup_ratio", "min_lr_ratio", "max_decision_regression", "max_grounding_regression"):
-            value = getattr(self, key)
-            if key == "max_grounding_regression" and value is None:
-                continue
-            if not _is_finite_number(value) or not 0 <= value <= 1:
-                raise ValueError(key + " must lie in [0,1]")
-        if not _is_finite_number(self.replay_fraction) or not 0 <= self.replay_fraction < 1:
-            raise ValueError("replay_fraction must lie in [0,1)")
-
-        for key in ("shuffle_options", "balance_ranks", "prefetch_video", "distributed_decision_eval", "fused_adamw",
-                    "include_initial_selection", "quality_matched_only", "retention_tagged_only", "batch_decisions",
-                    "length_bucketing", "train_readout_in_warmup"):
-            if not isinstance(getattr(self, key), bool):
-                raise ValueError(key + " must be boolean")
-        if self.video_cache_dir is not None and (not isinstance(self.video_cache_dir, str) or not self.video_cache_dir):
-            raise ValueError('video_cache_dir must be a nonempty local path or None')
-
-
-def _validate_training_row(row):
-    questions = row.get("questions", {})
-    if len(questions) != 1:
-        raise ValueError("training rows require exactly one question")
-    question_id, question = next(iter(questions.items()))
-    MultimodalAgent._check_question(question_id, question)
-    if question["type"] != "box":
-        decision_target(row, question_id, MultimodalAgent._to_internal(question))
-        if "grounding" in row:
-            raise ValueError("geometric supervision requires a Box question")
-        return
-    if "grounding" not in row:
-        raise ValueError("Box question needs geometric supervision")
-    truth = row["grounding"]
-    validate_boxes(truth["boxes"])
-    validate_boxes(truth.get("ignored", []))
-    if truth["task"] not in {"single", "multiple"}:
-        raise ValueError("unknown geometric supervision task")
-    if truth["task"] == "single" and len(truth["boxes"]) > 1:
-        raise ValueError("an official Box target contains at most one box")
-
-
-def load_training_rows(path):
-    """Load single-question decision and box rows and validate their supervision."""
-    rows = list(read_records(path))
-    for row in rows:
-        _validate_training_row(row)
-    if not rows:
-        raise ValueError("empty training dataset: " + str(path))
-    return rows
-
-
-class _IndexedTrainingRows:
-    """Read validated JSONL rows by byte offset for large training splits."""
-
-    def __init__(self, path, validate_split, *, index=None):
-        self.path = Path(path).resolve()
-        self.offsets = array('Q')
-        if index is None:
-            file_signature, self.sha256 = self._build_index(validate_split)
-        else:
-            file_signature, self.sha256, offsets = index
-            self.offsets.frombytes(offsets)
-        self.stream = self.path.open('rb')
-        self._read_lock = threading.Lock()
-        self.file_signature = file_signature
-        if self._file_signature(os.fstat(self.stream.fileno())) != self.file_signature:
-            self.stream.close()
-            raise ValueError("training file changed while building or sharing its index: " + str(self.path))
-
-    @staticmethod
-    def _file_signature(info):
-        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
-
-    def _build_index(self, validate_split):
-        offset = 0
-        digest = hashlib.sha256()
-        with self.path.open('rb') as stream:
-            file_signature = self._file_signature(os.fstat(stream.fileno()))
-            for line_number, line in enumerate(stream, 1):
-                digest.update(line)
-                if line.strip() and not line.lstrip().startswith(b"#"):
-                    try:
-                        row = normalize_record(json.loads(line), self.path.parent, verify_media=False)
-                        _validate_training_row(row)
-                        validate_split(row)
-                    except (ValueError, KeyError, TypeError) as error:
-                        raise ValueError("%s:%d: %s" % (self.path, line_number, error)) from error
-                    self.offsets.append(offset)
-                offset += len(line)
-            if self._file_signature(os.fstat(stream.fileno())) != file_signature:
-                raise ValueError("training file changed during validation: " + str(self.path))
-        self.offsets.append(offset)
-        if len(self.offsets) == 1:
-            raise ValueError('empty training dataset: ' + str(self.path))
-        return file_signature, digest.hexdigest()
-
-    def share_index(self):
-        return self.file_signature, self.sha256, self.offsets.tobytes()
-
-    def check_unchanged(self):
-        # The pathname and the open descriptor must still refer to the indexed revision.
-        try:
-            path_signature = self._file_signature(self.path.stat())
-        except FileNotFoundError:
-            path_signature = None
-        stream_signature = self._file_signature(os.fstat(self.stream.fileno()))
-        if path_signature != self.file_signature or stream_signature != self.file_signature:
-            raise ValueError("indexed training file changed during training: " + str(self.path))
-
-    def __len__(self):
-        return len(self.offsets) - 1
-
-    def __getitem__(self, index):
-        if index < 0:
-            index += len(self)
-        if not 0 <= index < len(self):
-            raise IndexError(index)
-        start, end = self.offsets[index], self.offsets[index + 1]
-        if hasattr(os, "pread"):
-            block = os.pread(self.stream.fileno(), end - start, start)
-        else:
-            with self._read_lock:
-                self.stream.seek(start)
-                block = self.stream.read(end - start)
-        # The interval can include comments or blank lines before the next record.
-        return normalize_record(json.loads(block.partition(b"\n")[0]), self.path.parent, verify_media=False)
-
-    def __iter__(self):
-        self.check_unchanged()
-        for index in range(len(self)):
-            yield self[index]
-
-
-def _load_indexed_training_rows(path, validate_split, ctx):
-    if ctx.world_size == 1:
-        return _IndexedTrainingRows(path, validate_split)
-    payload = rows = None
-    if ctx.main:
-        try:
-            rows = _IndexedTrainingRows(path, validate_split)
-        except (OSError, ValueError) as exc:
-            # Share rank zero's validation error before the other ranks open their readers.
-            payload = str(exc), None
-        else:
-            payload = None, rows.share_index()
-    error, index = ctx.broadcast(payload)
-    if error is not None:
-        raise ValueError(error)
-    return rows if ctx.main else _IndexedTrainingRows(path, validate_split, index=index)
-
-
-def _load_training_split(path, validate_split, ctx):
-    file_probe = None
-    if ctx.main:
-        try:
-            file_probe = None, Path(path).stat().st_size >= 128 * 1024**2
-        except OSError as error:
-            if ctx.world_size == 1:
-                raise
-            # All ranks need the outcome before they can choose a loading path.
-            file_probe = str(error), False
-    error, use_index = ctx.broadcast(file_probe)
-    if error is not None:
-        raise ValueError(error)
-    if use_index:
-        # Build the byte-offset index once and share it for large JSONL files.
-        return _load_indexed_training_rows(path, validate_split, ctx)
-    rows = load_training_rows(path)
-    for row in rows:
-        validate_split(row)
-    return rows
 
 
 def decision_retained(current, baseline, margin):
@@ -393,9 +130,10 @@ def _decision_development_records(agent, rows, config, ctx, sharded):
         next_cursor = cursor + len(row["questions"])
         local.append((index, records[cursor:next_cursor]))
         cursor = next_cursor
-    gathered = [None] * ctx.world_size if ctx.main else None
-    dist.gather_object(local, gathered, dst=0)
+    gathered = ctx.gather(local)
     if ctx.main:
+        # Restore dataset order before calculating metrics on rank zero.
+        # 在 rank 0 计算指标前，恢复开发集样本的原始顺序。
         ordered = sorted(item for shard_records in gathered for item in shard_records)
         return [record for _, group in ordered for record in group]
     return None
@@ -715,6 +453,8 @@ def _checkpoint_identity(agent, model, cfg, ctx, total, train_records, train_dig
             stat = path.stat()
             files.append([path.name, stat.st_size, stat.st_mtime_ns])
     config = asdict(cfg)
+    # Snapshot frequency can change on resume. Omit the default scale for older snapshots.
+    # 续训可以调整保存频率。默认倍率不写入运行标识，以兼容较早的快照。
     config.pop("checkpoint_every")
     if cfg.box_small_scale == 1:
         config.pop("box_small_scale")
@@ -783,8 +523,8 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
         check_single_box(row)
         if row_validator is not None:
             row_validator("dev", row)
-    rows = _load_training_split(train_data, validate_split, ctx)
-    indexed = isinstance(rows, _IndexedTrainingRows)
+    rows = load_training_split(train_data, validate_split, ctx)
+    indexed = isinstance(rows, IndexedTrainingRows)
     agent = agent or MultimodalAgent(model, device=ctx.device if ctx.world_size > 1 else device,
                                      grounding_slots=cfg.slots, max_len=cfg.max_len)
     agent.max_len = cfg.max_len
@@ -869,6 +609,7 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
         if indexed:
             rows.check_unchanged()
         # A resumed epoch already has its shuffled order and next offset in the snapshot.
+        # 快照保留本轮已打乱的样本顺序和下一个游标，续训时直接使用。
         if resume_from is None or epoch != first_epoch:
             rng.shuffle(order)
         offset_start = first_offset if epoch == first_epoch else 0
@@ -891,6 +632,7 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
                         for module in agent.model.modules())}
             local_rows = _training_rows_for_rank(window, ctx.rank, ctx.world_size, cfg)
             # Weight each microbatch by its share of the global window before summing rank gradients.
+            # 每个微批按其占全局批次的样本比例加权，随后跨 rank 求和。
             augmentation_step = steps if steps >= total // 3 else None
             for chunk, inputs, multiple in _box_microbatches(agent, local_rows, cfg, augmentation_step=augmentation_step):
                 with _activation_offload_context(inputs, cfg):
@@ -1006,6 +748,8 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
         if steps >= total:
             break
     if ctx.main:
+        # The last optimizer snapshot is already published when checkpointing is enabled.
+        # 启用续训快照时，最后一步的优化器状态在最终开发集评测前已保存。
         log_training_event("DEV_START", f"step={steps} phase=final")
     after = _evaluate_development(agent, dev, decision_dev, cfg, ctx)
     if ctx.main:
@@ -1044,48 +788,9 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
     return agent
 
 
-def _visual_row_validator(model, max_len, require_admission):
-    # Never silently drop the audio part of a trajectory to make a VLM fit.
-    expected_processor = Path(model).resolve()
-    verified_processors = set()
-
-    def validate(split, row):
-        state = row['state']
-        if isinstance(state, dict) and (state.get('audio') is not None or
-                (state.get('video') is not None and state.get('video_audio') is not False)):
-            raise ValueError('Qwen3.5 requires an admitted visual-only view; audio cannot be discarded: ' + str(row.get('id')))
-        admission = row.get('training_admission', {})
-        if not isinstance(admission, dict):
-            raise ValueError('training_admission must be an object')
-        admitted = admission.get('processor')
-        if split == 'train' and not admitted and require_admission:
-            raise ValueError('Qwen3.5 training requires native processor admission for every training row: '
-                             + str(row.get('id')))
-        if admitted is not None and (not isinstance(admitted, str) or not admitted):
-            raise ValueError('training_admission.processor must be a nonempty path')
-        if admitted and admitted not in verified_processors:
-            if Path(admitted).resolve() != expected_processor:
-                raise ValueError('Training view was admitted using a different backbone processor: ' + str(admitted))
-            verified_processors.add(admitted)
-        if max_len is not None and admitted and admission.get('max_len') != max_len:
-            raise ValueError('Native admission and training context budgets must match')
-        if admitted and 'tokens' in admission:
-            tokens = admission['tokens']
-            if type(tokens) is not int or tokens < 1 or (max_len is not None and tokens > max_len):
-                raise ValueError('Native admission token count is outside the training context budget: '
-                                 + str(row.get('id')))
-
-    return validate
-
-
-def validate_visual_training(root, model, max_len=None, require_admission=True, *, train_split='train'):
-    validate = _visual_row_validator(model, max_len, require_admission)
-    for split in (train_split, 'dev', 'decision_dev'):
-        for row in read_records(root / (split + '.jsonl'), verify_media=False):
-            validate('train' if split == train_split else split, row)
-
-
 def _evaluate_selected_checkpoint(output, manifest, suites, config, ctx):
+    # Keep benchmark completion separate from the optimizer phase.
+    # 独立记录基准评测状态，便于区分训练结束和评测完成。
     report_path = output / "training_report.json"
     report = json.loads(report_path.read_text(encoding="utf-8")) if ctx.main else None
     checkpoint, steps = ctx.broadcast((report["checkpoint"], report["steps"]) if ctx.main else None)
@@ -1139,14 +844,7 @@ def main(argv=None):
     if args.deterministic:
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
         torch.use_deterministic_algorithms(True)
-    values = json.loads(Path(args.config).read_text(encoding="utf-8"))
-    if not isinstance(values, dict):
-        raise ValueError('training config must be a JSON object')
-    unknown_fields = values.keys() - {field.name for field in fields(TrainingConfig)}
-    if unknown_fields:
-        raise ValueError('unknown training fields: ' + ', '.join(sorted(unknown_fields)))
-    config = TrainingConfig(**values)
-    config.validate()
+    config = load_training_config(args.config)
     ctx = distributed_context()
 
     model_dir = Path(args.model).expanduser()
@@ -1171,7 +869,7 @@ def main(argv=None):
     output = Path(args.out)
     if suites:
         validate_benchmark_outputs(suites, manifest, output / "evaluation")
-    row_validator = (_visual_row_validator(source, config.max_len, not args.allow_unadmitted)
+    row_validator = (visual_row_validator(source, config.max_len, not args.allow_unadmitted)
                      if args.visual_only else None)
     # Construct the model with the same seed that will be used for training.
     torch.manual_seed(config.seed)

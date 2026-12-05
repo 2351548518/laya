@@ -2,11 +2,11 @@
 
 **English** · [简体中文](../docs_zh/finetune.md)
 
-Use `laya-multimodal train` to train a decision head and a single-box localization head on one
-backbone. First fit the heads with the backbone frozen. Then start joint LoRA fine-tuning from the
-selected warmup checkpoint with a new optimizer. The examples here use the repository's starter
-recipes. The reproduction guide records the settings and data of that specific experiment.
-[Model architecture and training objectives](project-readme/training-method.md)
+Both stages use `laya-multimodal train` to train a decision head and a single-box localization
+head on one backbone. Head warmup fits the heads with the backbone frozen. Joint LoRA
+fine-tuning loads the selected warmup checkpoint and creates a new optimizer. The commands
+below use the starter recipes. The [training walkthrough](project-readme/training-method.md)
+shows tensor shapes, worked losses and the settings for the recorded release run.
 
 ![The recorded training run warms up the readout heads, adds LoRA adapters, then selects a checkpoint using separate decision and box development data.](project-readme/assets/training.en.png)
 
@@ -55,7 +55,7 @@ python scripts/multimodal/prepare_dataset.py --training \
 ```
 
 Prepared rows can include `option_orders` to preserve the intended option order. Qwen training
-can also validate an existing `training_admission` receipt against the run's processor and `max_len`.
+validates `training_admission` receipts against the run's processor and `max_len`.
 Use the native record format for audio, video and Score rubrics with more than ten levels. Use
 `prepare_systemone.py` to export text and image requests for System One HTTP evaluation.
 The converter writes the prepared split files and a manifest for later evaluation.
@@ -86,9 +86,11 @@ laya-multimodal train --model "$warmup_checkpoint" --data "$data" \
   --out "$run/sft" --config configs/train.json --visual-only --allow-unadmitted
 ```
 
-`--allow-unadmitted` accepts ordinary Qwen JSONL without a saved processor receipt. Input checks
-still enforce the modality and context budget. Use Qwen with `--visual-only` and use the Gemma 4
-recipe for waveform audio. Select GPUs through `CUDA_VISIBLE_DEVICES`. For four processes,
+`--allow-unadmitted` permits training rows without a saved processor receipt. The trainer
+still checks any receipt that is present, and the processor enforces the context limit. Qwen
+requires `--visual-only` and a prepared visual-only split. Video records in that split must
+explicitly set `state.video_audio` to `false`. Use Gemma 4 for waveform audio. Select GPUs
+through `CUDA_VISIBLE_DEVICES`. For four processes,
 replace `laya-multimodal train` in each command with
 `torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train` or follow the
 recorded launch example. [Two-stage training example](project-readme/multimodal.md#reproduce)
@@ -139,6 +141,10 @@ uses the model's observed IoU against the target.
 | `shuffle_options` | Permute order-safe choices and realign targets to the original keys. |
 | `distributed_decision_eval` | Shard decision evaluation across the training ranks and restore the original order before reporting. |
 
+Large training JSONL files use a byte-offset index so each rank can fetch the rows it needs.
+Rank zero validates and indexes the file once in a distributed run. Keep that file fixed
+through training and resume.
+
 The padded workload is the longest processed input length multiplied by the number of records
 in the microbatch. For example, with `max_micro_tokens` set to 8,192, two compatible
 4,000-token records fit together. With that same packing budget and `max_len` at 16,384,
@@ -146,9 +152,18 @@ a valid 12,000-token record runs on its own.
 Each microbatch's loss is weighted by its share of the global batch before gradients are summed
 across ranks. A short final batch uses its actual record count as the denominator.
 
-For Qwen LoRA, the visual encoder stays frozen. The default recipe trains language adapters,
-the visual merger and both readouts. Gradient checkpointing, group learning rates and cosine
-decay after warmup are available through the recipe.
+## Learning rates
+
+For Qwen LoRA, the visual encoder stays frozen. The starter recipe trains language adapters,
+the visual merger and both readouts. Set their peak rates with `learning_rate`,
+`projector_learning_rate` and `head_learning_rate`, respectively. In the starter head
+recipe, both heads use `head_learning_rate`. Each stage has its own learning-rate schedule.
+The starter recipes ramp up over the first 5% of scheduled optimizer updates, then use
+cosine decay toward 10% of each group's peak. The `warmup_ratio` controls that ramp within the
+current stage.
+[Optimizer groups and worked updates](project-readme/training-method.md#optimizer-step)
+
+## Small Box targets
 
 Set `box_small_scale` above 1 to try full-image enlargement for targets below 2% of the image
 area. After the first third of the run, seeded sampling selects roughly half of eligible Box
@@ -156,21 +171,33 @@ examples. Normalized edges still describe the enlarged image. The processor fall
 usual image input when enlargement exceeds the context budget. Evaluation uses the usual
 processor settings.
 
+## Read the stage outputs
+
+Each stage writes its own artifacts under `--out`. The starter LoRA recipe applies the
+development regression limits, then ranks eligible checkpoints by the harmonic mean of
+single-box Acc@IoU ≥ 0.5 and modality-macro decision accuracy.
+[Checkpoint selection and test metrics](benchmarks.md)
+
+| Path | What to read |
+| --- | --- |
+| `initialization.json` | Starting model or checkpoint, seed, readout, rank count and execution settings. |
+| `train.log` | Timestamped rank-zero events. `TRAIN` counts optimizer updates. `DEV` records the development metrics and the checkpoint selection result. The final `DEV` is written even with `eval_every` set to zero. |
+| `training_report.json` | `checkpoint` is the path to export or score, usually `best/`. `after` reports the end-of-stage development evaluation of `last/`. |
+| `initial/`, `best/`, `last/` | Starting weights, highest-ranked eligible weights and final weights. With `include_initial_selection`, the starting weights can stay in `best/`. If no weights qualify for selection, the report points to `initial/`. |
+| `checkpoint_latest.json` | Pointer to the latest optimizer snapshot, when snapshots are enabled. Use it for resuming the stage. |
+
 ## Resume and monitor
 
-For export and final evaluation, read `checkpoint` from `training_report.json`. It points to
-`best/` when a checkpoint qualifies for selection and falls back to `initial/` otherwise.
-The `after` field reports metrics for the final weights in `last/`. The starter LoRA recipe
-applies the regression limits, then ranks eligible checkpoints by the harmonic mean of single-box
-Acc@IoU ≥ 0.5 and modality-macro decision accuracy. The trainer also writes a final `DEV` event
-when periodic evaluation is disabled with `eval_every: 0`. [Checkpoint selection and test metrics](benchmarks.md)
+`checkpoint_every` is zero by default in both starter recipes. Set it to a positive optimizer
+update interval before launching a resumable run. The trainer publishes snapshots at that
+interval, after periodic development evaluation and at the last update. It keeps the newest
+snapshot and its immediate predecessor. The latest logged step can be ahead of the saved step.
+For resume, use the stage directory or a published snapshot under `optimizer-checkpoints/`.
 
-Set `checkpoint_every` to a positive number of optimizer updates to save optimizer snapshots.
-Both starter recipes use the default of zero, which disables snapshot creation.
-When enabled, `checkpoint_latest.json` points to the latest saved snapshot. Resume with
-`--resume STAGE_DIRECTORY`, using the same directory for `--out` and keeping the original
-model, data, recipe, GPU count and deterministic settings. The snapshot restores the optimizer,
-sample order and rank RNG state at the saved step.
+Resume with `--resume STAGE_DIRECTORY`, keeping the same `--out`, starting model, data,
+training recipe, rank count and execution settings. The snapshot restores trainable weights,
+optimizer state, data order and cursor, and per-rank random state. Training continues from the
+next optimizer update and uses the original stage's learning-rate schedule.
 To compare a resumed run with an uninterrupted run, pass `--deterministic` at the start and again
 on resume. Use the same GPU layout and software versions for both runs.
 [Resume tutorial](project-readme/multimodal.md#resume)
@@ -179,6 +206,20 @@ Install `.[multimodal,swanlab]` and set `--swanlab local` for runs under `OUT/sw
 or authenticate and use `--swanlab online --swanlab-project PROJECT`. Rank zero records optimizer
 steps, losses, gradient norms, learning rates and development metrics.
 [SwanLab](project-readme/multimodal.md#swanlab)
+
+## Run held-out benchmarks
+
+The CLI loads the selected checkpoint after the final development evaluation when you pass
+`--evaluation-manifest PATH`. For `--train-split train`, it can also discover
+`evaluation/manifest.json` in the dataset release beside `native/`. Use `--skip-evaluation` to
+skip that benchmark run and still write the development results.
+
+When a benchmark run is configured, read `evaluation.status` in `training_report.json` for
+its status. The top-level `status` reports completion of training and final development
+evaluation. `evaluation/summary.json` links to the per-suite reports. The `BENCHMARK_*` events
+also appear in `train.log`. [Evaluation guide](benchmarks.md)
+
+## Use the Python training API
 
 For Python calls use `TrainingConfig` and `train_multimodal` in `laya_multimodal.train`.
 Replay uses the same group keys as the training split and excludes rows that overlap either development split.
