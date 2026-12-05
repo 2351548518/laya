@@ -29,10 +29,12 @@ curl -fsS http://127.0.0.1:8000/v1/systemone \
 ```
 
 `/health` reports service liveness. Send a decision request to verify model inference.
-Set `LAYA_PRELOAD=1` to load the checkpoint at startup. The host binds to loopback by default.
-Use `LAYA_PORT` to change the port and `LAYA_BIND_ADDRESS` to change the published address.
+Set `LAYA_PRELOAD=1` to load the checkpoint at startup. Compose publishes the port on the
+host's loopback address by default. `LAYA_BIND_ADDRESS` controls this host address and
+`LAYA_HOST` controls the listener inside the container. `LAYA_PORT` sets both ports.
 Set `LAYA_API_KEY` for bearer authentication, or mount a readable secret file and set
-`LAYA_API_KEY_FILE` to its container path. The container runs as UID 10001.
+`LAYA_API_KEY_FILE` to its container path. If both are set, the file takes precedence.
+The container runs as UID 10001.
 [HTTP configuration](http-api.md) · [Deployment security](security.md)
 
 Qwen3.5 handles text, images and visual video. Select a trained audio-capable Gemma 4

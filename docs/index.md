@@ -25,6 +25,7 @@ and device settings. For waveform audio, use a trained Gemma 4 checkpoint with a
 | Deploy a checkpoint | [Docker](docker.md) · [GGUF with llama.cpp-jev](multimodal-release.md) · [Checkpoint integrity](security.md) |
 | Integrate decisions into an application | [Decision workflows](use-cases.md) · [Routing](routing.md) · [Prediction hooks](hooks/index.md) |
 | Look up a command or signature | [CLI and MCP](cli-mcp.md) · [Python API](reference/index.md) |
+| Trace an implementation | [Prompt to tensor](project-readme/architecture.md#request-to-tensors) · [Training modules](reference/train.md#implementation) |
 
 The training tutorial traces a record through the processor, backbone, head and loss. Its
 diagrams label tensor dimensions, and its evaluation tables name the checkpoint and data split

@@ -163,26 +163,16 @@ def load_questions(path):
     file declares it. Default ``"request"``, matching bare ``--predict``.
     """
     try:
-        # `utf-8-sig`, not `utf-8`: a questions file written by Notepad or Excel starts with a
-        # UTF-8 BOM, and a plain `utf-8` read leaves it as U+FEFF, so `json.load` refuses a file
-        # that is valid JSON -- with its own "decode using utf-8-sig" hint. The other file readers
-        # in this repo open the same way for the same reason (docker/entrypoint.py,
-        # laya_multimodal/train.py, scripts/http_inference_smoke.py).
+        # Accept a UTF-8 BOM from editors such as Notepad and Excel.
+        # 兼容记事本或 Excel 写入的 UTF-8 BOM。
         with open(path, encoding="utf-8-sig") as handle:
             raw = json.load(handle)
     except FileNotFoundError:
         raise ValueError("no such --questions file: %s" % path)
     except OSError as error:
-        # A path that exists but cannot be read as a file -- a directory, or one this process may
-        # not open -- is the same class of fault as the three below: it is about *this* file, not
-        # about a missing dependency or a failed checkpoint download. Letting the raw OSError reach
-        # run()'s `except (ImportError, OSError, RuntimeError)` printed "could not run Laya" and
-        # advised checking the network, which is a false diagnosis for a wrong --questions path.
+        # Report an unreadable questions file as a CLI input error with its path.
+        # 将题目文件的读取失败报告为参数错误，并附上文件路径。
         raise ValueError("--questions file %s cannot be read: %s" % (path, error)) from error
-    # The same three refusals `laya_multimodal/evaluation/evidence.py::_read_json_object` makes: a bare JSONDecodeError or
-    # UnicodeDecodeError says what is wrong with the text but not which file, and a too-deep document
-    # surfaces as a RecursionError that the caller's `except (OSError, RuntimeError, ...)` misreads as
-    # a dependency/download problem. Prefix each with the path so it is a usage error about this file.
     except json.JSONDecodeError as error:
         raise ValueError("--questions file %s is not valid JSON: %s" % (path, error)) from error
     except UnicodeDecodeError as error:
@@ -196,6 +186,8 @@ def load_questions(path):
     questions = raw
     wrapper_keys = {"questions", "state_key"}
     is_wrapped = False
+    # A bare mapping may itself contain a question with the ID "questions".
+    # 裸题目映射也可以包含 ID 为 "questions" 的一道题。
     if set(raw.keys()) <= wrapper_keys and "questions" in raw:
         inner = raw["questions"]
         if "state_key" in raw or not isinstance(inner, dict) or not inner:

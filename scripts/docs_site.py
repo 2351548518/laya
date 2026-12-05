@@ -39,6 +39,8 @@ def _rewrite_cross_language_links(source, site_link):
 
 
 def stage_docs(destination: Path) -> None:
+    # Stage both source trees before rewriting cross-language links or media paths.
+    # 先复制中英文文档，再重写跨语言链接和共享媒体路径。
     staged = {"docs": destination, "docs_zh": destination / "zh-CN"}
     for name, directory in staged.items():
         shutil.copytree(ROOT / name, directory, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -69,7 +71,8 @@ def main(argv=None):
     with TemporaryDirectory(prefix="docs-", dir=workspace) as directory:
         stage = Path(directory) / "docs"
         stage_docs(stage)
-        # Keep the temporary config at the repo root so Python API references and site/ resolve there.
+        # Resolve package sources, theme templates and site/ relative to the repository root.
+        # 临时配置放在仓库根目录，供构建器定位源码、主题模板和 site/。
         config = ROOT / f".zensical-{stage.parent.name}.toml"
         source = (ROOT / "zensical.toml").read_text(encoding="utf-8")
         source = source.replace("[project]\n", f'[project]\ndocs_dir = "{stage.relative_to(ROOT).as_posix()}"\n', 1)

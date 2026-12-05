@@ -111,10 +111,10 @@ laya-multimodal --multimodal models/jev-multimodal-qwen3.5-4b \
 ```text
 laya-multimodal/
 ├── laya_multimodal/          Python 软件包
-│   ├── models/               原生推理、媒体处理与模型头部
+│   ├── models/               原生推理、版本化提示词与任务头
 │   ├── decisions/            问题定义、路由和 System One 请求校验
 │   ├── data.py               JSONL 加载、监督标签与批次拼接
-│   ├── train.py, training/   联合训练循环、损失、快照与日志
+│   ├── train.py, training/   联合训练、配方、索引数据与快照
 │   ├── evaluation/           预测指标与回归检查
 │   ├── cli.py, serve.py      命令行与 HTTP 入口
 │   └── integrations/, mcp/   框架适配和 MCP 工具
@@ -125,6 +125,7 @@ laya-multimodal/
 ├── sdk/                      Python 和 TypeScript HTTP 客户端
 ├── examples/, notebooks/    可运行的推理示例与教程
 ├── docs/, docs_zh/, assets/   中英文指南与架构图
+├── blog/                     中文发布文章与录制演示
 ├── docker/, compose*.yaml    容器部署及平台配置
 └── tests/                    运行时、API、训练和打包检查
 ```
@@ -148,7 +149,8 @@ Git 忽略这四个本地目录。
 重新建立优化器和 LoRA 适配器。Qwen 的示例配置更新语言适配器、视觉 merger 和两个头部，
 视觉编码器保持冻结。联合目标包括决策监督损失、框坐标 L1 损失、GIoU 损失和质量损失。
 [训练权重、批次维度和损失算例](docs_zh/project-readme/training-method.md) ·
-[原始 JSONL 样例与媒体](docs_zh/project-readme/multimodal-current-examples.md)
+[原始 JSONL 样例与媒体](docs_zh/project-readme/multimodal-current-examples.md) ·
+[训练代码与 Python API](docs_zh/reference/train.md)
 
 以下示例使用四张空闲 NVIDIA 显卡和上一步的数据。通过 `CUDA_VISIBLE_DEVICES`
 选择四张卡，首次使用时下载原始 Qwen 基座。示例配置每次优化器更新在所有 rank 上合计处理最多 64 条记录。

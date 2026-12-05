@@ -28,10 +28,11 @@ curl -fsS http://127.0.0.1:8000/v1/systemone \
 ```
 
 `/health` 检查进程是否可用。向决策接口发送请求可检验实际推理。
-`LAYA_PRELOAD=1` 让服务在启动时加载检查点。宿主机端口默认绑定环回地址。
-用 `LAYA_PORT` 修改端口，用 `LAYA_BIND_ADDRESS` 修改宿主机绑定地址。
+`LAYA_PRELOAD=1` 让服务在启动时加载检查点。Compose 默认在宿主机的回环地址发布端口。
+`LAYA_BIND_ADDRESS` 控制宿主机的绑定地址，`LAYA_HOST` 控制容器内的监听地址，
+`LAYA_PORT` 同时设置容器内外的端口。
 通过 `LAYA_API_KEY` 启用 Bearer 认证，或把密钥文件挂载进容器并在 `LAYA_API_KEY_FILE`
-填写容器内路径。文件需可供容器内 UID 10001 读取。
+填写容器内路径。两者都配置时优先使用文件，文件需可供容器内 UID 10001 读取。
 [HTTP 设置](http-api.md) · [部署安全](security.md)
 
 Qwen3.5 处理文本、图像和视频画面。音频波形需要具备音频能力的 Gemma 4 检查点。

@@ -617,7 +617,9 @@ class Router(HookRegistry):
         """
         with self._lock:
             key = canonical_name(name)
-            missing = object()      # a present None (an opted-out digest entry) is not an absent key
+            # Keep explicit None entries distinguishable so rollback restores the exact registry.
+            # 回滚时区分显式的 None 与缺失键，完整恢复注册表。
+            missing = object()
             before = (self.models.get(key, missing), self.sha256_digests.get(key, missing),
                       self.descriptions.get(key, missing))
             try:

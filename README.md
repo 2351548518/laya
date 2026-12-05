@@ -117,10 +117,10 @@ The detailed architecture diagram shows how image patches and video frames enter
 ```text
 laya-multimodal/
 ├── laya_multimodal/          Python package
-│   ├── models/               Native inference, media processing and readout heads
+│   ├── models/               Native inference, versioned prompts and task heads
 │   ├── decisions/            Question schemas, routing and System One request validation
 │   ├── data.py               JSONL loading, supervision and batch collation
-│   ├── train.py, training/   Joint training loop, losses, snapshots and reporting
+│   ├── train.py, training/   Joint training, recipes, indexed data and snapshots
 │   ├── evaluation/           Prediction metrics and regression gates
 │   ├── cli.py, serve.py      Command line and HTTP entry points
 │   └── integrations/, mcp/   Framework adapters and MCP tools
@@ -131,6 +131,7 @@ laya-multimodal/
 ├── sdk/                      Python and TypeScript HTTP clients
 ├── examples/, notebooks/    Runnable predictions and walkthroughs
 ├── docs/, docs_zh/, assets/   English and Chinese guides and diagrams
+├── blog/                     Chinese release article and recorded demos
 ├── docker/, compose*.yaml    Container deployment and platform overrides
 └── tests/                    Runtime, API, training and packaging checks
 ```
@@ -157,7 +158,8 @@ For Qwen, the starter LoRA recipe updates language adapters, the visual merger a
 while the visual encoder stays frozen. The joint objective combines supervised decision losses
 with coordinate L1, GIoU and box quality losses.
 [Trainable weights, batch shapes and worked losses](docs/project-readme/training-method.md) ·
-[Original JSONL rows and media](docs/project-readme/multimodal-current-examples.md)
+[Original JSONL rows and media](docs/project-readme/multimodal-current-examples.md) ·
+[Training code and Python API](docs/reference/train.md)
 
 The following example uses four available NVIDIA GPUs and the splits prepared above. Select the
 four GPUs with `CUDA_VISIBLE_DEVICES`. Download the original Qwen backbone once. The starter recipes

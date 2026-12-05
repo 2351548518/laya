@@ -515,6 +515,7 @@ def _call_hook(method: Any, ctx: PredictContext, timeout: Optional[float]) -> No
     # Run the hook in a copy of the caller's context, so a `contextvars` value (a request id,
     # a tracing span) set by the caller is visible to the hook even though it runs on another
     # thread. The no-timeout path runs inline and inherits the context already.
+    # 带超时的钩子在独立线程运行，复制调用方上下文以保留请求 ID 和追踪信息。
     context = contextvars.copy_context()
 
     def runner():

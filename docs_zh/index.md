@@ -23,6 +23,7 @@ laya-multimodal 在本地运行 System 1 决策模型。请求包含输入 `stat
 | 部署检查点 | [Docker](docker.md) · [用 llama.cpp-jev 运行 GGUF](multimodal-release.md) · [检查点完整性](security.md) |
 | 接入应用流程 | [决策工作流](use-cases.md) · [路由](routing.md) · [预测钩子](hooks/index.md) |
 | 查询命令或函数签名 | [CLI 与 MCP](cli-mcp.md) · [Python API](reference/index.md) |
+| 按源码追踪流程 | [请求到张量](project-readme/architecture.md#request-to-tensors) · [训练模块分工](reference/train.md#implementation) |
 
 训练教程从单条训练记录讲起，沿处理器、基座模型、模型头和损失函数解释数据流。流程图标出张量维度，
 评测结果注明所用检查点和数据划分。[模型架构](project-readme/architecture.md) · [训练方式](project-readme/training-method.md)

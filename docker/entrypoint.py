@@ -5,8 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-# Both names are read as `<NAME>_FILE` and then moved into `<NAME>`, so a secret can be
-# mounted as a file instead of passed in the environment.
+# A mounted secret file takes precedence over the direct environment value.
+# 配置密钥文件后，文件内容优先于同名环境变量。
 SECRET_NAMES = ("HF_TOKEN", "LAYA_API_KEY")
 
 
@@ -16,14 +16,8 @@ def main():
         if not filename:
             continue
         try:
-            # `utf-8-sig`, not `utf-8`: a secret file written by a Windows editor starts
-            # with a UTF-8 byte-order mark (PowerShell 5.1's `utf8` encoding and
-            # Notepad's default both write one -- this file's audience includes the
-            # `os.name == "nt"` path below). Read as plain utf-8 that mark is U+FEFF,
-            # which `.strip()` does not remove because it is not whitespace, so the
-            # token would arrive with one leading character no consumer accepts.
-            # `utf-8-sig` reads a BOM when present and plain UTF-8 otherwise, and a
-            # genuine UTF-8 error still fails into the `UnicodeError` below.
+            # Some Windows editors prepend a UTF-8 BOM that strip() cannot remove.
+            # 某些 Windows 编辑器会写入 UTF-8 BOM，strip() 不会移除它。
             value = Path(filename).read_text(encoding="utf-8-sig").strip()
         except (OSError, UnicodeError, ValueError):
             sys.exit(f"Cannot read {name}_FILE")
@@ -34,12 +28,11 @@ def main():
     if len(sys.argv) < 2:
         sys.exit("A container command is required")
     if os.name == "nt":
-        # os.execvp is an emulation here: it never replaces the process, and the C runtime
-        # rebuilds the command line by joining argv with spaces, so a quoted argument (a path
-        # with a space, a `-c "<script>"`) arrives split and the child dies before it runs.
-        # Run the child and propagate its exit code instead. The container itself is Linux,
-        # where the exec below keeps the replacement the docstring promises.
+        # Use subprocess on Windows to preserve the boundaries of quoted arguments.
+        # Windows 下用 subprocess 保留含空格等内容的参数边界。
         sys.exit(subprocess.run(sys.argv[1:]).returncode)
+    # On Linux, the command replaces this process so it receives container signals.
+    # Linux 下由实际命令替换入口进程，直接接收容器信号。
     os.execvp(sys.argv[1], sys.argv[1:])
 
 
