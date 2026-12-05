@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from laya_multimodal.train import GroundingTrainConfig
+from laya_multimodal.train import TrainingConfig
 from scripts.multimodal import evaluate
 from scripts.multimodal.calibrate import calibration_passes
 from scripts.multimodal.train import validate_visual_training
@@ -71,7 +71,7 @@ def test_train_command_dispatches_to_joint_trainer(tmp_path, monkeypatch, merged
     monkeypatch.setattr(train, "MultimodalAgent", Mock(return_value=agent))
     monkeypatch.setattr(train, "distributed_context",
                         lambda: SimpleNamespace(device="cpu", main=True, world_size=1))
-    monkeypatch.setattr(train, "finetune_grounding", run)
+    monkeypatch.setattr(train, "train_multimodal", run)
 
     flags = [] if merged else ["--require-original-base"]
     args = ["train", "--model", str(model), "--data", str(data), "--out", str(out),
@@ -151,7 +151,7 @@ def test_training_scores_the_selected_checkpoint_and_records_benchmark_status(tm
 
     monkeypatch.setattr(train, "distributed_context", CpuContext)
     monkeypatch.setattr(train, "MultimodalAgent", load)
-    monkeypatch.setattr(train, "finetune_grounding", train_once)
+    monkeypatch.setattr(train, "train_multimodal", train_once)
     monkeypatch.chdir(data / "native")
     args = ["train", "--model", str(model), "--data", ".",
             "--out", str(output), "--config", str(config)]
@@ -368,7 +368,7 @@ def test_portable_recipes_preserve_the_measured_optimizer_settings():
     head = json.loads((ROOT / 'configs/head.json').read_text(encoding='utf-8'))
     fit = json.loads((ROOT / 'configs/train.json').read_text(encoding='utf-8'))
     for values in [head, fit]:
-        GroundingTrainConfig(**values).validate()
+        TrainingConfig(**values).validate()
         assert values['global_batch_size'] == 64 and values['micro_batch'] == 4
         assert values['slots'] == 1 and values['max_len'] == 16384
         assert not Path(values['video_cache_dir']).is_absolute()
@@ -402,7 +402,7 @@ def test_calibration_rejects_an_aggregate_gain_hiding_a_modality_regression():
 
 
 def test_request_shaped_dataset_preserves_media_labels_and_option_order(tmp_path):
-    from laya_multimodal.train import load_grounding_rows
+    from laya_multimodal.train import load_training_rows
     from laya_multimodal.data import can_shuffle_choice, record_input
     from scripts.multimodal.prepare_dataset import main
     from test_multimodal import tiny_agent
@@ -428,7 +428,7 @@ def test_request_shaped_dataset_preserves_media_labels_and_option_order(tmp_path
     wire_choice = saved_choice["request"]["questions"]["action"]
     assert "option_order" not in wire_choice and list(wire_choice["criteria"]) == ["B", "A", "C"]
     assert not Path(next(iter(saved["media_files"].values()))).is_absolute()
-    box_record, choice_record = load_grounding_rows(output / "train.jsonl")
+    box_record, choice_record = load_training_rows(output / "train.jsonl")
     assert box_record["grounding"] == box_row["grounding"]
     request, _ = record_input(tiny_agent(), box_record, "cup", box_row["questions"]["cup"])
     assert request["text"] == "Tabletop" and Path(request["image"][0]).resolve() == image
@@ -437,6 +437,23 @@ def test_request_shaped_dataset_preserves_media_labels_and_option_order(tmp_path
     assert not can_shuffle_choice(choice)
     assert not can_shuffle_choice({key: value for key, value in choice.items() if key != "option_order"})
     assert can_shuffle_choice({"type": "choice", "instructions": "Pick a response", "criteria": ["accept", "reject"]})
+
+
+@pytest.mark.parametrize(("order", "error"), [
+    ([], "option_orders must be keyed by question name"),
+    ({"unknown": [0, 1]}, "option_orders needs a question object for unknown"),
+    ({"route": [0]}, "option order and criteria differ in size for route"),
+])
+def test_request_shaped_dataset_rejects_invalid_option_orders(tmp_path, order, error):
+    from laya_multimodal.data import read_records
+
+    dataset = tmp_path / "invalid.jsonl"
+    row = {"request": {"state": "message", "questions": {
+        "route": {"type": "choice", "criteria": ["accept", "reject"]}}},
+        "expected": {"route": "accept"}, "option_orders": order}
+    dataset.write_text("# header\n" + json.dumps(row) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid.jsonl:2: " + error):
+        list(read_records(dataset))
 
 
 @pytest.mark.parametrize(("assets", "files", "error"), [
@@ -458,7 +475,7 @@ def test_request_shaped_dataset_checks_file_parts(tmp_path, assets, files, error
 
 def test_training_loads_structured_systemone_records(tmp_path):
     from laya_multimodal.data import record_media, record_modality
-    from laya_multimodal.train import load_grounding_rows
+    from laya_multimodal.train import load_training_rows
 
     state = {"image": "product name", "audio": None, "video": {"duration": 10}}
     score = {"id": "score", "request": {"model": "jev-mm-latest", "state": state,
@@ -472,7 +489,7 @@ def test_training_loads_structured_systemone_records(tmp_path):
            "expected": {"target": {"type": "box", "box": dict(left=.1, top=.2, right=.5, bottom=.6)}}}
     source = tmp_path / "train.jsonl"
     source.write_text("\n".join(map(json.dumps, (score, box))) + "\n", encoding="utf-8")
-    score_row, box_row = load_grounding_rows(source)
+    score_row, box_row = load_training_rows(source)
     assert record_modality(score_row) == "text" and json.loads(score_row["state"]) == state
     assert score_row["questions"]["rating"]["instructions"]
     assert score_row["questions"]["rating"]["criteria"] == ["", {"level": "high"}]
@@ -601,3 +618,75 @@ def test_native_swanlab_reporter_logs_metrics_and_isolates_sdk_failure(tmp_path,
     assert options["group"] == "training" and options["name"].endswith("-resume-10")
     assert [step for step, _ in points] == [11] and states == ["crashed"]
     assert "SwanLab logging failed (OSError)" in caplog.text
+
+
+@pytest.mark.parametrize(("metadata", "receipts", "message"), [
+    ([], {}, "Dataset release manifest must be a JSON object"),
+    ({"evaluation_receipts": "receipts.json"}, [], "Evaluation receipts must be a JSON object"),
+    ({"evaluation_receipts": "receipts.json"}, {"evaluation/test.jsonl": {}},
+     "Evaluation manifest and release receipt disagree for test"),
+    ({"evaluation_receipts": "receipts.json"}, {"native/dev.jsonl": None},
+     "Evaluation suite native_dev needs an object entry"),
+])
+def test_evaluation_cli_reports_malformed_release_receipts(tmp_path, capsys, metadata, receipts, message):
+    evaluation = tmp_path / "evaluation"
+    evaluation.mkdir()
+    manifest = evaluation / "manifest.json"
+    manifest.write_text(json.dumps({"status": "complete", "splits": {
+        "test": {"file": "test.jsonl", "sha256": "0" * 64},
+    }}), encoding="utf-8")
+    (tmp_path / "manifest.json").write_text(json.dumps(metadata), encoding="utf-8")
+    (tmp_path / "receipts.json").write_text(json.dumps(receipts), encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exc:
+        evaluate.main(["--model", "unused", "--suite-manifest", str(manifest), "--suite", "test",
+                       "--out", str(tmp_path / "report.json")])
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def _benchmark_report_failure_worker(rank, directory):
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import torch.distributed as dist
+    from laya_multimodal.evaluation import native_benchmarks as benchmarks
+    from laya_multimodal.training.distributed import DistributedContext
+
+    root = Path(directory)
+    dist.init_process_group("gloo", rank=rank, world_size=2,
+                            init_method=(root / "rendezvous").as_uri(), timeout=timedelta(seconds=15))
+    try:
+        manifest = root / "manifest.json"
+        writer = benchmarks._atomic_json
+
+        def fail_suite_write(path, report):
+            if path.parent.name == "reports":
+                raise OSError("suite report is unwritable")
+            writer(path, report)
+
+        with patch.object(benchmarks, "_atomic_json", fail_suite_write), patch.object(
+                benchmarks, "collect_benchmark_shard", return_value=(1, ([], None))):
+            with pytest.raises(RuntimeError, match="Benchmark reporting failed on rank 0.*suite report is unwritable"):
+                benchmarks.run_benchmarks("checkpoint", manifest, benchmarks.load_benchmark_suites(manifest),
+                    root / "output", ctx=DistributedContext(rank=rank, world_size=2),
+                    agent_factory=lambda *args, **kwargs: SimpleNamespace(max_len=32),
+                    box_metrics=None, settings=benchmarks.BenchmarkSettings())
+    finally:
+        dist.destroy_process_group()
+
+
+def test_distributed_evaluation_broadcasts_suite_report_write_failure(tmp_path):
+    import torch.distributed as dist
+    import torch.multiprocessing as mp
+    from laya_multimodal.evaluation.evaluator import file_fingerprint
+
+    if not dist.is_gloo_available():
+        pytest.skip("Gloo is required for CPU distributed evaluation")
+    suite = tmp_path / "test.jsonl"
+    suite.write_text("{}\n{}\n", encoding="utf-8")
+    (tmp_path / "manifest.json").write_text(json.dumps({"status": "complete", "splits": {
+        "test": {"file": suite.name, "sha256": file_fingerprint(suite), "records": 2},
+    }}), encoding="utf-8")
+    mp.spawn(_benchmark_report_failure_worker, args=(str(tmp_path),), nprocs=2, join=True)

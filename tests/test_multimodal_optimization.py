@@ -8,14 +8,22 @@ import numpy as np
 import pytest
 import torch
 
-from laya_multimodal.train import GroundingTrainConfig, _activation_context, _decision_microbatches, _rank_window
-from laya_multimodal.training.qwen_delta import qwen_training_delta
+from laya_multimodal.data import microbatch_needs_flush
+from laya_multimodal.train import TrainingConfig, _activation_offload_context, _decision_microbatches, _training_rows_for_rank
+from laya_multimodal.training.qwen_gated_delta import use_qwen_training_delta
 from laya_multimodal.models.multimodal import MultimodalAgent
 from laya_multimodal.models.modality_calibration import (fit_ordinal_calibration, ordinal_probabilities,
                                         validate_ordinal_calibration)
 from laya_multimodal.decisions.questions import QTYPES
 from laya_multimodal.evaluation.native_metrics import metrics
 from test_multimodal import tiny_agent
+
+
+def test_microbatch_budget_accepts_a_long_single_input_and_exact_limit():
+    assert not microbatch_needs_flush(0, 16384, 2, 8192)
+    assert not microbatch_needs_flush(1, 4096, 2, 8192)
+    assert microbatch_needs_flush(1, 4097, 2, 8192)
+    assert microbatch_needs_flush(2, 128, 2, None)
 
 
 def channel(kind="mix", k=4):
@@ -126,14 +134,14 @@ def test_fitter_requires_groups_and_falls_back_for_small_buckets():
 
 @pytest.mark.parametrize("threshold", [None, 1, 12])
 def test_activation_offload_preserves_cpu_forward_and_gradients(threshold):
-    cfg = GroundingTrainConfig(activation_offload_min_tokens=threshold)
+    cfg = TrainingConfig(activation_offload_min_tokens=threshold)
     cfg.validate()
     torch.manual_seed(105)
     a = torch.randn(10, 8, requires_grad=True)
     weight = torch.randn(8, 4, requires_grad=True)
     expected = (a @ weight).tanh().square().mean()
     gradients = torch.autograd.grad(expected, (a, weight))
-    with _activation_context(dict(input_ids=torch.zeros(1, 10, dtype=torch.long)), cfg):
+    with _activation_offload_context(dict(input_ids=torch.zeros(1, 10, dtype=torch.long)), cfg):
         actual = (a @ weight).tanh().square().mean()
     actual.backward()
     torch.testing.assert_close(actual, expected, atol=0, rtol=0)
@@ -144,31 +152,31 @@ def test_activation_offload_preserves_cpu_forward_and_gradients(threshold):
 def test_activation_offload_counts_all_padded_tokens(monkeypatch):
     offload = object()
     monkeypatch.setattr(torch.autograd.graph, "save_on_cpu", lambda *, pin_memory: offload)
-    config = GroundingTrainConfig(activation_offload_min_tokens=4096)
+    config = TrainingConfig(activation_offload_min_tokens=4096)
     inputs = {"input_ids": torch.zeros(4, 4064, dtype=torch.long)}
-    assert _activation_context(inputs, config) is offload
-    assert _activation_context({"input_ids": inputs["input_ids"][:1]}, config) is not offload
+    assert _activation_offload_context(inputs, config) is offload
+    assert _activation_offload_context({"input_ids": inputs["input_ids"][:1]}, config) is not offload
     with torch.no_grad():
-        assert _activation_context(inputs, config) is not offload
+        assert _activation_offload_context(inputs, config) is not offload
 
 
 @pytest.mark.parametrize("threshold", [True, 0, -1, 1.5])
 def test_activation_offload_validates_threshold(threshold):
-    with pytest.raises(ValueError, match="activation_offload"): GroundingTrainConfig(activation_offload_min_tokens=threshold).validate()
+    with pytest.raises(ValueError, match="activation_offload"): TrainingConfig(activation_offload_min_tokens=threshold).validate()
 
 
 def test_rank_balancing_keeps_optimizer_windows_and_handles_missing_admission():
     lengths = [16384 if index % 4 == 0 else 512 + index for index in range(32)]
     rows = [{"id": index, "state": "text", "training_admission": {"tokens": length}}
             for index, length in enumerate(lengths)]
-    config = GroundingTrainConfig(balance_ranks=True, batch_decisions=True, max_micro_tokens=16384)
+    config = TrainingConfig(balance_ranks=True, batch_decisions=True, max_micro_tokens=16384)
     config.validate()
-    ranks = [_rank_window(rows, rank, 4, config) for rank in range(4)]
+    ranks = [_training_rows_for_rank(rows, rank, 4, config) for rank in range(4)]
     assert sorted(row["id"] for assigned in ranks for row in assigned) == list(range(len(rows)))
     assert all(sum(row["training_admission"]["tokens"] == 16384 for row in assigned) == 2 for assigned in ranks)
-    assert _rank_window(rows, 0, 1, config) == rows
+    assert _training_rows_for_rank(rows, 0, 1, config) == rows
     rows[-1].pop("training_admission")
-    assert [_rank_window(rows, rank, 4, config) for rank in range(4)] == [rows[rank::4] for rank in range(4)]
+    assert [_training_rows_for_rank(rows, rank, 4, config) for rank in range(4)] == [rows[rank::4] for rank in range(4)]
 
 
 def test_video_prefetch_reuses_the_same_media_and_preserves_targets():
@@ -189,7 +197,7 @@ def test_video_prefetch_reuses_the_same_media_and_preserves_targets():
               "expected": {"q": True}}
     output = []
     for prefetch in (False, True):
-        config = GroundingTrainConfig(prefetch_video=prefetch, micro_batch=1)
+        config = TrainingConfig(prefetch_video=prefetch, micro_batch=1)
         output.append(list(_decision_microbatches(agent, [record, record], config)))
     assert seen[:2] == [("clip.mp4", owner)] * 2
     assert len(seen) == 3 and seen[2][0] == "clip.mp4" and seen[2][1] != owner
@@ -218,7 +226,7 @@ def test_qwen_training_scan_matches_native_forward_and_gradients(dtype):
         return output.detach(), state.detach(), torch.autograd.grad(loss, inputs)
 
     expected_output, expected_state, expected_grads = result(reference)
-    with qwen_training_delta():
+    with use_qwen_training_delta():
         output, state, grads = result(native.torch_chunk_gated_delta_rule)
         with torch.no_grad():
             fallback, _ = native.torch_chunk_gated_delta_rule(*values[:5])

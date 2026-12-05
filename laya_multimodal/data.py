@@ -27,7 +27,7 @@ _POSITIONAL_OPTION = re.compile(
 _LETTER_PAIR = re.compile(r"\b[A-Z]\s+(?:and|or|&|plus|/)\s+[A-Z]\b")
 
 
-def _media_path(value, directory, verify):
+def _resolve_media_path(value, directory, verify):
     path = Path(value)
     path = path if path.is_absolute() else directory / path
     if verify and not path.is_file():
@@ -35,7 +35,7 @@ def _media_path(value, directory, verify):
     return str(path)
 
 
-def _file_part(asset, media_files, used_parts, directory, verify):
+def _resolve_file_part(asset, media_files, used_parts, directory, verify):
     if not isinstance(asset, dict) or not isinstance(asset.get("part"), str) or not asset["part"].strip():
         raise ValueError("local asset needs a named file part")
     name = asset["part"]
@@ -44,10 +44,10 @@ def _file_part(asset, media_files, used_parts, directory, verify):
     if name in used_parts:
         raise ValueError("each asset needs a distinct file part: " + name)
     used_parts.add(name)
-    return _media_path(media_files[name], directory, verify)
+    return _resolve_media_path(media_files[name], directory, verify)
 
 
-def _request_question(question):
+def _adapt_request_question(question):
     question = adapt_systemone_question(question)
     if isinstance(question, dict) and question.get("type") == "box":
         instructions = question.get("instructions")
@@ -56,11 +56,35 @@ def _request_question(question):
     return question
 
 
+def _restore_option_orders(questions, orders):
+    restored = dict(questions)
+    for qid, order in orders.items():
+        question = questions.get(qid)
+        if not isinstance(question, dict):
+            raise ValueError("option_orders needs a question object for " + qid)
+        if (not isinstance(order, list) or not all(type(index) is int for index in order)
+                or sorted(order) != list(range(len(order)))):
+            raise ValueError("invalid option order for " + qid)
+        question = restored[qid] = {**question, "option_order": order}
+        if question.get("type") == "choice":
+            criteria = question.get("criteria")
+            if not isinstance(criteria, (dict, list)) or len(criteria) != len(order):
+                raise ValueError("option order and criteria differ in size for " + qid)
+            # The wire request lists choices in display order. Labels use the original order.
+            entries = list(criteria.items()) if isinstance(criteria, dict) else criteria
+            original = [entry for _, entry in sorted(zip(order, entries))]
+            question["criteria"] = dict(original) if isinstance(criteria, dict) else original
+    return restored
+
+
 def normalize_record(row, directory, *, verify_media=True):
     """Load labelled native, Kev or System One records into the local trainer's layout."""
     if not isinstance(row, dict):
         raise ValueError("each record must be an object")
     row = {**row}
+    for key in ("expected", "gold"):
+        if key in row and not isinstance(row[key], dict):
+            raise ValueError(key + " must be keyed by question name")
     request = row.pop("request", None)
     if request is not None:
         if not isinstance(request, dict) or "state" in row or "questions" in row:
@@ -70,26 +94,13 @@ def normalize_record(row, directory, *, verify_media=True):
         state = row["state"] = request["state"]
         questions = request["questions"]
         if isinstance(questions, dict):
-            questions = {qid: _request_question(question) for qid, question in questions.items()}
+            questions = {qid: _adapt_request_question(question) for qid, question in questions.items()}
         row["questions"] = questions
         orders = row.pop("option_orders", {})
+        if not isinstance(orders, dict) or orders and not isinstance(questions, dict):
+            raise ValueError("option_orders must be keyed by question name")
         if orders:
-            if not isinstance(orders, dict) or not isinstance(row["questions"], dict):
-                raise ValueError("option_orders must be keyed by question name")
-            questions = row["questions"] = {**row["questions"]}
-            for qid, order in orders.items():
-                question = questions[qid]
-                if (not isinstance(order, list) or not all(type(index) is int for index in order)
-                        or sorted(order) != list(range(len(order)))):
-                    raise ValueError("invalid option order for " + qid)
-                question = questions[qid] = {**question, "option_order": order}
-                if question["type"] == "choice":
-                    criteria = question["criteria"]
-                    entries = list(criteria.items()) if isinstance(criteria, dict) else criteria
-                    if len(entries) != len(order):
-                        raise ValueError("option order and criteria differ in size for " + qid)
-                    original = [entries[index] for index in sorted(range(len(order)), key=order.__getitem__)]
-                    question["criteria"] = dict(original) if isinstance(criteria, dict) else original
+            row["questions"] = _restore_option_orders(questions, orders)
         media_files = row.pop("media_files", {})
         if not isinstance(media_files, dict):
             raise ValueError("media_files must be an object of local paths")
@@ -102,7 +113,7 @@ def normalize_record(row, directory, *, verify_media=True):
                 raise ValueError("image references must be nonempty")
             if any(not isinstance(asset, dict) or asset.get("type", "image") != "image" for asset in assets.values()):
                 raise ValueError("System One dataset assets must be images")
-            row["_image_assets"] = {ref: _file_part(asset, media_files, used_parts, directory, verify_media)
+            row["_image_assets"] = {ref: _resolve_file_part(asset, media_files, used_parts, directory, verify_media)
                                     for ref, asset in assets.items()}
         native_media = {}
         for kind in MEDIA_FIELDS:
@@ -112,7 +123,7 @@ def normalize_record(row, directory, *, verify_media=True):
             if isinstance(value, list) and (not value or kind == "video"):
                 raise ValueError("each request needs one video part or nonempty image/audio parts")
             parts = value if isinstance(value, list) else [value]
-            paths = [_file_part(part, media_files, used_parts, directory, verify_media) for part in parts]
+            paths = [_resolve_file_part(part, media_files, used_parts, directory, verify_media) for part in parts]
             native_media[kind] = paths if isinstance(value, list) else paths[0]
         if used_parts != media_files.keys():
             raise ValueError("each media_files entry needs a matching asset or media part")
@@ -130,8 +141,8 @@ def normalize_record(row, directory, *, verify_media=True):
             for key in MEDIA_FIELDS:
                 value = state.get(key)
                 if value is not None:
-                    state[key] = ([_media_path(path, directory, verify_media) for path in value]
-                                  if isinstance(value, list) else _media_path(value, directory, verify_media))
+                    state[key] = ([_resolve_media_path(path, directory, verify_media) for path in value]
+                                  if isinstance(value, list) else _resolve_media_path(value, directory, verify_media))
 
     questions = row.get("questions")
     if "state" not in row or not isinstance(questions, dict) or not questions:
@@ -152,9 +163,6 @@ def normalize_record(row, directory, *, verify_media=True):
             for name, key in (("id", "id"), ("group", "group_id"), ("source", "source")):
                 if key in metadata:
                     row.setdefault(name, metadata[key])
-    for key in ("expected", "gold"):
-        if key in row and not isinstance(row[key], dict):
-            raise ValueError(key + " must be keyed by question name")
     if "grounding" not in row and len(questions) == 1:
         qid, question = next(iter(questions.items()))
         answer = row.get("expected", {}).get(qid)
@@ -407,6 +415,14 @@ def can_shuffle_choice(question):
         if _POSITIONAL_OPTION.search(text) or _LETTER_PAIR.search(text):
             return False
     return True
+
+
+def microbatch_needs_flush(size, longest_input_tokens, sample_limit, padded_token_limit):
+    """Check whether adding a record would exceed the packing limits."""
+    # The processor enforces the request context limit. A valid singleton can exceed the packing budget.
+    return size > 0 and (size >= sample_limit or (
+        padded_token_limit is not None and longest_input_tokens * (size + 1) > padded_token_limit
+    ))
 
 
 def collate_multimodal_inputs(examples, pad_token_id):

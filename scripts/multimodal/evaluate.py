@@ -6,12 +6,13 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from laya_multimodal.evaluation.evaluator import file_fingerprint
-from laya_multimodal.train import grounding_metrics, load_grounding_rows
+from laya_multimodal.train import grounding_metrics, load_training_rows
 from laya_multimodal.models.multimodal import MultimodalAgent
-from laya_multimodal.data import load_rows, read_records
+from laya_multimodal.data import load_rows
 from laya_multimodal.evaluation.native_metrics import harmonic_accuracy as harmonic_accuracy
-from laya_multimodal.evaluation.benchmark_suites import (
-    BenchmarkSettings, _score_suite, _verify_suite, collect_native, load_benchmark_suites, run_benchmarks, score_native,
+from laya_multimodal.evaluation.native_benchmarks import (
+    BenchmarkSettings, collect_benchmark_shard, collect_native_predictions, load_benchmark_suites,
+    run_benchmarks, score_benchmark_suite, score_native_predictions, verify_benchmark_suite,
 )
 from laya_multimodal.training.checkpoint import _atomic_json
 from laya_multimodal.training.distributed import distributed_context
@@ -45,7 +46,7 @@ def main(argv=None):
             suite = load_benchmark_suites(args.suite_manifest).get(args.suite)
             if suite is None:
                 parser.error('Suite is missing from the completed manifest')
-            identity = _verify_suite(suite)
+            identity = verify_benchmark_suite(suite)
         except (ValueError, OSError) as error:
             parser.error(str(error))
     elif not args.decisions and not args.grounding:
@@ -78,7 +79,8 @@ def main(argv=None):
                        (output.is_file() and source.is_file() and output.samefile(source))):
             parser.error('--out must refer to a separate file from the input datasets')
     agent = MultimodalAgent(args.model, device=args.device)
-    context_limit = args.max_len if args.max_len is not None else suite.max_len if suite else None
+    suite_limit = suite.max_len if suite else None
+    context_limit = settings.max_len or suite_limit
     if context_limit is not None:
         agent.max_len = context_limit
     if args.video_cache:
@@ -89,21 +91,19 @@ def main(argv=None):
         video_audio=agent.use_audio_in_video, micro_batch=args.micro_batch,
         grounding_micro_batch=args.grounding_micro_batch, max_micro_tokens=args.max_micro_tokens,
         video_cache_size=args.video_cache_size, output_tokens=0, datasets={})
-    decision_rows = load_rows(args.decisions) if args.decisions else []
-    box_rows = load_grounding_rows(args.grounding) if args.grounding else []
     if suite:
-        for row in read_records(suite.path):
-            (box_rows if 'grounding' in row else decision_rows).append(row)
+        shard = collect_benchmark_shard(agent, suite, settings, grounding_metrics)
         result['datasets']['suite'] = dict(name=suite.name, path=str(suite.path), sha256=suite.sha256)
-    part = collect_native(agent, decision_rows, box_rows, grounding_metrics, settings)
-    if suite:
-        result.update(_score_suite(agent, suite, identity, [(len(decision_rows) + len(box_rows), part)]))
+        result.update(score_benchmark_suite(agent, suite, identity, [shard]))
     else:
-        result.update(score_native(agent, [part]))
-    if decision_rows and args.decisions:
-        result['datasets']['decisions'] = dict(path=str(args.decisions.resolve()), sha256=file_fingerprint(args.decisions))
-    if box_rows and args.grounding:
-        result['datasets']['grounding'] = dict(path=str(args.grounding.resolve()), sha256=file_fingerprint(args.grounding))
+        decision_rows = load_rows(args.decisions) if args.decisions else []
+        box_rows = load_training_rows(args.grounding) if args.grounding else []
+        part = collect_native_predictions(agent, decision_rows, box_rows, grounding_metrics, settings)
+        result.update(score_native_predictions(agent, [part]))
+        if decision_rows:
+            result['datasets']['decisions'] = dict(path=str(args.decisions.resolve()), sha256=file_fingerprint(args.decisions))
+        if box_rows:
+            result['datasets']['grounding'] = dict(path=str(args.grounding.resolve()), sha256=file_fingerprint(args.grounding))
     output.parent.mkdir(parents=True, exist_ok=True)
     _atomic_json(output, result)
     print(json.dumps(result, ensure_ascii=False, indent=2))

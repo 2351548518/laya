@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(not dist.is_available() or not dist.is_gloo_avai
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from laya_multimodal.training.distributed import DistributedContext, _atomic_torch_save, distributed_context  # noqa: E402
 from laya_multimodal.train import (  # noqa: E402
-    GroundingTrainConfig, _evaluate_development, _shared_indexed_rows, finetune_grounding,
+    TrainingConfig, _evaluate_development, _load_indexed_training_rows, train_multimodal,
 )
 from laya_multimodal.models.grounding import GroundingHead  # noqa: E402
 from laya_multimodal.data import load_rows  # noqa: E402
@@ -43,10 +43,10 @@ def _joint_agent():
 
 def _train_cpu(directory, output):
     agent = _joint_agent()
-    config = GroundingTrainConfig(epochs=2, micro_batch=1, global_batch_size=4,
+    config = TrainingConfig(epochs=2, micro_batch=1, global_batch_size=4,
         eval_every=2, head_learning_rate=.01, train_readout_in_warmup=True, batch_decisions=True,
         distributed_decision_eval=True)
-    finetune_grounding(directory / "train.jsonl", directory / "dev.jsonl", output, agent=agent, config=config,
+    train_multimodal(directory / "train.jsonl", directory / "dev.jsonl", output, agent=agent, config=config,
                        decision_dev_data=directory / "decision_dev.jsonl")
     report = json.loads((output / "training_report.json").read_text())
     return agent.model.lm_head.weight.detach().clone(), report
@@ -58,6 +58,10 @@ def _distributed_worker(rank, world, directory):
     dist.init_process_group("gloo", init_method=(directory / "rendezvous").as_uri(), rank=rank, world_size=world)
     try:
         context = distributed_context()
+        with pytest.raises(ValueError, match="missing-train.jsonl"):
+            train_multimodal(directory / "missing-train.jsonl", directory / "dev.jsonl",
+                             directory / "invalid", agent=_joint_agent())
+
         # One conditional parameter per rank and a globally unused parameter.
         parameters = [torch.nn.Parameter(torch.zeros(2)) for _ in range(3)]
         parameters[rank].grad = torch.full((2,), float(rank + 1))
@@ -104,7 +108,7 @@ def _joint_development_worker(rank, world, directory):
     try:
         ctx = distributed_context()
         validated = []
-        rows = _shared_indexed_rows(path / "train.jsonl", lambda row: validated.append(row["id"]), ctx)
+        rows = _load_indexed_training_rows(path / "train.jsonl", lambda row: validated.append(row["id"]), ctx)
         expected = load_rows(path / "train.jsonl")
         assert list(rows) == expected and rows[-1] == expected[-1]
         assert validated == ([row["id"] for row in expected] if ctx.main else [])
@@ -118,7 +122,7 @@ def _joint_development_worker(rank, world, directory):
         agent._prepare = prepare
         decision_rows = [{**row, "state": {"text": row["state"], "video": "clip.mp4"}}
                          if i < 2 else row for i, row in enumerate(expected)]
-        cfg = GroundingTrainConfig(distributed_decision_eval=True, retention_tagged_only=True)
+        cfg = TrainingConfig(distributed_decision_eval=True, retention_tagged_only=True)
         decision_rows[-1]["retention_reference"] = True
         actual = _evaluate_development(agent, [], decision_rows, cfg, ctx)
         if ctx.main:
@@ -162,10 +166,10 @@ def _joint_restart_worker(rank, world, directory):
 
     def train(output, resume_from=None, reporter=None):
         agent = _joint_agent()
-        cfg = GroundingTrainConfig(epochs=2, global_batch_size=2, micro_batch=1, eval_every=2,
+        cfg = TrainingConfig(epochs=2, global_batch_size=2, micro_batch=1, eval_every=2,
             learning_rate=.01, head_learning_rate=.01, train_readout_in_warmup=True,
             batch_decisions=True, shuffle_options=True, checkpoint_every=1, replay_fraction=.5)
-        finetune_grounding(path / "train.jsonl", path / "dev.jsonl", output, agent=agent, config=cfg,
+        train_multimodal(path / "train.jsonl", path / "dev.jsonl", output, agent=agent, config=cfg,
                            replay_data=path / "replay.jsonl", resume_from=resume_from, reporter=reporter)
         return agent.model.lm_head.weight.detach().clone()
 

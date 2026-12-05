@@ -820,19 +820,21 @@ class MultimodalAgent(DecisionAgent):
                 "modality": modality, "media": metadata}
 
     def _answer_text_batch(self, requests, questions, max_len, batch_size):
-        from ..data import collate_multimodal_inputs
+        from ..data import collate_multimodal_inputs, microbatch_needs_flush
 
         results, pending = [], []
         longest = 0
-        budget = min(self.max_len if max_len is None else max_len, 8192)
+        context_limit = self.max_len if max_len is None else _positive("max_len", max_len)
+        padded_token_budget = min(context_limit, 8192)
 
-        def flush():
+        def answer_microbatch():
             values = [item[2] for item in pending]
             inputs = values[0] if len(values) == 1 else collate_multimodal_inputs(
                 values, getattr(self.tok, "pad_token_id", 0) or 0)
             logits = self._logits(inputs, max(item[4] for item in pending))
             for scores, (index, qid, _, q, count) in zip(logits, pending):
                 results[index]["answers"][qid] = self._decode(scores[:count], q)
+            # Questions for the same state can share a single forward in this microbatch.
             for index in {item[0] for item in pending}:
                 results[index]["usage"]["forward_passes"] += 1
             pending.clear()
@@ -843,14 +845,14 @@ class MultimodalAgent(DecisionAgent):
             for qid, qdef in questions.items():
                 inputs, q, _ = self._prepare(request, qdef, max_len=max_len)
                 length = inputs["input_ids"].shape[-1]
-                if pending and (len(pending) >= batch_size or max(longest, length) * (len(pending) + 1) > budget):
-                    flush()
+                if microbatch_needs_flush(len(pending), max(longest, length), batch_size, padded_token_budget):
+                    answer_microbatch()
                     longest = 0
                 pending.append((index, qid, inputs, q, len(render_options(q))))
                 result["usage"]["input_tokens"] += length
                 longest = max(longest, length)
         if pending:
-            flush()
+            answer_microbatch()
         return results
 
     def _answer_request(self, request, modality, questions, max_len):

@@ -13,7 +13,7 @@ from ..decisions.calibration import ece_score, temp_bucket
 from ..training.reporting import log_training_event
 from ..models.modality_calibration import ordinal_probabilities
 from ..data import (
-    collate_multimodal_inputs, decision_target, example_hash, record_input, record_modality,
+    collate_multimodal_inputs, decision_target, example_hash, microbatch_needs_flush, record_input, record_modality,
 )
 
 
@@ -58,7 +58,7 @@ def harmonic_accuracy(decisions, grounding):
     return 2 * accuracy * box_accuracy / total if total else 0.0
 
 
-def _items(agent, rows):
+def _decision_items(agent, rows):
     items = []
     for row in rows:
         for qid, qdef in row["questions"].items():
@@ -101,12 +101,13 @@ def collect_records(agent, rows, micro_batch=4, *, max_micro_tokens=None):
     if micro_batch < 1 or (max_micro_tokens is not None and max_micro_tokens < 1):
         raise ValueError("evaluation batch size and token budget must be positive")
     agent.model.eval()
-    items = _items(agent, rows)
+    items = _decision_items(agent, rows)
+    # Batch order can follow media locality. Report slots follow the input order.
     records = [None] * len(items)
     prepared, metadata = [], []
     finished = 0
 
-    def collect_batch():
+    def score_microbatch():
         nonlocal finished
         inputs = prepared[0] if len(prepared) == 1 else collate_multimodal_inputs(
             prepared, getattr(agent.tok, "pad_token_id", 0) or 0)
@@ -136,10 +137,9 @@ def collect_records(agent, rows, micro_batch=4, *, max_micro_tokens=None):
         request, question = record_input(agent, row, qid, qdef)
         inputs, q, media = agent._prepare(request, question)
         length = inputs["input_ids"].shape[-1]
-        padded = max(length, longest) * (len(prepared) + 1)
-        if prepared and (len(prepared) >= micro_batch or inputs.keys() != prepared[0].keys()
-                         or (max_micro_tokens and padded > max_micro_tokens)):
-            collect_batch()
+        if prepared and (inputs.keys() != prepared[0].keys() or microbatch_needs_flush(
+                len(prepared), max(length, longest), micro_batch, max_micro_tokens)):
+            score_microbatch()
             prepared.clear()
             metadata.clear()
             longest = 0
@@ -150,7 +150,7 @@ def collect_records(agent, rows, micro_batch=4, *, max_micro_tokens=None):
             modality = "text"
         metadata.append((index, row, qid, q, target, modality, length))
     if prepared:
-        collect_batch()
+        score_microbatch()
     return records
 
 

@@ -18,16 +18,16 @@ from laya_multimodal.evaluation.native_metrics import collect_records, metrics
 @torch.no_grad()
 def collect_box_quality(agent, rows):
     from laya_multimodal.models.grounding import box_iou, validate_boxes
-    from laya_multimodal.train import GroundingTrainConfig, _geometry_microbatches
+    from laya_multimodal.train import TrainingConfig, _box_microbatches
 
     if any(row.get("grounding", {}).get("task") != "single" for row in rows):
         raise ValueError("Box calibration needs a single-box dataset")
     rows = [row for row in rows if row["grounding"]["boxes"]]
     if not rows:
         raise ValueError("Box calibration needs positive target boxes")
-    config = GroundingTrainConfig(micro_batch=3, max_micro_tokens=4096)
+    config = TrainingConfig(micro_batch=3, max_micro_tokens=4096)
     qualities, hits = [], []
-    for chunk, inputs, _ in _geometry_microbatches(agent, rows, config):
+    for chunk, inputs, _ in _box_microbatches(agent, rows, config):
         prediction = agent._grounding_outputs(inputs)
         boxes = validate_boxes([row["grounding"]["boxes"][0] for row in chunk]).to(agent.device)
         qualities.extend(prediction["quality_logits"][:, 0].tolist())
@@ -103,8 +103,8 @@ def main():
     args = parser.parse_args()
     reader = load_rows
     if args.kind == 'box':
-        from laya_multimodal.train import load_grounding_rows
-        reader = load_grounding_rows
+        from laya_multimodal.train import load_training_rows
+        reader = load_training_rows
     rows, development = reader(args.calibration), reader(args.validation)
     check_splits(calibration=rows, development=development)
     agent = MultimodalAgent(args.model, device=args.device)

@@ -19,7 +19,7 @@ from laya_multimodal.data import (
 from laya_multimodal.decisions.systemone import (
     SystemOneRequestError, SystemOneValidationError, validate_systemone_question,
 )
-from laya_multimodal.train import _validate_grounding_row
+from laya_multimodal.train import _validate_training_row
 
 try:
     from orjson import dumps as encode_json, loads
@@ -168,7 +168,7 @@ def build_split(source, target, destination, model, check_training=False):
                 record, modality = export_record(row, source.parent, destination, model)
                 normalized = normalize_record(record, destination, verify_media=False)
                 if check_training:
-                    _validate_grounding_row(normalized)
+                    _validate_training_row(normalized)
                 request = record["request"]
                 if modality in ("video", "audio"):
                     compatibility["native_media"] += 1

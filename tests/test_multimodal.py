@@ -141,6 +141,14 @@ def test_option_permutation_is_restored_and_budget_never_silently_truncates():
         agent.predict("s", Q, head_max_len=20)
 
 
+def test_batched_text_checks_context_limit_before_packing():
+    agent = tiny_agent()
+    agent.model_type = "qwen3_5"
+    agent.readout = "candidate"
+    with pytest.raises(ValueError, match="max_len must be a positive integer"):
+        agent.predict_batch(["first", "second"], Q, batch_size=2, max_len="128")
+
+
 def test_audio_validation_resampling_and_capability():
     assert len(read_audio(np.ones(800), 8000)) == 1600
     for wave in (np.array([]), np.array([np.nan]), np.ones((2, 2, 2))):
@@ -820,7 +828,7 @@ def test_http_text_endpoints_require_inline_bytes_for_native_media(monkeypatch, 
 @pytest.mark.parametrize("mode", ["head", "full"])
 def test_joint_training_updates_weights_and_evaluates_development(tmp_path, mode):
     from laya_multimodal.models.grounding import GroundingHead
-    from laya_multimodal.train import GroundingTrainConfig, finetune_grounding
+    from laya_multimodal.train import TrainingConfig, train_multimodal
 
     agent = tiny_agent()
     agent.model_type = "qwen3_5"
@@ -841,9 +849,9 @@ def test_joint_training_updates_weights_and_evaluates_development(tmp_path, mode
     agent.save = lambda path: saved.append(path.name)
 
     output = tmp_path / "out"
-    config = GroundingTrainConfig(mode=mode, epochs=2, learning_rate=.01, head_learning_rate=.01,
+    config = TrainingConfig(mode=mode, epochs=2, learning_rate=.01, head_learning_rate=.01,
                                   train_readout_in_warmup=True)
-    finetune_grounding(train, dev, output, decision_dev_data=decision_dev, agent=agent, config=config)
+    train_multimodal(train, dev, output, decision_dev_data=decision_dev, agent=agent, config=config)
     report = json.loads((output / "training_report.json").read_text())
 
     assert not torch.equal(original, agent.model.get_output_embeddings().weight)
@@ -855,7 +863,7 @@ def test_joint_training_updates_weights_and_evaluates_development(tmp_path, mode
 
 def test_joint_training_excludes_decision_development_groups_from_replay(tmp_path):
     from laya_multimodal.models.grounding import GroundingHead
-    from laya_multimodal.train import GroundingTrainConfig, finetune_grounding
+    from laya_multimodal.train import TrainingConfig, train_multimodal
 
     agent = tiny_agent()
     agent.model.grounding_head = GroundingHead(8, 16, 1, "single-v1")
@@ -881,8 +889,8 @@ def test_joint_training_excludes_decision_development_groups_from_replay(tmp_pat
     }
     for name, records in rows.items():
         (tmp_path / (name + ".jsonl")).write_text("\n".join(map(json.dumps, records)) + "\n", encoding="utf-8")
-    config = GroundingTrainConfig(global_batch_size=2, train_readout_in_warmup=True, replay_fraction=.5, eval_every=0)
-    finetune_grounding(tmp_path / "train.jsonl", tmp_path / "dev.jsonl", tmp_path / "run", agent=agent,
+    config = TrainingConfig(global_batch_size=2, train_readout_in_warmup=True, replay_fraction=.5, eval_every=0)
+    train_multimodal(tmp_path / "train.jsonl", tmp_path / "dev.jsonl", tmp_path / "run", agent=agent,
                        config=config, decision_dev_data=tmp_path / "decision_dev.jsonl", replay_data=tmp_path / "replay.jsonl")
     assert len(updated_states) == 2
     assert updated_states[-1] == "other source"
@@ -951,11 +959,11 @@ def test_joint_training_preserves_best_development_checkpoint(tmp_path, monkeypa
     agent.save = save
     monkeypatch.setattr(train, "collect_records", collect)
     monkeypatch.setattr(train, "decision_metrics", development_metrics)
-    config = train.GroundingTrainConfig(mode="head", epochs=2, head_learning_rate=.01, eval_every=1,
+    config = train.TrainingConfig(mode="head", epochs=2, head_learning_rate=.01, eval_every=1,
                                         train_readout_in_warmup=True, max_micro_tokens=32,
                                         selection_metric="decision_macro", include_initial_selection=True)
     output = tmp_path / "out"
-    train.finetune_grounding(train_rows, development, output, decision_dev_data=development, agent=agent, config=config)
+    train.train_multimodal(train_rows, development, output, decision_dev_data=development, agent=agent, config=config)
     report = json.loads((output / "training_report.json").read_text())
     assert [record["decisions"]["overall"]["accuracy"] for record in report["selection_history"]] == [1., .75]
     assert [(r["step"], r["phase"]) for r in report["selection_history"]] == [(1, "periodic"), (2, "final")]
@@ -972,7 +980,7 @@ def test_transformers_checkpoint_roundtrip_and_adapter_continuation(tmp_path, mo
     if mode in ("lora", "merged"):
         pytest.importorskip("peft")
     from laya_multimodal.training.objectives import configure_training
-    from laya_multimodal.train import GroundingTrainConfig
+    from laya_multimodal.train import TrainingConfig
     text = transformers.Gemma4TextConfig(vocab_size=256, hidden_size=16, intermediate_size=32,
         num_hidden_layers=2, num_attention_heads=2, num_key_value_heads=1, head_dim=8,
         vocab_size_per_layer_input=256, hidden_size_per_layer_input=4,
@@ -990,7 +998,7 @@ def test_transformers_checkpoint_roundtrip_and_adapter_continuation(tmp_path, mo
     processor.save_pretrained = lambda path: Path(path).mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(transformers.AutoProcessor, "from_pretrained", lambda *args, **kwargs: processor)
     agent = MultimodalAgent(source, device="cpu", grounding_slots=1)
-    training_config = GroundingTrainConfig(mode="lora" if mode == "merged" else mode,
+    training_config = TrainingConfig(mode="lora" if mode == "merged" else mode,
         lora_rank=8, lora_alpha=16, lora_targets="qv")
     parameters = configure_training(agent, training_config, gradient_checkpointing=False,
                                     train_projectors=mode in ("lora", "merged"))

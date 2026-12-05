@@ -8,7 +8,7 @@ import torch
 
 from laya_multimodal.models.base import Agent
 from laya_multimodal.models.grounding import GroundingHead, box_answer, box_iou, grounding_loss, last_valid_state, validate_boxes
-from laya_multimodal.train import GroundingTrainConfig
+from laya_multimodal.train import TrainingConfig
 from laya_multimodal.models.multimodal import MultimodalAgent
 
 
@@ -87,14 +87,14 @@ def test_single_box_selection_does_not_average_in_an_untrained_set_task():
 
 def test_single_training_rejects_multi_target_rows_before_loading_a_backbone(tmp_path):
     import json
-    from laya_multimodal.train import finetune_grounding
+    from laya_multimodal.train import train_multimodal
     row={'group':'a','state':{'image':'unused.jpg'},'questions':{'q':{'type':'box','instructions':'the mug'}},
         'grounding':{'task':'multiple','boxes':[[.1,.1,.2,.3],[.5,.5,.7,.8]]}}
     (tmp_path / 'unused.jpg').touch()
     train=tmp_path/'train.jsonl';dev=tmp_path/'dev.jsonl'
     train.write_text(json.dumps(row)+'\n');dev.write_text(json.dumps(dict(row,group='b'))+'\n')
     with pytest.raises(ValueError,match='never relabel'):
-        finetune_grounding(train,dev,tmp_path/'out',model='unused-backbone')
+        train_multimodal(train,dev,tmp_path/'out',model='unused-backbone')
 
 
 def test_head_learns_geometry_and_set_matching_is_permutation_invariant():
@@ -204,14 +204,14 @@ def test_head_safetensor_roundtrip(tmp_path, architecture):
 
 
 def test_grounding_training_configuration_rejects_invalid_modes():
-    GroundingTrainConfig().validate()
-    with pytest.raises(ValueError):GroundingTrainConfig(mode='generate').validate()
-    with pytest.raises(ValueError):GroundingTrainConfig(slots=0).validate()
-    with pytest.raises(ValueError):GroundingTrainConfig(max_steps=1.5).validate()
-    with pytest.raises(ValueError):GroundingTrainConfig(learning_rate=True).validate()
-    with pytest.raises(ValueError):GroundingTrainConfig(lora_targets='vision').validate()
-    with pytest.raises(ValueError):GroundingTrainConfig(micro_batch=0).validate()
-    with pytest.raises(ValueError):GroundingTrainConfig(max_micro_tokens=True).validate()
+    TrainingConfig().validate()
+    with pytest.raises(ValueError):TrainingConfig(mode='generate').validate()
+    with pytest.raises(ValueError):TrainingConfig(slots=0).validate()
+    with pytest.raises(ValueError):TrainingConfig(max_steps=1.5).validate()
+    with pytest.raises(ValueError):TrainingConfig(learning_rate=True).validate()
+    with pytest.raises(ValueError):TrainingConfig(lora_targets='vision').validate()
+    with pytest.raises(ValueError):TrainingConfig(micro_batch=0).validate()
+    with pytest.raises(ValueError):TrainingConfig(max_micro_tokens=True).validate()
 
 
 @pytest.mark.parametrize('multiple',[False,True])
@@ -236,14 +236,14 @@ def test_batched_geometry_preserves_per_example_gradients(multiple):
 
 
 def test_geometry_microbatch_respects_head_and_token_limits():
-    from laya_multimodal.train import _geometry_microbatches
+    from laya_multimodal.train import _box_microbatches
     def prepare(state,question):
         length=state['length']
         return {'input_ids':torch.ones(1,length,dtype=torch.long),'attention_mask':torch.ones(1,length,dtype=torch.long)},None,None
     agent=SimpleNamespace(tok=SimpleNamespace(pad_token_id=0),_input=lambda state:state,_prepare=prepare)
     rows=[{'id':str(i),'state':{'length':length},'questions':{'x':{'type':'box','instructions':'target'}},
         'grounding':{'task':task,'boxes':[]}} for i,(length,task) in enumerate([(3,'single'),(4,'single'),(6,'single'),(7,'multiple')])]
-    chunks=list(_geometry_microbatches(agent,rows,GroundingTrainConfig(micro_batch=3,max_micro_tokens=8)))
+    chunks=list(_box_microbatches(agent,rows,TrainingConfig(micro_batch=3,max_micro_tokens=8)))
     assert sorted(row['id'] for chunk,_,_ in chunks for row in chunk)==['0','1','2','3']
     assert sorted(len(chunk) for chunk,_,_ in chunks)==[1,1,2]
     for chunk,inputs,multiple in chunks:
@@ -254,7 +254,7 @@ def test_geometry_microbatch_respects_head_and_token_limits():
 def test_small_box_augmentation_repeats_with_seed_and_step():
     from laya_multimodal.train import _box_training_scale
 
-    config = GroundingTrainConfig(box_small_scale=1.5, seed=105)
+    config = TrainingConfig(box_small_scale=1.5, seed=105)
     question = {"type": "box", "instructions": "Find the target"}
     small = {"grounding": {"task": "single", "boxes": [[.2, .2, .25, .25]]}, "id": "small"}
     large = {"grounding": {"task": "single", "boxes": [[.1, .1, .9, .9]]}, "id": "large"}
@@ -267,15 +267,15 @@ def test_small_box_augmentation_repeats_with_seed_and_step():
 
 
 def test_lora_mode_activates_checkpointed_language_and_freezes_tower_modes():
-    from laya_multimodal.train import _grounding_train_mode
+    from laya_multimodal.train import _set_training_mode
     model=torch.nn.Module();model.model=torch.nn.Module()
     model.model.vision_tower=torch.nn.Dropout(.5);model.model.audio_tower=torch.nn.Dropout(.5)
     model.model.language_model=torch.nn.Linear(4,4);model.grounding_head=GroundingHead(4,32,4)
     agent=SimpleNamespace(model=model)
-    _grounding_train_mode(agent,GroundingTrainConfig(mode='lora'))
+    _set_training_mode(agent,TrainingConfig(mode='lora'))
     assert model.training and model.model.language_model.training
     assert not model.model.vision_tower.training and not model.model.audio_tower.training
-    _grounding_train_mode(agent,GroundingTrainConfig(mode='head'))
+    _set_training_mode(agent,TrainingConfig(mode='head'))
     assert not model.training and not model.model.language_model.training and model.grounding_head.training
 
 
@@ -283,24 +283,24 @@ def test_lora_mode_activates_checkpointed_language_and_freezes_tower_modes():
 
 def test_grounding_rows_cannot_silently_discard_extra_questions(tmp_path):
     import json
-    from laya_multimodal.train import load_grounding_rows
+    from laya_multimodal.train import load_training_rows
     path=tmp_path/'rows.jsonl'
     q={'type':'box','instructions':'the mug'}
     path.write_text(json.dumps({'state': '', 'questions':{'a':q,'b':q}})+'\n')
-    with pytest.raises(ValueError,match='exactly one'):load_grounding_rows(path)
+    with pytest.raises(ValueError,match='exactly one'):load_training_rows(path)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="requires renaming or removing an open dataset")
 @pytest.mark.parametrize("change", ["replace", "remove"])
 def test_indexed_grounding_rows_detect_changed_path(tmp_path, change):
     import json
-    from laya_multimodal.train import _IndexedGroundingRows
+    from laya_multimodal.train import _IndexedTrainingRows
 
     path = tmp_path / "train.jsonl"
     row = {"id": "original", "state": "Packing station",
            "questions": {"q": {"type": "noul", "instructions": "Ready?"}}, "expected": {"q": True}}
     path.write_text(json.dumps(row) + "\n")
-    rows = _IndexedGroundingRows(path, lambda row: None)
+    rows = _IndexedTrainingRows(path, lambda row: None)
     with rows.stream:
         rows.check_unchanged()
         assert next(iter(rows))["id"] == "original"
@@ -333,11 +333,11 @@ def test_decision_batch_checks_reference_only_when_kl_enabled(monkeypatch):
     qdef = {"type": "noul", "instructions": "Ready?"}
     chunk = [(row, "q", qdef, {"t": "noul"}, [0., 1.])]
 
-    loss = _decision_batch_loss(agent, chunk, {}, GroundingTrainConfig(replay_kl_weight=0.))
+    loss = _decision_batch_loss(agent, chunk, {}, TrainingConfig(replay_kl_weight=0.))
     torch.testing.assert_close(loss, -logits.log_softmax(-1)[0, 1])
     assert not calls
 
-    config = GroundingTrainConfig(replay_kl_weight=.2)
+    config = TrainingConfig(replay_kl_weight=.2)
     with pytest.raises(ValueError, match="reference input/options changed"):
         _decision_batch_loss(agent, chunk, {}, config)
     row["replay_reference_identity"] = "current"
@@ -368,7 +368,7 @@ def test_joint_validation_accepts_hard_and_soft_decision_target_formats():
 def test_permuted_decision_replay_preserves_training_epoch_order(tmp_path, capsys):
     import json
     from test_multimodal import tiny_agent
-    from laya_multimodal.train import finetune_grounding
+    from laya_multimodal.train import train_multimodal
     from laya_multimodal.training.reporting import record_training_events
     agent=tiny_agent();agent.model.grounding_head=GroundingHead(8,32,4)
     agent.model.peft_config = {}  # Metadata retained by merged base models.
@@ -391,7 +391,7 @@ def test_permuted_decision_replay_preserves_training_epoch_order(tmp_path, capsy
 
     agent.save = save
     with record_training_events(log_path):
-        finetune_grounding(train,dev,output,agent=agent,config=GroundingTrainConfig(epochs=3,max_steps=3,
+        train_multimodal(train,dev,output,agent=agent,config=TrainingConfig(epochs=3,max_steps=3,
             global_batch_size=1,learning_rate=.01,train_readout_in_warmup=True,eval_every=0,
             video_cache_dir=None,video_cache_size=5))
     report=json.loads((output/'training_report.json').read_text())

@@ -6,7 +6,7 @@ import re
 import pytest
 import torch
 
-from laya_multimodal.train import GroundingTrainConfig
+from laya_multimodal.train import TrainingConfig
 from laya_multimodal.training.objectives import lora_target_pattern, optimizer_groups
 
 
@@ -75,7 +75,7 @@ def test_merged_qwen_keeps_decision_and_box_inference_with_stale_peft_metadata()
     from laya_multimodal.models.multimodal import MultimodalAgent, _is_adapter_model
     from laya_multimodal.models.readout import CandidateScorer
     from laya_multimodal.training.objectives import configure_training
-    from laya_multimodal.train import GroundingTrainConfig
+    from laya_multimodal.train import TrainingConfig
     torch.manual_seed(108); torch.set_num_threads(1)
     model = Qwen3_5ForConditionalGeneration(tiny_qwen_config()).eval()
     model.decision_scorer = CandidateScorer(32)
@@ -94,7 +94,7 @@ def test_merged_qwen_keeps_decision_and_box_inference_with_stale_peft_metadata()
         torch.testing.assert_close(agent._logits(inputs, 2), expected, rtol=0, atol=0)
         for name, value in boxes.items():
             torch.testing.assert_close(agent._grounding_outputs(inputs)[name], value, rtol=0, atol=0)
-    trainable = configure_training(agent, GroundingTrainConfig(mode="head"))
+    trainable = configure_training(agent, TrainingConfig(mode="head"))
     expected = list(agent.model.decision_scorer.parameters())
     assert {id(p) for p in trainable} == {id(p) for p in expected}
 
@@ -124,7 +124,7 @@ def test_length_bucketing_preserves_global_loss_and_gradients():
     results=[]
     for enabled in (False,True):
         agent.model.zero_grad(set_to_none=True)
-        cfg=GroundingTrainConfig(length_bucketing=enabled,micro_batch=4,max_micro_tokens=24,decision_brier_weight=.5)
+        cfg=TrainingConfig(length_bucketing=enabled,micro_batch=4,max_micro_tokens=24,decision_brier_weight=.5)
         loss_sum=0.;padded=0
         for chunk,inputs in _decision_microbatches(agent,rows,cfg):
             padded+=inputs['input_ids'].numel()
@@ -158,7 +158,7 @@ def test_joint_optimizer_applies_head_and_projector_rates_without_duplicates():
 
 @pytest.mark.parametrize("portable", [False, True])
 def test_indexed_training_preserves_unicode_labels_random_access_and_validation(tmp_path, monkeypatch, portable):
-    from laya_multimodal.train import _IndexedGroundingRows, load_grounding_rows
+    from laya_multimodal.train import _IndexedTrainingRows, load_training_rows
     if portable:
         monkeypatch.delattr(os, "pread", raising=False)
     path = tmp_path / 'train.jsonl'
@@ -167,27 +167,29 @@ def test_indexed_training_preserves_unicode_labels_random_access_and_validation(
         for i in range(5)]
     path.write_text('\n'.join(json.dumps(row, ensure_ascii=False) for row in rows), encoding='utf-8')
     groups = []
-    indexed = _IndexedGroundingRows(path, lambda row: groups.append(row['group']))
-    assert len(indexed) == 5 and list(indexed) == load_grounding_rows(path) == rows
+    indexed = _IndexedTrainingRows(path, lambda row: groups.append(row['group']))
+    assert len(indexed) == 5 and list(indexed) == load_training_rows(path) == rows
     assert groups == [row['group'] for row in rows]
     assert [indexed[index] for index in [3, 0, -1, 2]] == [rows[index] for index in [3, 0, -1, 2]]
     assert len(indexed.offsets) * indexed.offsets.itemsize == 48
     with pytest.raises(IndexError): indexed[5]
     shared = indexed.share_index()
-    assert _IndexedGroundingRows(path, None, index=shared)[-1] == rows[-1]
+    assert _IndexedTrainingRows(path, None, index=shared)[-1] == rows[-1]
     with path.open('a') as stream:
         stream.write('\n')
     with pytest.raises(ValueError, match='training file changed'):
-        _IndexedGroundingRows(path, None, index=shared)
+        _IndexedTrainingRows(path, None, index=shared)
     path2 = tmp_path / 'invalid.jsonl'
     path2.write_text(json.dumps({**rows[0], 'questions': {'q': rows[0]['questions']['q'], 'extra': rows[0]['questions']['q']}}))
-    with pytest.raises(ValueError, match='exactly one'): _IndexedGroundingRows(path2, lambda row: None)
+    with pytest.raises(ValueError, match='exactly one'): _IndexedTrainingRows(path2, lambda row: None)
 
 
 @pytest.mark.parametrize('values', [{'projector_learning_rate': 0}, {'projector_learning_rate': True},
-    {'warmup_ratio': -1}, {'min_lr_ratio': 1.1}, {'warmup_ratio': float('nan')}])
+    {'warmup_ratio': -1}, {'min_lr_ratio': 1.1}, {'warmup_ratio': float('nan')},
+    {'mode': ['head']}, {'learning_rate': '0.001'}, {'replay_kl_weight': True},
+    {'max_decision_regression': None}, {'batch_decisions': 1}])
 def test_joint_schedule_rejects_invalid_parameters(values):
-    with pytest.raises(ValueError): GroundingTrainConfig(**values).validate()
+    with pytest.raises(ValueError, match=next(iter(values))): TrainingConfig(**values).validate()
 
 
 

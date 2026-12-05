@@ -12,6 +12,7 @@ import hashlib
 from importlib.util import find_spec
 import json
 import math
+from numbers import Real
 import os
 from pathlib import Path
 import random
@@ -24,30 +25,39 @@ from torch.nn import functional as F
 
 from .training.checkpoint import _atomic_json, load_checkpoint, save_checkpoint
 from .training.distributed import distributed_context
-from .training.qwen_delta import qwen_training_delta
+from .training.qwen_gated_delta import use_qwen_training_delta
 from .training.reporting import log_training_event, record_training_events
 from .decisions.questions import QTYPES
 from .evaluation.evaluator import file_fingerprint
 from .models.grounding import SMALL_BOX_AREA, box_area, box_iou, crowd_overlap, grounding_loss, validate_boxes
 from .models.multimodal import MultimodalAgent, _active_head, _is_adapter_model
 from .data import (
-    can_shuffle_choice, collate_multimodal_inputs, decision_target, example_hash, load_rows,
+    can_shuffle_choice, collate_multimodal_inputs, decision_target, example_hash, load_rows, microbatch_needs_flush,
     normalize_record, read_records, record_input, record_modality,
     target_from_expected as target_from_expected, target_from_gold as target_from_gold,
 )
 from .evaluation.native_metrics import (
     _evaluation_video_key, collect_records, metrics as decision_metrics, summarize_grounding,
 )
-from .evaluation.benchmark_suites import (
+from .evaluation.native_benchmarks import (
     BenchmarkSettings, find_benchmark_manifest, load_benchmark_suites, run_benchmarks,
     validate_benchmark_outputs,
 )
 from .training.objectives import configure_training, decision_loss, learning_rate_factor, optimizer_groups
 
 
+def _is_finite_number(value):
+    if not isinstance(value, Real) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 @dataclass
-class GroundingTrainConfig:
-    """Head warmup or LoRA/full adaptation; evaluation benchmarks are never selection data."""
+class TrainingConfig:
+    """Configure joint decision and box head warmup, LoRA, or full adaptation."""
     mode: str = "head"
     epochs: int = 1
     max_steps: int | None = None
@@ -94,76 +104,66 @@ class GroundingTrainConfig:
     box_small_scale: float = 1.
 
     def validate(self):
-        if self.mode not in {"head", "lora", "full"}:
-            raise ValueError("grounding mode must be head, lora or full")
-        if self.lora_targets not in {'qv', 'attention', 'all-linear'}:
-            raise ValueError('invalid grounding LoRA target scope')
+        """Reject malformed recipe values before loading data or initializing a model."""
+        if self.mode not in ("head", "lora", "full"):
+            raise ValueError("mode must be head, lora or full")
+        if self.lora_targets not in ('qv', 'attention', 'all-linear'):
+            raise ValueError('lora_targets must be qv, attention or all-linear')
+        if self.selection_metric not in ('joint', 'decision_macro', 'harmonic'):
+            raise ValueError('invalid selection_metric')
         if type(self.box_small_scale) not in (int, float) or not 1 <= self.box_small_scale <= 2:
             raise ValueError("box_small_scale must be in [1, 2]")
+
         for key in ("epochs", "global_batch_size", "micro_batch", "max_micro_tokens", "slots", "max_len",
                     "eval_limit", "lora_rank", "lora_alpha", "decision_eval_micro_batch", "grounding_eval_micro_batch"):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(key + " must be a positive integer")
-        if self.max_steps is not None and (isinstance(self.max_steps, bool) or not isinstance(self.max_steps, int) or self.max_steps < 1):
-            raise ValueError("max_steps must be positive")
-        value = self.activation_offload_min_tokens
-        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
-            raise ValueError("activation_offload_min_tokens must be a positive integer or None")
-        if not 0 <= self.replay_fraction < 1 or not math.isfinite(self.replay_fraction):
-            raise ValueError("replay_fraction must lie in [0,1)")
-        if isinstance(self.eval_every, bool) or not isinstance(self.eval_every, int) or self.eval_every < 0:
-            raise ValueError("eval_every must be a nonnegative integer")
-        if type(self.checkpoint_every) is not int or self.checkpoint_every < 0:
-            raise ValueError("checkpoint_every must be a nonnegative integer")
-        if any(isinstance(v, bool) or not math.isfinite(v) or v <= 0 for v in [self.learning_rate, self.head_learning_rate]):
-            raise ValueError("learning rates must be finite and positive")
-        if self.projector_learning_rate is not None and (isinstance(self.projector_learning_rate, bool)
-                or not math.isfinite(self.projector_learning_rate) or self.projector_learning_rate <= 0):
-            raise ValueError('projector_learning_rate must be finite and positive')
-        for key in ('warmup_ratio', 'min_lr_ratio'):
+        for key in ("max_steps", "activation_offload_min_tokens"):
             value = getattr(self, key)
-            if isinstance(value, bool) or not math.isfinite(value) or not 0 <= value <= 1:
-                raise ValueError(key + ' must lie in [0,1]')
-        if not math.isfinite(self.replay_kl_weight) or self.replay_kl_weight < 0:
-            raise ValueError("replay_kl_weight must be finite and nonnegative")
-        for key in ('decision_ordinal_weight','decision_brier_weight'):
-            value=getattr(self,key)
-            if isinstance(value,bool) or not math.isfinite(value) or value<0:
-                raise ValueError(key+' must be finite and nonnegative')
-        if self.video_cache_dir is not None and (not isinstance(self.video_cache_dir,str) or not self.video_cache_dir):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+                raise ValueError(key + " must be a positive integer or None")
+        for key in ("eval_every", "checkpoint_every", "video_cache_size"):
+            value = getattr(self, key)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(key + " must be a nonnegative integer")
+
+        for key in ("learning_rate", "head_learning_rate", "projector_learning_rate"):
+            value = getattr(self, key)
+            if key == "projector_learning_rate" and value is None:
+                continue
+            if not _is_finite_number(value) or value <= 0:
+                raise ValueError(key + " must be finite and positive")
+        for key in ("replay_kl_weight", "decision_ordinal_weight", "decision_brier_weight"):
+            value = getattr(self, key)
+            if not _is_finite_number(value) or value < 0:
+                raise ValueError(key + " must be finite and nonnegative")
+        for key in ("warmup_ratio", "min_lr_ratio", "max_decision_regression", "max_grounding_regression"):
+            value = getattr(self, key)
+            if key == "max_grounding_regression" and value is None:
+                continue
+            if not _is_finite_number(value) or not 0 <= value <= 1:
+                raise ValueError(key + " must lie in [0,1]")
+        if not _is_finite_number(self.replay_fraction) or not 0 <= self.replay_fraction < 1:
+            raise ValueError("replay_fraction must lie in [0,1)")
+
+        for key in ("shuffle_options", "balance_ranks", "prefetch_video", "distributed_decision_eval", "fused_adamw",
+                    "include_initial_selection", "quality_matched_only", "retention_tagged_only", "batch_decisions",
+                    "length_bucketing", "train_readout_in_warmup"):
+            if not isinstance(getattr(self, key), bool):
+                raise ValueError(key + " must be boolean")
+        if self.video_cache_dir is not None and (not isinstance(self.video_cache_dir, str) or not self.video_cache_dir):
             raise ValueError('video_cache_dir must be a nonempty local path or None')
-        if isinstance(self.video_cache_size, bool) or not isinstance(self.video_cache_size, int) or self.video_cache_size < 0:
-            raise ValueError('video_cache_size must be a nonnegative integer')
-        if not isinstance(self.shuffle_options, bool):
-            raise ValueError('shuffle_options must be boolean')
-        if not isinstance(self.balance_ranks, bool):
-            raise ValueError('balance_ranks must be boolean')
-        if not isinstance(self.prefetch_video, bool):
-            raise ValueError('prefetch_video must be boolean')
-        if not isinstance(self.distributed_decision_eval, bool):
-            raise ValueError('distributed_decision_eval must be boolean')
-        if not isinstance(self.fused_adamw, bool):
-            raise ValueError('fused_adamw must be boolean')
-        if self.selection_metric not in {'joint', 'decision_macro', 'harmonic'} or not isinstance(self.include_initial_selection,bool) or not isinstance(self.quality_matched_only,bool):
-            raise ValueError('invalid checkpoint selection configuration')
-        if not isinstance(self.retention_tagged_only,bool):raise ValueError('retention_tagged_only must be boolean')
-        if not isinstance(self.batch_decisions,bool):raise ValueError('batch_decisions must be boolean')
-        if not isinstance(self.length_bucketing,bool):raise ValueError('length_bucketing must be boolean')
-        if self.max_grounding_regression is not None and (isinstance(self.max_grounding_regression,bool) or
-                not math.isfinite(self.max_grounding_regression) or not 0<=self.max_grounding_regression<=1):
-            raise ValueError('max_grounding_regression must lie in [0,1] or be None')
-        if not isinstance(self.train_readout_in_warmup, bool) or not 0 <= self.max_decision_regression <= 1:
-            raise ValueError("invalid readout warmup or decision retention guard")
 
 
-def _validate_grounding_row(row):
-    if len(row.get("questions", {})) != 1:
-        raise ValueError("grounding training rows require exactly one question")
-    for qid, qdef in row["questions"].items():
-        MultimodalAgent._check_question(qid, qdef)
-    if qdef["type"] != "box":
-        decision_target(row, qid, MultimodalAgent._to_internal(qdef))
+def _validate_training_row(row):
+    questions = row.get("questions", {})
+    if len(questions) != 1:
+        raise ValueError("training rows require exactly one question")
+    question_id, question = next(iter(questions.items()))
+    MultimodalAgent._check_question(question_id, question)
+    if question["type"] != "box":
+        decision_target(row, question_id, MultimodalAgent._to_internal(question))
         if "grounding" in row:
             raise ValueError("geometric supervision requires a Box question")
         return
@@ -178,67 +178,72 @@ def _validate_grounding_row(row):
         raise ValueError("an official Box target contains at most one box")
 
 
-def load_grounding_rows(path):
+def load_training_rows(path):
+    """Load single-question decision and box rows and validate their supervision."""
     rows = list(read_records(path))
     for row in rows:
-        _validate_grounding_row(row)
+        _validate_training_row(row)
     if not rows:
-        raise ValueError("empty grounding dataset: " + str(path))
+        raise ValueError("empty training dataset: " + str(path))
     return rows
 
 
-class _IndexedGroundingRows:
+class _IndexedTrainingRows:
+    """Read validated JSONL rows by byte offset for large training splits."""
+
     def __init__(self, path, validate_split, *, index=None):
         self.path = Path(path).resolve()
         self.offsets = array('Q')
         if index is None:
-            version, self.sha256 = self._build_index(validate_split)
+            file_signature, self.sha256 = self._build_index(validate_split)
         else:
-            version, self.sha256, offsets = index
+            file_signature, self.sha256, offsets = index
             self.offsets.frombytes(offsets)
         self.stream = self.path.open('rb')
         self._read_lock = threading.Lock()
-        self.version = version
-        if self._version(os.fstat(self.stream.fileno())) != self.version:
+        self.file_signature = file_signature
+        if self._file_signature(os.fstat(self.stream.fileno())) != self.file_signature:
             self.stream.close()
             raise ValueError("training file changed while building or sharing its index: " + str(self.path))
 
     @staticmethod
-    def _version(info):
+    def _file_signature(info):
         return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
     def _build_index(self, validate_split):
         offset = 0
         digest = hashlib.sha256()
         with self.path.open('rb') as stream:
-            version = self._version(os.fstat(stream.fileno()))
+            file_signature = self._file_signature(os.fstat(stream.fileno()))
             for line_number, line in enumerate(stream, 1):
                 digest.update(line)
                 if line.strip() and not line.lstrip().startswith(b"#"):
                     try:
                         row = normalize_record(json.loads(line), self.path.parent, verify_media=False)
-                        _validate_grounding_row(row)
+                        _validate_training_row(row)
                         validate_split(row)
                     except (ValueError, KeyError, TypeError) as error:
                         raise ValueError("%s:%d: %s" % (self.path, line_number, error)) from error
                     self.offsets.append(offset)
                 offset += len(line)
-            if self._version(os.fstat(stream.fileno())) != version:
+            if self._file_signature(os.fstat(stream.fileno())) != file_signature:
                 raise ValueError("training file changed during validation: " + str(self.path))
         self.offsets.append(offset)
         if len(self.offsets) == 1:
-            raise ValueError('empty grounding dataset: ' + str(self.path))
-        return version, digest.hexdigest()
+            raise ValueError('empty training dataset: ' + str(self.path))
+        return file_signature, digest.hexdigest()
 
     def share_index(self):
-        return self.version, self.sha256, self.offsets.tobytes()
+        return self.file_signature, self.sha256, self.offsets.tobytes()
 
     def check_unchanged(self):
+        # The pathname and the open descriptor must still refer to the indexed revision.
         try:
-            path_version = self._version(self.path.stat())
+            path_signature = self._file_signature(self.path.stat())
         except FileNotFoundError:
-            path_version = None
-        if path_version != self.version or self._version(os.fstat(self.stream.fileno())) != self.version:
+            path_signature = None
+        stream_signature = self._file_signature(os.fstat(self.stream.fileno()))
+        if path_signature != self.file_signature or stream_signature != self.file_signature:
             raise ValueError("indexed training file changed during training: " + str(self.path))
 
     def __len__(self):
@@ -256,6 +261,7 @@ class _IndexedGroundingRows:
             with self._read_lock:
                 self.stream.seek(start)
                 block = self.stream.read(end - start)
+        # The interval can include comments or blank lines before the next record.
         return normalize_record(json.loads(block.partition(b"\n")[0]), self.path.parent, verify_media=False)
 
     def __iter__(self):
@@ -264,21 +270,44 @@ class _IndexedGroundingRows:
             yield self[index]
 
 
-def _shared_indexed_rows(path, validate_split, ctx):
+def _load_indexed_training_rows(path, validate_split, ctx):
     if ctx.world_size == 1:
-        return _IndexedGroundingRows(path, validate_split)
+        return _IndexedTrainingRows(path, validate_split)
     payload = rows = None
     if ctx.main:
         try:
-            rows = _IndexedGroundingRows(path, validate_split)
+            rows = _IndexedTrainingRows(path, validate_split)
         except (OSError, ValueError) as exc:
+            # Share rank zero's validation error before the other ranks open their readers.
             payload = str(exc), None
         else:
             payload = None, rows.share_index()
     error, index = ctx.broadcast(payload)
     if error is not None:
         raise ValueError(error)
-    return rows if ctx.main else _IndexedGroundingRows(path, validate_split, index=index)
+    return rows if ctx.main else _IndexedTrainingRows(path, validate_split, index=index)
+
+
+def _load_training_split(path, validate_split, ctx):
+    file_probe = None
+    if ctx.main:
+        try:
+            file_probe = None, Path(path).stat().st_size >= 128 * 1024**2
+        except OSError as error:
+            if ctx.world_size == 1:
+                raise
+            # All ranks need the outcome before they can choose a loading path.
+            file_probe = str(error), False
+    error, use_index = ctx.broadcast(file_probe)
+    if error is not None:
+        raise ValueError(error)
+    if use_index:
+        # Build the byte-offset index once and share it for large JSONL files.
+        return _load_indexed_training_rows(path, validate_split, ctx)
+    rows = load_training_rows(path)
+    for row in rows:
+        validate_split(row)
+    return rows
 
 
 def decision_retained(current, baseline, margin):
@@ -333,7 +362,7 @@ def _decision_development_metrics(rows, records, tagged_only):
     return result
 
 
-def _decision_eval_shard(agent, rows, rank, world_size):
+def _decision_rows_for_eval_rank(agent, rows, rank, world_size):
     """Keep requests for a shared clip together and balance the decoding work."""
     groups = {}
     for index, row in enumerate(rows):
@@ -356,7 +385,7 @@ def _decision_eval_shard(agent, rows, rank, world_size):
 def _decision_development_records(agent, rows, config, ctx, sharded):
     if not sharded:
         return collect_records(agent, rows, config.decision_eval_micro_batch, max_micro_tokens=config.max_micro_tokens)
-    shard = _decision_eval_shard(agent, rows, ctx.rank, ctx.world_size)
+    shard = _decision_rows_for_eval_rank(agent, rows, ctx.rank, ctx.world_size)
     records = collect_records(agent, [row for _, row in shard], 1, max_micro_tokens=config.max_micro_tokens)
     cursor = 0
     local = []
@@ -388,7 +417,7 @@ def _development_record(metrics, baseline, config, step, phase, best):
                 decision_retention_passed=decision_ok, grounding_retention_passed=geometry_ok)
 
 
-def _rank_window(window, rank, world_size, config):
+def _training_rows_for_rank(window, rank, world_size, config):
     """Group compatible lengths and distribute estimated work within one optimizer window."""
     if not config.balance_ranks or world_size == 1:
         return window[rank::world_size]
@@ -407,7 +436,7 @@ def _rank_window(window, rank, world_size, config):
         limit = config.micro_batch if task is not None or config.batch_decisions else 1
         batch = []
         for length, index in sorted(candidates):
-            if batch and (len(batch) >= limit or length * (len(batch) + 1) > config.max_micro_tokens):
+            if microbatch_needs_flush(len(batch), length, limit, config.max_micro_tokens):
                 groups.append((modality, batch))
                 batch = []
             batch.append((length, index))
@@ -440,7 +469,7 @@ def _box_training_scale(row, config, step, qid, question):
     return config.box_small_scale if key[0] & 1 else 1.
 
 
-def _geometry_microbatches(agent, rows, config, *, augmentation_step=None):
+def _box_microbatches(agent, rows, config, *, augmentation_step=None):
     """Batch same-head image requests while preserving every original target and its weight."""
     buckets = {}
     def pack(task, items):
@@ -461,7 +490,7 @@ def _geometry_microbatches(agent, rows, config, *, augmentation_step=None):
         items = buckets.setdefault(key, [])
         length = inputs['input_ids'].shape[-1]
         longest = max([length] + [entry[1]['input_ids'].shape[-1] for entry in items])
-        if items and (len(items) >= config.micro_batch or longest * (len(items) + 1) > config.max_micro_tokens):
+        if microbatch_needs_flush(len(items), longest, config.micro_batch, config.max_micro_tokens):
             buckets[key] = []
             yield pack(task, items)
         buckets[key].append((row, inputs))
@@ -509,8 +538,7 @@ def _decision_microbatches(agent, rows, config, *, option_rng=None):
             input_fields = tuple(sorted(inputs))
             items = buckets.setdefault(input_fields, [])
             lengths = [inputs['input_ids'].shape[-1]] + [item[1]['input_ids'].shape[-1] for item in items]
-            padded_tokens = max(lengths) * (len(items) + 1)
-            if items and (len(items) >= config.micro_batch or padded_tokens > config.max_micro_tokens):
+            if microbatch_needs_flush(len(items), max(lengths), config.micro_batch, config.max_micro_tokens):
                 buckets[input_fields] = []
                 yield pack(items)
             buckets[input_fields].append(((row, qid, qdef, q, target), inputs))
@@ -519,7 +547,8 @@ def _decision_microbatches(agent, rows, config, *, option_rng=None):
                 yield pack(items)
 
 
-def _activation_context(inputs, config):
+def _activation_offload_context(inputs, config):
+    """Offload saved activations once the padded batch reaches the token threshold."""
     threshold = config.activation_offload_min_tokens
     if threshold is None or not torch.is_grad_enabled() or inputs['input_ids'].numel() < threshold:
         return nullcontext()
@@ -567,7 +596,7 @@ def _decision_batch_loss(agent, chunk, inputs, config):
     return loss
 
 
-def _grounding_train_mode(agent, config):
+def _set_training_mode(agent, config):
     if config.mode == 'head':
         agent.model.eval()
         base = agent.model.get_base_model() if _is_adapter_model(agent.model) else agent.model
@@ -611,8 +640,8 @@ def grounding_metrics(agent, rows, limit=256, threshold=.25, *, micro_batch=1, m
         selected = int(logits.argmax())
         stats["presence_n"] += 1
         stats["presence_correct"] += int(target[selected] == max(target))
-    config = GroundingTrainConfig(micro_batch=micro_batch, max_micro_tokens=max_micro_tokens)
-    for chunk, inputs, multiple in _geometry_microbatches(agent, chosen, config):
+    config = TrainingConfig(micro_batch=micro_batch, max_micro_tokens=max_micro_tokens)
+    for chunk, inputs, multiple in _box_microbatches(agent, chosen, config):
         out = agent._grounding_outputs(inputs, multiple=multiple)
         if not multiple:
             positive = [i for i, row in enumerate(chunk) if row["grounding"]["boxes"]]
@@ -707,23 +736,26 @@ def _decision_group(row):
     return source, group
 
 
-def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2B-it", replay_data=None,
-                       decision_dev_data=None, config=None, device=None, agent=None, row_validator=None,
-                       resume_from=None, reporter=None):
-    """Train the attached heads and report optimizer and evaluation events on rank zero.
+def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-it", replay_data=None,
+                     decision_dev_data=None, config=None, device=None, agent=None, row_validator=None,
+                     resume_from=None, reporter=None):
+    """Train typed decisions and box grounding with one backbone and optimizer.
 
-    An optional reporter implements ``start(config, baseline)``,
+    ``dev_data`` supplies box development targets and ``decision_dev_data`` supplies
+    decision targets. These two splits govern checkpoint selection.
+
+    An optional rank-zero reporter implements ``start(config, baseline)``,
     ``training_step(step, loss, elapsed, grad_norm, window_size, learning_rates)``,
     and ``evaluation(step, report, *, score, selected, final=False)``. The caller owns its lifecycle.
     """
-    cfg = config or GroundingTrainConfig()
+    cfg = config or TrainingConfig()
     cfg.validate()
     ctx = distributed_context()
     reporter = reporter if ctx.main else None
     if cfg.selection_metric in ('decision_macro', 'harmonic') and not decision_dev_data:
         raise ValueError(cfg.selection_metric + ' selection requires decision_dev_data')
     torch.manual_seed(cfg.seed)
-    dev = load_grounding_rows(dev_data)
+    dev = load_training_rows(dev_data)
     decision_dev = load_rows(decision_dev_data) if decision_dev_data else []
     dev_groups = {row["group"] for row in dev if row.get("group") is not None}
     decision_groups = set()
@@ -751,14 +783,8 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
         check_single_box(row)
         if row_validator is not None:
             row_validator("dev", row)
-    # Share the validated index instead of parsing every JSONL record on every rank.
-    indexed = ctx.broadcast(Path(train_data).stat().st_size >= 128 * 1024**2 if ctx.main else None)
-    if indexed:
-        rows = _shared_indexed_rows(train_data, validate_split, ctx)
-    else:
-        rows = load_grounding_rows(train_data)
-        for row in rows:
-            validate_split(row)
+    rows = _load_training_split(train_data, validate_split, ctx)
+    indexed = isinstance(rows, _IndexedTrainingRows)
     agent = agent or MultimodalAgent(model, device=ctx.device if ctx.world_size > 1 else device,
                                      grounding_slots=cfg.slots, max_len=cfg.max_len)
     agent.max_len = cfg.max_len
@@ -842,6 +868,7 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
             break
         if indexed:
             rows.check_unchanged()
+        # A resumed epoch already has its shuffled order and next offset in the snapshot.
         if resume_from is None or epoch != first_epoch:
             rng.shuffle(order)
         offset_start = first_offset if epoch == first_epoch else 0
@@ -856,17 +883,17 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
             loss_sum = 0.
             positive_targets = [0, 0]  # Single-box and set targets, in that order.
             geometry_forwards, decision_forwards = 0, 0
-            _grounding_train_mode(agent, cfg)
+            _set_training_mode(agent, cfg)
             if not execution:
                 execution = {'training_mode_during_updates': agent.model.training,
                     'checkpointed_training_modules': sum(bool(getattr(module, 'gradient_checkpointing', False)
                         or getattr(module, 'activation_checkpointing', False)) and module.training
                         for module in agent.model.modules())}
-            local_rows = _rank_window(window, ctx.rank, ctx.world_size, cfg)
-            # Each rank scales by the same optimizer window before gradients are summed.
+            local_rows = _training_rows_for_rank(window, ctx.rank, ctx.world_size, cfg)
+            # Weight each microbatch by its share of the global window before summing rank gradients.
             augmentation_step = steps if steps >= total // 3 else None
-            for chunk, inputs, multiple in _geometry_microbatches(agent, local_rows, cfg, augmentation_step=augmentation_step):
-                with _activation_context(inputs, cfg):
+            for chunk, inputs, multiple in _box_microbatches(agent, local_rows, cfg, augmentation_step=augmentation_step):
+                with _activation_offload_context(inputs, cfg):
                     result = agent._grounding_outputs(inputs, multiple=multiple)
                     geometry_forwards += 1
                     loss, _ = grounding_loss(result, [row['grounding']['boxes'] for row in chunk], multiple=multiple,
@@ -885,7 +912,7 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
                 request, question = record_input(agent, row, qid, _training_question(qdef, option_rng))
                 inputs, q, _ = agent._prepare(request, question)
                 values = decision_target(row, qid, q)
-                with _activation_context(inputs, cfg):
+                with _activation_offload_context(inputs, cfg):
                     logits = agent._logits(inputs, len(values))
                     decision_forwards += 1
                 if q.get('option_order') is not None:
@@ -916,7 +943,7 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
                 loss_sum += loss_value
             if cfg.batch_decisions and train_decisions:
                 for chunk, inputs in _decision_microbatches(agent, local_rows, cfg, option_rng=option_rng):
-                    with _activation_context(inputs, cfg):
+                    with _activation_offload_context(inputs, cfg):
                         loss = _decision_batch_loss(agent, chunk, inputs, cfg)
                         decision_forwards += 1
                     loss_value = float(loss.detach())
@@ -937,7 +964,11 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
             forward_counts['decisions'] += int(decision_calls)
             agent.grounding_trained |= bool(single_targets)
             agent.detection_trained |= bool(set_targets)
-            agent.calibrated = False; agent.modality_calibration = {}; agent.temperature = [1.] * 3; agent.temperature_by_options = {}
+            # The optimizer updated weights that the fitted probabilities depended on.
+            agent.calibrated = False
+            agent.modality_calibration = {}
+            agent.temperature = [1.] * 3
+            agent.temperature_by_options = {}
             agent.ordinal_calibration = {}
             log_step = steps == starting_step + 1 or steps % 10 == 0 or steps == total
             if ctx.main and log_step:
@@ -996,7 +1027,7 @@ def finetune_grounding(train_data, dev_data, output, *, model="google/gemma-4-E2
         report = {'status': 'complete', 'steps': steps, 'config': asdict(cfg), 'train_records': len(rows),
             'dev_records': len(dev), 'before': before, 'after': after, 'selection_history': history,
             'world_size': ctx.world_size, 'train_sha256': train_sha256,
-            'training_data_access': 'indexed_jsonl' if isinstance(rows, _IndexedGroundingRows) else 'in_memory',
+            'training_data_access': 'indexed_jsonl' if indexed else 'in_memory',
             'forward_passes': forward_counts, 'execution': execution, 'optimizer_groups': optimizer_summary,
             'checkpoint': str(output / ('best' if best >= 0 else 'initial')),
             'final_decision_retention_passed': final_record['decision_retention_passed'],
@@ -1109,9 +1140,12 @@ def main(argv=None):
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
         torch.use_deterministic_algorithms(True)
     values = json.loads(Path(args.config).read_text(encoding="utf-8"))
-    if set(values) - {field.name for field in fields(GroundingTrainConfig)}:
-        raise ValueError('unknown training fields')
-    config = GroundingTrainConfig(**values)
+    if not isinstance(values, dict):
+        raise ValueError('training config must be a JSON object')
+    unknown_fields = values.keys() - {field.name for field in fields(TrainingConfig)}
+    if unknown_fields:
+        raise ValueError('unknown training fields: ' + ', '.join(sorted(unknown_fields)))
+    config = TrainingConfig(**values)
     config.validate()
     ctx = distributed_context()
 
@@ -1188,9 +1222,9 @@ def main(argv=None):
             log_training_event("TRAIN_START", f"split={args.train_split} mode={config.mode} ranks={ctx.world_size}")
         with (
             reporter if reporter is not None else nullcontext(),
-            qwen_training_delta() if args.qwen_training_delta else nullcontext(),
+            use_qwen_training_delta() if args.qwen_training_delta else nullcontext(),
         ):
-            finetune_grounding(
+            train_multimodal(
                 root / (args.train_split + '.jsonl'), root / 'dev.jsonl', args.out, model=args.model,
                 decision_dev_data=root / 'decision_dev.jsonl', config=config, agent=agent,
                 row_validator=row_validator, resume_from=args.resume, reporter=reporter,
@@ -1201,6 +1235,12 @@ def main(argv=None):
             if ctx.device.type == "cuda":
                 torch.cuda.empty_cache()
             _evaluate_selected_checkpoint(output, manifest, suites, config, ctx)
+
+
+# The former Python names resolve to the same trainer and loader.
+GroundingTrainConfig = TrainingConfig
+finetune_grounding = train_multimodal
+load_grounding_rows = load_training_rows
 
 
 if __name__ == '__main__':
