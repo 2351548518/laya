@@ -269,9 +269,8 @@ A conflict prints the differing identity and exits non-zero after reporting the 
 FAIL: baseline is not comparable: dataset_sha256 (dataset bytes): baseline is <sha>, this run is <sha>
 ```
 
-A key missing on either side is *unknown*, not a conflict, so every report written before the
-identity existed keeps comparing exactly as it did. That includes the scheduled gate's baseline
-below, which comes from `research/eval/` and has no `config.schema` at all.
+A key missing on either side is treated as unknown. Generate reports with full identities
+for a reproducible comparison.
 
 The CI job runs the metric, parsing and comparison tests without model weights. The native
 evaluation workflow also runs the multimodal, agreement and tournament tests on release or
@@ -284,9 +283,10 @@ the evaluation data and checkpoint digest with a reported result.
 
 ## Adding the real labelled set
 
-Drop a JSONL in `research/evals/` and a reviewed baseline beside it, then point a workflow (or
-`research/evals/check_regression.py`) at both. The format is the same as the fixture; nothing in
-the harness knows about MASSIVE.
+Prepare a JSONL and a reviewed baseline in the formats above. Use `eval run --baseline` to
+score the data and check for regressions in one command. Use `eval compare` when both
+reports are already available. The research helper `research/evals/check_regression.py`
+compares per-language MASSIVE reports produced by `research/eval/laya_eval.py`.
 
 ## Evidence inspection
 

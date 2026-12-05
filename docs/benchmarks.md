@@ -13,7 +13,8 @@ Use `scripts/multimodal/evaluate.py` to score a prepared test suite. `--suite-ma
 the manifest from `prepare_dataset.py`. The evaluator checks the selected JSONL's SHA-256
 and any declared counts. `records` counts JSONL records, while `decisions` counts all scored
 questions, including Box. For existing split files, pass `--decisions` for decision records
-and `--grounding` for single-box records.
+and `--grounding` for single-box records. The report records their SHA-256 digests.
+If an input JSONL changes during evaluation, the evaluator fails before publishing its result.
 
 ```bash
 model=models/jev-multimodal-qwen3.5-4b
@@ -32,7 +33,10 @@ context limit can run alone even if longer than that packing budget.
 
 Use `--all-suites` in place of `--suite test` to run a complete manifest. In that mode,
 `--out` names a directory for `summary.json`, `evaluation.log` and the per-suite reports.
-For multi-GPU evaluation under `torchrun`, omit `--device` so each rank uses its assigned GPU.
+Multi-process evaluation under `torchrun` requires `--all-suites`. Omit `--device` so each rank
+uses its assigned GPU. Rank zero checks the manifest and publishes the reports. Decision metrics
+use predictions pooled across the ranks. Box metrics merge counts and weight breakdowns by their
+sample sizes.
 
 | Output | Read in the report |
 | --- | --- |
@@ -100,7 +104,8 @@ quality score. [Box confidence semantics](grounding.md#prediction-contract)
 
 Measure text, image, video and audio separately on hardware capable of the selected inputs.
 Run `python benchmarks/bench_multimodal.py --help` for the latency options.
-Report device, precision, checkpoint, input length, cold first prediction, median and P95.
+Report device, precision, checkpoint, input length, first call per case, median and P95.
+The benchmark loads the model once and times its load separately.
 Record request counts and whether the decoder caches repeated clips. Use fixed media and
 questions when comparing runtimes.
 [Latency commands](https://github.com/2351548518/laya/blob/main/benchmarks/README.md) · [Published comparisons](https://github.com/2351548518/laya/blob/main/BENCHMARKS.md)

@@ -22,6 +22,8 @@ def synchronize(device):
 
 def benchmark_request(agent, case, warmup, repeats):
     def timed():
+        # Wait for accelerator work on both sides of the timed request.
+        # 计时前后都同步加速器，排除先前任务并包含本次推理的实际执行时间。
         synchronize(agent.device)
         start = time.perf_counter()
         result = agent.predict(case["state"], case["questions"])

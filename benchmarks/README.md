@@ -30,5 +30,10 @@ python benchmarks/plot_results.py _local/native-latency.json --out _local/native
 ```
 
 The report records checkpoint load time and each request's first call, timed samples,
-median and P95. Warmup calls are excluded from the sample distribution.
+median and P95. All cases share the same loaded model. Warmup calls run after the first
+timed call and are excluded from the sample distribution.
+
+报告记录检查点加载耗时及各请求的首轮调用、计时样本、中位数和 P95。所有用例共用一次
+模型加载。预热调用在首轮计时之后进行，采样统计使用后续的正式计时结果。
+
 [Evaluation and model comparison](../BENCHMARKS.md)

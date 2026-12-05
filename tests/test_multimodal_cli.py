@@ -364,6 +364,39 @@ def test_evaluation_output_cannot_replace_an_input_dataset(tmp_path, capsys, dat
     assert dataset.read_bytes() == b'{"state":"sample"}\n'
 
 
+def test_evaluation_rejects_an_input_revision_change(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    dataset = tmp_path / "input.jsonl"
+    question = {"type": "noul", "instructions": "Is an example present?"}
+    dataset.write_text(json.dumps({"state": "sample", "questions": {"present": question},
+                                   "expected": {"present": True}}) + "\n", encoding="utf-8")
+    output = tmp_path / "report.json"
+    output.write_text('{"previous": true}', encoding="utf-8")
+    agent = SimpleNamespace(model_type="test", revision=None, device="cpu", max_len=32,
+                            frames=4, use_audio_in_video=False)
+    monkeypatch.setattr(evaluate, "MultimodalAgent", lambda *args, **kwargs: agent)
+
+    def collect(*args):
+        with dataset.open("a", encoding="utf-8") as stream:
+            stream.write("# changed after reading the evaluation rows\n")
+        return [], None
+
+    monkeypatch.setattr(evaluate, "collect_native_predictions", collect)
+    with pytest.raises(ValueError, match="Evaluation input changed"):
+        evaluate.main(["--model", "unused", "--decisions", str(dataset), "--out", str(output)])
+    assert output.read_text(encoding="utf-8") == '{"previous": true}'
+
+
+def test_multiprocess_evaluation_requires_all_suites(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    with pytest.raises(SystemExit) as exc:
+        evaluate.main(["--model", "unused", "--decisions", str(tmp_path / "input.jsonl"),
+                       "--out", str(tmp_path / "report.json")])
+    assert exc.value.code == 2
+    assert "torchrun requires --all-suites" in capsys.readouterr().err
+
+
 def test_portable_recipes_preserve_the_measured_optimizer_settings():
     head = json.loads((ROOT / 'configs/head.json').read_text(encoding='utf-8'))
     fit = json.loads((ROOT / 'configs/train.json').read_text(encoding='utf-8'))

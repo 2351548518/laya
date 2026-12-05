@@ -1,6 +1,7 @@
 """Evaluate local typed decisions and single-box targets."""
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -11,14 +12,14 @@ from laya_multimodal.models.multimodal import MultimodalAgent
 from laya_multimodal.data import load_rows
 from laya_multimodal.evaluation.native_metrics import harmonic_accuracy as harmonic_accuracy
 from laya_multimodal.evaluation.native_benchmarks import (
-    BenchmarkSettings, collect_benchmark_shard, collect_native_predictions, load_benchmark_suites,
+    BenchmarkSettings, collect_benchmark_shard, collect_native_predictions, evaluation_file_identity, load_benchmark_suites,
     run_benchmarks, score_benchmark_suite, score_native_predictions, verify_benchmark_suite,
 )
 from laya_multimodal.training.checkpoint import _atomic_json
 from laya_multimodal.training.distributed import distributed_context
 
 
-def main(argv=None):
+def _build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--model', required=True)
     parser.add_argument('--decisions', type=Path)
@@ -34,50 +35,64 @@ def main(argv=None):
     parser.add_argument('--max-micro-tokens', type=int, default=4096)
     parser.add_argument('--video-cache')
     parser.add_argument('--video-cache-size', type=int, default=0, help='decoded clips to retain in memory')
-    args = parser.parse_args(argv)
-    suite = None
+    return parser
+
+
+def _load_suites(args, parser):
+    individual = args.decisions or args.grounding
     if args.all_suites:
-        if not args.suite_manifest or args.suite or args.decisions or args.grounding:
+        if not args.suite_manifest or args.suite or individual:
             parser.error('--all-suites requires --suite-manifest without individual inputs')
-    elif args.suite_manifest or args.suite:
-        if not args.suite_manifest or not args.suite or args.decisions or args.grounding:
-            parser.error('Use --suite and --suite-manifest together, or pass individual files')
-        try:
-            suite = load_benchmark_suites(args.suite_manifest).get(args.suite)
-            if suite is None:
-                parser.error('Suite is missing from the completed manifest')
-            identity = verify_benchmark_suite(suite)
-        except (ValueError, OSError) as error:
-            parser.error(str(error))
-    elif not args.decisions and not args.grounding:
+    elif bool(args.suite_manifest) != bool(args.suite) or (args.suite_manifest and individual):
+        parser.error('Use --suite and --suite-manifest together, or pass individual files')
+    elif not args.suite_manifest and not individual:
         parser.error('Provide --decisions, --grounding, or a named suite')
-    if min(args.micro_batch, args.grounding_micro_batch, args.max_micro_tokens) < 1 or (
-            args.max_len is not None and args.max_len < 1):
-        parser.error('Batch size, token budget and context length must be positive')
-    if args.video_cache_size < 0:
-        parser.error('Video cache size must be nonnegative')
-    settings = BenchmarkSettings(micro_batch=args.micro_batch, grounding_micro_batch=args.grounding_micro_batch,
-                                max_micro_tokens=args.max_micro_tokens, max_len=args.max_len,
-                                video_cache=args.video_cache, video_cache_size=args.video_cache_size)
-    if args.all_suites:
-        ctx = distributed_context()
-        if ctx.world_size > 1 and args.device:
-            parser.error('torchrun assigns one device to each rank for --all-suites')
-        try:
-            suites = load_benchmark_suites(args.suite_manifest)
-        except (ValueError, OSError) as error:
-            parser.error(str(error))
-        summary = run_benchmarks(args.model, args.suite_manifest, suites, args.out, ctx=ctx,
-                                 agent_factory=MultimodalAgent, box_metrics=grounding_metrics,
-                                 settings=settings, device=args.device)
-        if summary['status'] != 'complete':
-            raise RuntimeError(f"Benchmark evaluation failed. See {args.out / 'summary.json'}")
-        return
+    if args.suite_manifest is None:
+        return {}
+    try:
+        suites = load_benchmark_suites(args.suite_manifest)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    if args.suite and args.suite not in suites:
+        parser.error('Suite is missing from the completed manifest')
+    return suites
+
+
+def _evaluate_input_files(agent, args, settings):
+    sources = {name: (path, loader) for name, path, loader in (
+        ("decisions", args.decisions, load_rows), ("grounding", args.grounding, load_training_rows),
+    ) if path is not None}
+    datasets, revisions, rows = {}, {}, {}
+    for name, (path, loader) in sources.items():
+        # Capture the identity before parsing rows so a report cannot cite a newer revision.
+        # 解析记录前记录文件版本，避免报告引用本次推理未使用的新版本。
+        revisions[name] = evaluation_file_identity(path)
+        datasets[name] = dict(path=str(path.resolve()), sha256=file_fingerprint(path))
+        rows[name] = loader(path)
+    part = collect_native_predictions(agent, rows.get("decisions", []), rows.get("grounding", []),
+                                      grounding_metrics, settings)
+    result = score_native_predictions(agent, [part])
+    for name, (path, _) in sources.items():
+        if evaluation_file_identity(path) != revisions[name]:
+            raise ValueError(f"Evaluation input changed during evaluation: {path}")
+    return dict(datasets=datasets, **result)
+
+
+def _evaluate_single(args, parser, settings, suite):
+    # One writer per report. The multi-suite runner coordinates distributed output.
+    # 单文件报告由一个进程写入，多进程写入由全量评测路径协调。
+    if int(os.environ.get("WORLD_SIZE", "1")) > 1:
+        parser.error('torchrun requires --all-suites')
     output = args.out.resolve()
     for source in (args.decisions, args.grounding, suite.path if suite else None, args.suite_manifest):
         if source and (output == source.resolve() or
                        (output.is_file() and source.is_file() and output.samefile(source))):
             parser.error('--out must refer to a separate file from the input datasets')
+    if suite:
+        try:
+            identity = verify_benchmark_suite(suite)
+        except (ValueError, OSError) as error:
+            parser.error(str(error))
     agent = MultimodalAgent(args.model, device=args.device)
     suite_limit = suite.max_len if suite else None
     context_limit = settings.max_len or suite_limit
@@ -90,23 +105,41 @@ def main(argv=None):
         device=str(agent.device), max_len=agent.max_len, default_video_frames=agent.frames,
         video_audio=agent.use_audio_in_video, micro_batch=args.micro_batch,
         grounding_micro_batch=args.grounding_micro_batch, max_micro_tokens=args.max_micro_tokens,
-        video_cache_size=args.video_cache_size, output_tokens=0, datasets={})
+        video_cache_size=args.video_cache_size, output_tokens=0)
     if suite:
         shard = collect_benchmark_shard(agent, suite, settings, grounding_metrics)
-        result['datasets']['suite'] = dict(name=suite.name, path=str(suite.path), sha256=suite.sha256)
+        result['datasets'] = {'suite': dict(name=suite.name, path=str(suite.path), sha256=suite.sha256)}
         result.update(score_benchmark_suite(agent, suite, identity, [shard]))
     else:
-        decision_rows = load_rows(args.decisions) if args.decisions else []
-        box_rows = load_training_rows(args.grounding) if args.grounding else []
-        part = collect_native_predictions(agent, decision_rows, box_rows, grounding_metrics, settings)
-        result.update(score_native_predictions(agent, [part]))
-        if decision_rows:
-            result['datasets']['decisions'] = dict(path=str(args.decisions.resolve()), sha256=file_fingerprint(args.decisions))
-        if box_rows:
-            result['datasets']['grounding'] = dict(path=str(args.grounding.resolve()), sha256=file_fingerprint(args.grounding))
+        result.update(_evaluate_input_files(agent, args, settings))
     output.parent.mkdir(parents=True, exist_ok=True)
     _atomic_json(output, result)
     print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+def main(argv=None):
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if min(args.micro_batch, args.grounding_micro_batch, args.max_micro_tokens) < 1 or (
+            args.max_len is not None and args.max_len < 1):
+        parser.error('Batch size, token budget and context length must be positive')
+    if args.video_cache_size < 0:
+        parser.error('Video cache size must be nonnegative')
+    settings = BenchmarkSettings(micro_batch=args.micro_batch, grounding_micro_batch=args.grounding_micro_batch,
+                                 max_micro_tokens=args.max_micro_tokens, max_len=args.max_len,
+                                 video_cache=args.video_cache, video_cache_size=args.video_cache_size)
+    suites = _load_suites(args, parser)
+    if not args.all_suites:
+        return _evaluate_single(args, parser, settings, suites.get(args.suite))
+
+    ctx = distributed_context()
+    if ctx.world_size > 1 and args.device:
+        parser.error('torchrun assigns one device to each rank for --all-suites')
+    summary = run_benchmarks(args.model, args.suite_manifest, suites, args.out, ctx=ctx,
+                             agent_factory=MultimodalAgent, box_metrics=grounding_metrics,
+                             settings=settings, device=args.device)
+    if summary['status'] != 'complete':
+        raise RuntimeError(f"Benchmark evaluation failed. See {args.out / 'summary.json'}")
 
 
 if __name__ == '__main__':

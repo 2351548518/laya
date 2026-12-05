@@ -625,6 +625,7 @@ def _levels(confidences: Sequence[float], corrects: Sequence[bool]):
     order = np.argsort(-c, kind="mergesort")            # desc, stable; NaN sorts last
     c, y = c[order], y[order]
     # The last answer of each tie group: where the next confidence differs, plus the final one.
+    # 置信度相同的样本成为同一组，覆盖率阈值在组尾计算。
     boundary = c[1:] != c[:-1]
     # NaN needs `isnan` on both sides as well as `!=`, because NaN != NaN is true: without it every
     # NaN confidence becomes a level of its own, the running total walks them in dataset order, and
@@ -691,6 +692,7 @@ def selective_accuracy(confidences: Sequence[float], corrects: Sequence[bool],
     k = max(1, int(_math.ceil(coverage * len(y))))
     # Extend through the tie group the cut fell in, so the cut is a confidence threshold rather
     # than a row index and cannot report whichever tie members arrived first.
+    # 将相同置信度的答案全部纳入，避免 JSONL 行序影响选择性准确率。
     accepted = _accepted_at_cut(c, k)
     # `count_nonzero / accepted` rather than `mean`: both are exact for a boolean column, and this
     # skips the float conversion of the accepted slice.

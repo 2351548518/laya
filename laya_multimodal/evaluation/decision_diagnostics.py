@@ -107,6 +107,8 @@ def _preference_strength(rows):
             raise ValueError("Preference strength needs ordered Score levels for -3 to 3")
         target, prediction = _indices(record, probabilities)
         within_one.append(abs(target - prediction) <= 1)
+        # Compare total mass for each preference direction, including ties.
+        # 将各评分档位的概率归入三种偏好方向，再按总概率判断方向。
         left_tie_right = (sum(probabilities[:3]), probabilities[3], sum(probabilities[4:]))
         direction.append(int(np.sign(target - 3)) == int(np.argmax(left_tie_right)) - 1)
     return dict(n=len(rows), within_one_accuracy=sum(within_one) / len(rows),

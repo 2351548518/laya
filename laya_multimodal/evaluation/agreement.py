@@ -204,6 +204,7 @@ def _interval(records: List[Dict], samples: int, seed: int) -> Optional[List[flo
     draws = np.empty(samples, dtype=float)
     # Each replicate resamples whole cases. Ratio of sums keeps the estimand per decision
     # when cases have different question counts; batching bounds the index matrix memory.
+    # 按整条请求重采样，再用决策总数作分母，以保留同一请求内各题的相关性。
     batch = max(1, min(samples, 131072 // len(clusters)))
     for start in range(0, samples, batch):
         stop = min(samples, start + batch)

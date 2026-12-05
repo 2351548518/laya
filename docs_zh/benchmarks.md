@@ -13,7 +13,8 @@
 使用 `scripts/multimodal/evaluate.py` 运行测试。`--suite-manifest` 读取 `prepare_dataset.py`
 生成的清单。评测器核对所选 JSONL 的 SHA-256 及已声明的数量。`records` 统计 JSONL 记录数，
 `decisions` 统计实际评分的全部题目数，包含 Box。直接评测已有文件时，可用 `--decisions`
-指定决策记录，用 `--grounding` 指定定位记录。
+指定决策记录，用 `--grounding` 指定定位记录。报告会记录这些文件的 SHA-256。输入 JSONL
+在评测期间发生变化时，评测会报错，避免发布与输入版本不符的报告。
 
 ```bash
 model=models/jev-multimodal-qwen3.5-4b
@@ -30,8 +31,9 @@ python scripts/multimodal/evaluate.py --model "$model" \
 超过合批预算，也可以单独评测。
 
 运行完整清单时，将 `--suite test` 换成 `--all-suites`。`--out` 此时是输出目录，保存
-`summary.json`、`evaluation.log` 和各分片报告。使用 `torchrun` 进行多卡评测时，省略 `--device`，
-由各 rank 使用分配给自己的显卡。
+`summary.json`、`evaluation.log` 和各分片报告。`torchrun` 多进程评测必须使用 `--all-suites`，
+并省略 `--device`，让各 rank 使用分配到的显卡。rank 0 核对清单并发布报告。决策指标用各 rank
+汇总后的预测计算。Box 指标合并计数，各细分指标按样本量加权。
 
 | 输出 | 报告中查看的指标 |
 | --- | --- |
@@ -98,6 +100,6 @@ python scripts/multimodal/calibrate.py --model "$model" \
 ## 延迟
 
 在支持所选输入的硬件上分别测量文本、图像、视频和音频。用 `python benchmarks/bench_multimodal.py --help`
-查看延迟测试选项。记录设备、数值精度、检查点、输入长度、
-首次预测、中位数和 P95。注明请求数以及是否缓存重复视频。比较不同运行时时，固定媒体和题目。
+查看延迟测试选项。记录设备、数值精度、检查点、输入长度、各用例首轮调用耗时、中位数和 P95。
+模型只加载一次，加载耗时单独记录。注明请求数以及是否缓存重复视频。比较不同运行时时，固定媒体和题目。
 [延迟命令](https://github.com/2351548518/laya/blob/main/benchmarks/README.md) · [已发布的对比](https://github.com/2351548518/laya/blob/main/BENCHMARKS.md)

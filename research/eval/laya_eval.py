@@ -32,7 +32,7 @@ ECE_BINS = 15
 
 # --------------------------------------------------------------------- sampling
 def render_label(key: str) -> str:
-    """Option text for one intent label, matching bench_local.py:176."""
+    """Render the readable text of a MASSIVE intent label."""
     return key.replace("_", " ").replace(".", ": ")
 
 
@@ -56,7 +56,9 @@ def build_suite(rows: Sequence[Dict[str, Any]], labels: Sequence[str],
                 per_lang: int, n_opts: int, seed: int = SEED):
     """Deterministic suite for one language. Returns (cases, gold, option_keys)."""
     labels = sorted(labels)
-    rng = random.Random(seed)                      # fresh per language, as upstream
+    # Restart sampling per language so adding another language leaves its cases unchanged.
+    # 每种语言单独初始化采样，增减其他语言不会改变该语言的样本和候选项。
+    rng = random.Random(seed)
     cases, gold, option_keys = [], [], []
     for row in list(rows)[:per_lang]:
         pool = [x for x in labels if x != row["label_text"]]

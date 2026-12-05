@@ -103,6 +103,7 @@ def collect_records(agent, rows, micro_batch=4, *, max_micro_tokens=None):
     agent.model.eval()
     items = _decision_items(agent, rows)
     # Batch order can follow media locality. Report slots follow the input order.
+    # 推理可按媒体相邻分组，写入时恢复数据集原始题目顺序。
     records = [None] * len(items)
     prepared, metadata = [], []
     finished = 0
@@ -113,6 +114,8 @@ def collect_records(agent, rows, micro_batch=4, *, max_micro_tokens=None):
             prepared, getattr(agent.tok, "pad_token_id", 0) or 0)
         logits = agent._logits(inputs, max(len(entry[4]) for entry in metadata)).detach().cpu().numpy()
         for values, (index, row, qid, q, target, modality, length) in zip(logits, metadata):
+            # Targets and public diagnostic keys use the canonical candidate order.
+            # 先将推理分数还原到规范候选顺序，再与标签和基准选项键对齐。
             values = unpermute_probs(values[:len(target)], q.get("option_order"))
             records[index] = {"qtype": QTYPES[q["t"]], "logits": values, "target": np.asarray(target),
                             "k": len(target), "modality": modality, "id": row.get("id"), "qid": qid,

@@ -1,7 +1,7 @@
 """Compare a fresh `laya_eval` report to a committed baseline and fail on drift.
 
-Used by the scheduled `evals` workflow: it runs `research/eval/laya_eval.py`, then points this
-at the result and a baseline in `research/results/`. The comparison uses
+Pass a report from `research/eval/laya_eval.py` and a reviewed per-language baseline in the
+same format. The comparison uses
 `laya_multimodal.evaluation.evaluator.EvalReport.compare`, so the tolerance semantics match the CLI.
 
     python research/evals/check_regression.py fresh.json baseline.json thresholds.json

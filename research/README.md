@@ -6,7 +6,8 @@ training and benchmark protocol, see the [native benchmark guide](../BENCHMARKS.
 
 | Purpose | Entry point |
 | --- | --- |
-| Frozen text and multimodal JSONL | [Evaluation harness](../docs/evals.md) |
+| Frozen text JSONL and regression gates | [Text evaluation](../docs/evals.md) |
+| Text, media and Box suites scored with native weights | [Multimodal evaluation](../docs/benchmarks.md) |
 | MASSIVE language slices and option presentation checks | [Research evaluators](eval/README.md) |
 | Chinese short command decisions | [Frozen command suite](benchmarks/zh_short_commands/README.md) |
 | Chinese workplace decisions | [Feishu-style fixture](benchmarks/feishu_zh/README.md) |

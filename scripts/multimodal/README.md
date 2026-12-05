@@ -63,6 +63,10 @@ tokens. The evaluator uses the checkpoint’s limit when the entry omits this fi
 `--max-len` takes precedence. For long-context suites on a 24 GiB GPU, run with `--micro-batch 1`
 and validate memory usage with your checkpoint before increasing the batch size.
 
+Single-file and named-suite reports have one writer. Use `--all-suites` under `torchrun`
+to divide suites across ranks and merge their predictions before writing scores. Raw JSONL
+evaluation verifies that the input files still match the revisions used for the report.
+
 The trainer writes the following files relative to the stage directory passed to `--out`.
 
 | Path | Contents |

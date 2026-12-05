@@ -119,6 +119,7 @@ def load_benchmark_suites(manifest_path):
         existing = suites_by_path.get(path)
         if existing is not None:
             # The explicit suite entry controls counts, protocol and context limits.
+            # 以显式分片配置为准，发布回执仍须确认相同的文件摘要。
             if not isinstance(receipt, dict) or receipt.get("sha256") != existing.sha256:
                 raise ValueError(f"Evaluation manifest and release receipt disagree for {existing.name}")
             continue
@@ -142,6 +143,8 @@ def collect_native_predictions(agent, decision_rows, box_rows, box_metrics, sett
 def score_native_predictions(agent, parts, *, protocol=None):
     """Compute metrics after pooling decision records and box counts across shards."""
     result = {}
+    # Apply calibration and compute non-additive metrics over all questions.
+    # 汇总各 rank 的预测后再校准并计算不可直接求和的指标。
     records = list(chain.from_iterable(part[0] for part in parts))
     geometry = [part[1] for part in parts if part[1] is not None]
     if records:
@@ -200,14 +203,15 @@ def _synchronize_report_writes(ctx):
         raise RuntimeError(f"Benchmark reporting failed on rank 0: {error}")
 
 
-def _suite_file_identity(path):
+def evaluation_file_identity(path):
+    """Track the JSONL revision while hashing and scoring it."""
     info = path.stat()
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
 def verify_benchmark_suite(suite):
     """Verify a frozen suite and capture the file identity used during scoring."""
-    identity = _suite_file_identity(suite.path)
+    identity = evaluation_file_identity(suite.path)
     if file_fingerprint(suite.path) != suite.sha256:
         raise ValueError("Suite contents differ from the manifest")
     return identity
@@ -215,7 +219,7 @@ def verify_benchmark_suite(suite):
 
 def score_benchmark_suite(agent, suite, identity, shards):
     """Check the frozen suite and report metrics over all completed shards."""
-    if _suite_file_identity(suite.path) != identity:
+    if evaluation_file_identity(suite.path) != identity:
         raise ValueError("Suite changed during evaluation")
     count = sum(shard[0] for shard in shards)
     if not count or (suite.records is not None and count != suite.records):
@@ -255,6 +259,19 @@ def _start_benchmark_suite(suite):
     return verify_benchmark_suite(suite)
 
 
+def _score_suite_shards(agent, suite, identity, shards, validation_error):
+    if validation_error:
+        return {"status": "failed", "errors": [validation_error]}
+    errors = [error for _, error in shards if error]
+    if errors:
+        return {"status": "failed", "errors": errors}
+    result, error = _run_evaluation_action(lambda: score_benchmark_suite(
+        agent, suite, identity, [value for value, _ in shards]), 0)
+    if error:
+        return {"status": "failed", "errors": [error]}
+    return {"status": "complete", **result}
+
+
 def _run_benchmarks(checkpoint, manifest, suites, output, ctx, agent_factory, box_metrics,
                     settings, device, training_steps):
     summary = {"status": "running", "checkpoint": str(checkpoint), "manifest": str(Path(manifest).resolve()),
@@ -279,6 +296,8 @@ def _run_benchmarks(checkpoint, manifest, suites, output, ctx, agent_factory, bo
             agent.max_len = settings.max_len or suite.max_len or default_limit
             identity, error = (_run_evaluation_action(lambda: _start_benchmark_suite(suite), ctx.rank)
                                if ctx.main else (None, None))
+            # All ranks must take the same branch before the shard gather.
+            # 先广播清单校验结果，确保所有 rank 同时进入或跳过分片汇总。
             error = ctx.broadcast(error)
             shards = (ctx.gather(_run_evaluation_action(
                 lambda: collect_benchmark_shard(agent, suite, settings, box_metrics,
@@ -290,21 +309,15 @@ def _run_benchmarks(checkpoint, manifest, suites, output, ctx, agent_factory, bo
                               "max_len": agent.max_len, "checkpoint": str(checkpoint), "world_size": ctx.world_size,
                               "micro_batch": settings.micro_batch, "grounding_micro_batch": settings.grounding_micro_batch,
                               "max_micro_tokens": settings.max_micro_tokens}
-                    errors = [error] if error else [err for _, err in shards if err]
-                    if not errors:
-                        result, error = _run_evaluation_action(lambda: score_benchmark_suite(
-                            agent, suite, identity, [value for value, _ in shards]), ctx.rank)
-                        if error:
-                            errors.append(error)
-                        else:
-                            report.update(status="complete", **result)
-                    if errors:
-                        report.update(status="failed", errors=errors)
+                    report.update(_score_suite_shards(agent, suite, identity, shards, error))
                     relative = f"reports/{suite.name}.json"
                     _atomic_json(output / relative, report)
                     entry = {"suite": suite.name, "status": report["status"], "report": relative,
                              "seconds": round(perf_counter() - start, 3), **_suite_metric_summary(report)}
-                    entry.update({"errors": errors} if errors else {"records": report["records"]})
+                    if report["status"] == "complete":
+                        entry["records"] = report["records"]
+                    else:
+                        entry["errors"] = report["errors"]
                     summary["suites"][suite.name] = entry
                     _atomic_json(output / "summary.json", summary)
                     log_training_event("BENCHMARK_RESULT", json.dumps(entry))

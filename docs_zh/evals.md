@@ -194,7 +194,9 @@ FAIL: baseline is not comparable: dataset_sha256 (dataset bytes): baseline is <s
 
 ## 接入真实标签集
 
-按模板准备 JSONL，先验证，再运行同一检查点和预算。保留数据和审阅后的基线，再把评测命令接入 CI。
+按模板准备 JSONL，并保留审阅后的基线。用 `eval run --baseline` 一次完成评分和回归检查，
+也可用 `eval compare` 对比两份已生成的报告。研究脚本 `research/evals/check_regression.py`
+用于比较 `research/eval/laya_eval.py` 生成的 MASSIVE 分语言报告。
 
 <a name="evidence-inspection"></a>
 
