@@ -32,7 +32,8 @@ SDK 提供 `predict`、`predictBatch`、`predictImageAssets`、`predictMultimoda
 
 文本请求包含 `state` 与 `questions`。未指定 `model` 时由部署的路由器选择检查点。
 候选标签数组在发送前转换成说明为 `null` 的映射。响应保留 `model`、`answers` 和
-`usage`，选择和评分包含概率分布与置信度，评分还带 `legend`。扩展响应中可有
+`usage`，选择和评分包含概率分布与置信度，评分还带 `legend`。调用方在等待时即使修改了
+本地题目，客户端也会按实际发送的题目 ID、类型和候选项校验响应。扩展响应中可有
 `answer_confidence`、`abstention`、`abstention_threshold` 和 `low_confidence`。
 客户端会校验出现的可选字段。 [HTTP 置信度](http-api.md#confidence-three-numbers-not-interchangeable)
 

@@ -1,5 +1,5 @@
 import { LayaResponseError } from './errors.js';
-import type { Questions, SystemOneImageQuestions } from './types.js';
+import type { SystemOneImageQuestions } from './types.js';
 import { isRecord } from './validation.js';
 
 function expect(condition: unknown, field: string): asserts condition {
@@ -93,7 +93,7 @@ export function validateUsage(value: unknown): void {
   }
 }
 
-export function validateBatchPrediction(value: unknown, questions: Questions, count: number): void {
+export function validateBatchPrediction(value: unknown, questions: SystemOneImageQuestions, count: number): void {
   expect(isRecord(value), 'batch prediction');
   expect(Array.isArray(value.results), 'results');
   expect(value.results.length === count, 'results count does not match states');

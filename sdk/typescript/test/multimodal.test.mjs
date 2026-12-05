@@ -46,6 +46,22 @@ test('native image request preserves subarray bytes and returns normalized box',
   assert.deepEqual(await laya.predictMultimodal({ image }, questions, { state: 'Inspect the tabletop', maxLen: 512 }), prediction);
 });
 
+test('both image prediction methods validate the questions sent before caller edits', async () => {
+  const assets = { photo: { format: 'png', data_base64: 'aW1hZ2U=' } };
+  const client = new Laya({ fetch: async () => Response.json(prediction) });
+  for (const predict of [
+    schema => client.predictImageAssets('photo', schema, assets),
+    schema => client.predictMultimodal({ image: Uint8Array.of(1) }, schema),
+  ]) {
+    const schema = structuredClone(questions);
+    const pending = predict(schema);
+    schema.target.type = 'noul';
+    delete schema.target;
+    schema.newTarget = { type: 'box', instructions: 'the red cup' };
+    assert.deepEqual(await pending, prediction);
+  }
+});
+
 test('native audio and video keep decision questions and normal errors', async () => {
   for (const kind of ['audio', 'video']) {
     const q = { answer: { type: 'noul', instructions: 'Is the event present?' } };

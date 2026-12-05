@@ -94,6 +94,15 @@ test('default request omits model and supports every Laya answer type', async ()
   assert.deepEqual(allAnswerQuestions.team.criteria, ['billing', 'support'], 'normalization must not mutate the schema');
 });
 
+test('text responses use the question labels and levels sent before the caller edits them', async () => {
+  const schema = structuredClone(allAnswerQuestions);
+  const client = new Laya({ fetch: async () => json(allAnswerPrediction) });
+  const pending = client.predict('Refund please', schema);
+  schema.team.criteria.splice(0, 1, 'new label');
+  schema.urgency.criteria.splice(1, 1);
+  assert.deepEqual(await pending, allAnswerPrediction);
+});
+
 test('HTTP Jev confidence is preserved and remains optional for older servers', async () => {
   for (const value of [undefined, 0, 0.6, 1]) {
     const payload = structuredClone(allAnswerPrediction);

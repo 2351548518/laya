@@ -70,6 +70,9 @@ console.log(result.answers.refund_requested.noul); // P(true)
 console.log(result.routing?.model); // Laya-only metadata
 ```
 
+The client validates each response against the serialized questions for that request.
+Editing a question object while awaiting a response does not change what is validated.
+
 Choice and score answers may also contain `x_jev_confidence`, the HTTP server's
 Jev-compatible confidence measure. It is distinct from Laya's `confidence` and
 `answer_confidence`, and is absent on older servers, in strict Jev mode, and on

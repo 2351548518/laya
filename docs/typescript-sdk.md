@@ -35,7 +35,9 @@ checkpoint, as can the other per-request controls in the table below. Choice lab
 arrays are normalized to maps with null descriptions before transport.
 
 Responses preserve `model`, `answers` and token `usage`. Choice and Score carry confidence
-and distributions, and Score carries a legend. The client validates optional fields when present.
+and distributions, and Score carries a legend. The client checks answers against the question
+IDs, types and criteria in the serialized request, even if the caller edits its local objects
+while awaiting the result. The client validates optional fields when present.
 In the extended response, `answer_confidence` is the top candidate probability, and a
 `min_confidence` policy may add `abstention`, `abstention_threshold` and `low_confidence`.
 Read these fields from deployments that enable the extended response. [HTTP confidence fields](http-api.md#confidence-three-numbers-not-interchangeable)

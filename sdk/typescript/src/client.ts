@@ -30,6 +30,14 @@ function validateMinConfidence(value: unknown): asserts value is number | Record
     'minConfidence must be a number between 0 and 1, or a non-empty map of bucket to threshold');
 }
 
+function serializePrediction(body: Record<string, unknown> & { questions: SystemOneImageQuestions }) {
+  validateJson(body);
+  // Validate the response against the sent questions even if the caller edits them while waiting.
+  // 响应按实际发送的题目校验，避免调用方等待期间修改题目而影响校验。
+  const questions = structuredClone(body.questions);
+  return { body: JSON.stringify({ ...body, questions }), questions };
+}
+
 export interface LayaOptions {
   /** Server root URL, optionally including a reverse-proxy path prefix. */
   baseURL?: string;
@@ -74,8 +82,10 @@ export class Laya {
 
   async predict<const Q extends Questions>(state: State, questions: Q, options: PredictOptions = {}): Promise<Prediction<Q>> {
     validateQuestions(questions, options?.model !== undefined || this.model !== undefined ? 'systemone' : 'local');
-    const result = await this.request<Prediction<Q>>('/v1/systemone', this.body(state, questions, options), options);
-    validatePrediction(result, questions);
+    this.validateState(state);
+    const sent = serializePrediction({ state, ...this.predictionBody(questions, options) });
+    const result = await this.request<Prediction<Q>>('/v1/systemone', sent.body, options);
+    validatePrediction(result, sent.questions);
     return result;
   }
 
@@ -92,10 +102,9 @@ export class Laya {
           !['png', 'jpg', 'jpeg'].includes(asset.format) || typeof asset.data_base64 !== 'string' || !asset.data_base64)) {
       throw new LayaValidationError('assets must be named PNG/JPEG images with data_base64');
     }
-    const body = { state, ...this.routingBody(questions, { model: options.model ?? 'jev-mm-latest' }), assets };
-    validateJson(body);
-    const result = await this.request<SystemOneImagePrediction<Q>>('/v1/systemone', JSON.stringify(body), options, true);
-    validatePrediction(result, questions, false, true);
+    const sent = serializePrediction({ state, ...this.routingBody(questions, { model: options.model ?? 'jev-mm-latest' }), assets });
+    const result = await this.request<SystemOneImagePrediction<Q>>('/v1/systemone', sent.body, options, true);
+    validatePrediction(result, sent.questions, false, true);
     return result;
   }
 
@@ -131,15 +140,13 @@ export class Laya {
       ...(maxLen !== undefined ? { max_len: maxLen } : {}),
       ...(minConfidence !== undefined ? { min_confidence: minConfidence } : {}),
     };
-    validateJson(body);
-    const sentQuestions = structuredClone(questions);
     let binary = '';
     for (let i = 0; i < bytes.length; i += 16384) {
       binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
     }
-    const serialized = JSON.stringify({ ...body, questions: sentQuestions, [kind]: { base64: btoa(binary) } });
-    const result = await this.request<MultimodalPrediction<Q>>('/v1/multimodal', serialized, options);
-    validatePrediction(result, sentQuestions, true);
+    const sent = serializePrediction({ ...body, [kind]: { base64: btoa(binary) } });
+    const result = await this.request<MultimodalPrediction<Q>>('/v1/multimodal', sent.body, options);
+    validatePrediction(result, sent.questions, true);
     return result;
   }
 
@@ -161,13 +168,10 @@ export class Laya {
       ...(options.batchSize !== undefined ? { batch_size: options.batchSize } : {}),
       ...(options.sortByLength !== undefined ? { sort_by_length: options.sortByLength } : {}),
     };
-    validateJson(body);
-    const serialized = JSON.stringify(body);
-    // Validate against the sent request, even if callers edit inputs while waiting.
-    const { questions: sentQuestions, states: { length: count } } = JSON.parse(serialized) as
-      { questions: Q; states: State[] };
-    const result = await this.request<BatchPrediction<Q>>('/v1/systemone/batch', serialized, options);
-    validateBatchPrediction(result, sentQuestions, count);
+    const sent = serializePrediction(body);
+    const count = states.length;
+    const result = await this.request<BatchPrediction<Q>>('/v1/systemone/batch', sent.body, options);
+    validateBatchPrediction(result, sent.questions, count);
     return result;
   }
 
@@ -207,13 +211,6 @@ export class Laya {
     const result = await this.request<Health>('/health', undefined, options);
     validateHealth(result);
     return result;
-  }
-
-  private body(state: State, questions: Questions, options: PredictOptions): string {
-    this.validateState(state);
-    const body = { state, ...this.predictionBody(questions, options) };
-    validateJson(body);
-    return JSON.stringify(body);
   }
 
   private validateState(state: State): void {

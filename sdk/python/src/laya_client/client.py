@@ -193,7 +193,8 @@ class LayaClient:
         req = urllib.request.Request(self._base_url + path, data=data, headers=headers,
                                      method="GET" if body is None else "POST")
         try:
-            # A private opener avoids global changes; redirects must not replay a POST or forward its token.
+            # Per-request handlers keep proxy configuration local and prevent redirect replay.
+            # 请求独立配置代理和重定向规则，避免改动全局设置或重发预测请求。
             handlers = [_NoRedirect()]
             if self._loopback:
                 handlers.append(urllib.request.ProxyHandler({}))

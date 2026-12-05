@@ -33,6 +33,8 @@ def json_value(value: Any, ancestors=None) -> None:
         return
     if not isinstance(value, (list, dict)):
         raise LayaValidationError("request must contain only finite JSON values")
+    # Track the active path so two fields may share the same JSON object.
+    # 只跟踪当前递归路径，允许两个字段引用同一个 JSON 对象。
     ancestors = set() if ancestors is None else ancestors
     if id(value) in ancestors:
         raise LayaValidationError("request contains a circular reference")
