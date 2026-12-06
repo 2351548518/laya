@@ -234,6 +234,12 @@ or authenticate and use `--swanlab online --swanlab-project PROJECT`. Rank zero 
 steps, losses, gradient norms, learning rates and development metrics.
 [SwanLab](project-readme/multimodal.md#swanlab)
 
+To stop active distributed training, send `SIGTERM` to the `torchrun` launcher
+and let its workers exit. Rank zero records `TRAIN_STOPPED` and closes the SwanLab run as
+interrupted. Resume from the last saved optimizer checkpoint. If a forced kill
+or network outage leaves the dashboard marked as running, use the experiment's
+stop control to close its online record.
+
 ## Run held-out benchmarks
 
 The CLI loads the selected checkpoint after the final development evaluation when you pass

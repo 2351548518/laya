@@ -7,12 +7,46 @@ from datetime import datetime
 import logging
 import math
 from pathlib import Path
+import signal
+from threading import current_thread, main_thread
 
 
 _LOGGER = logging.getLogger(__name__)
 _EVENT_LOGS = ContextVar("training_event_logs", default=())
 _DECISION_FIELDS = ("n", "accuracy", "nll", "brier", "ece", "score_mae", "score_rps")
 _BOX_FIELDS = ("evaluated", "single_n", "acc_iou50", "acc_iou75", "miou", "presence_accuracy", "set_f1_50")
+
+
+class TrainingTerminated(SystemExit):
+    """Carry a forwarded shutdown signal through normal training cleanup."""
+
+    def __init__(self, signum):
+        self.signal_name = signal.Signals(signum).name
+        super().__init__(128 + signum)
+
+
+@contextmanager
+def handle_training_termination():
+    """Let the CLI close its reports when the launcher forwards SIGTERM."""
+    if current_thread() is not main_thread():
+        yield
+        return
+
+    stopping = False
+
+    def terminate(signum, _frame):
+        nonlocal stopping
+        # Keep a second signal from interrupting the reporter's cleanup.
+        # 收尾期间忽略重复信号，让上报器完成状态写入。
+        if not stopping:
+            stopping = True
+            raise TrainingTerminated(signum)
+
+    previous = signal.signal(signal.SIGTERM, terminate)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def _scalars(prefix, values, fields):
@@ -80,12 +114,16 @@ class SwanLabReporter:
         return self
 
     def __exit__(self, exc_type, exc, traceback):
-        if self.run is not None:
-            state = "aborted" if exc_type is KeyboardInterrupt else "crashed" if exc_type or self.failed else "success"
-            try:
-                self.run.finish(state=state)
-            except Exception as error:
-                self._failure("finish", error)
+        if self.run is None or not getattr(self.run, "alive", True):
+            return
+        if isinstance(exc, (KeyboardInterrupt, TrainingTerminated)):
+            state = "aborted"
+        else:
+            state = "crashed" if exc_type or self.failed else "success"
+        try:
+            self.run.finish(state=state)
+        except Exception as error:
+            _LOGGER.warning("SwanLab finish failed (%s). Check the run status on the dashboard.", type(error).__name__)
 
     def _failure(self, action, error):
         if not self.failed:

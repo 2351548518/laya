@@ -28,7 +28,9 @@ from .training.dataset import (
 from .training.distributed import distributed_context
 from .training.profiling import RankUpdateProfile
 from .training.qwen_gated_delta import use_qwen_training_delta
-from .training.reporting import log_training_event, record_training_events
+from .training.reporting import (
+    TrainingTerminated, handle_training_termination, log_training_event, record_training_events,
+)
 from .training.sampling import box_batch_stratum, box_stratified_order
 from .decisions.questions import QTYPES
 from .evaluation.evaluator import file_fingerprint
@@ -1035,14 +1037,20 @@ def main(argv=None):
         if ctx.main:
             log_training_event("TRAIN_START", f"split={args.train_split} mode={config.mode} ranks={ctx.world_size}")
         with (
+            handle_training_termination(),
             reporter if reporter is not None else nullcontext(),
             use_qwen_training_delta() if args.qwen_training_delta else nullcontext(),
         ):
-            train_multimodal(
-                root / (args.train_split + '.jsonl'), root / 'dev.jsonl', args.out, model=args.model,
-                decision_dev_data=root / 'decision_dev.jsonl', config=config, agent=agent,
-                row_validator=row_validator, resume_from=args.resume, reporter=reporter,
-            )
+            try:
+                train_multimodal(
+                    root / (args.train_split + '.jsonl'), root / 'dev.jsonl', args.out, model=args.model,
+                    decision_dev_data=root / 'decision_dev.jsonl', config=config, agent=agent,
+                    row_validator=row_validator, resume_from=args.resume, reporter=reporter,
+                )
+            except (KeyboardInterrupt, TrainingTerminated) as error:
+                if ctx.main:
+                    log_training_event("TRAIN_STOPPED", f"signal={getattr(error, 'signal_name', 'SIGINT')}")
+                raise
         if suites:
             del base, agent
             gc.collect()

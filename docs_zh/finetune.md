@@ -219,6 +219,10 @@ Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、�
 登录后用 `--swanlab online --swanlab-project PROJECT` 在线记录。rank 0 上报优化器步数、
 损失、梯度范数、学习率和开发集指标。 [SwanLab](project-readme/multimodal.md#swanlab)
 
+停止正在执行的分布式训练时，向 `torchrun` 启动进程发送 `SIGTERM`，等待各 rank 退出。rank 0 将
+`TRAIN_STOPPED` 写入日志，并把 SwanLab 实验结束为「已中断」。续训使用最近一次保存的优化器
+检查点。如果强制终止或网络中断导致网页仍显示「运行中」，可用实验页面的停止按钮结束线上记录。
+
 <a name="run-held-out-benchmarks"></a>
 
 ## 运行留出集基准评测

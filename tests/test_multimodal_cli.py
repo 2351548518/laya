@@ -2,9 +2,12 @@
 import ast
 import copy
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -651,6 +654,94 @@ def test_native_swanlab_reporter_logs_metrics_and_isolates_sdk_failure(tmp_path,
     assert options["group"] == "training" and options["name"].endswith("-resume-10")
     assert [step for step, _ in points] == [11] and states == ["crashed"]
     assert "SwanLab logging failed (OSError)" in caplog.text
+
+
+def test_native_swanlab_reporter_leaves_a_run_the_sdk_already_closed(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from laya_multimodal.training.reporting import SwanLabReporter
+
+    finish = Mock()
+    with pytest.raises(KeyboardInterrupt):
+        with SwanLabReporter(tmp_path, mode="online", project="training") as reporter:
+            reporter.run = SimpleNamespace(alive=False, finish=finish)
+            raise KeyboardInterrupt
+    finish.assert_not_called()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="torchrun signal forwarding requires POSIX")
+def test_torchrun_sigterm_closes_swanlab_on_rank_zero(tmp_path):
+    worker = tmp_path / "worker.py"
+    worker.write_text(
+        r"""
+import os
+from pathlib import Path
+import sys
+import time
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path.cwd()))
+from laya_multimodal import train
+
+root = Path(__file__).parent
+rank = int(os.environ["RANK"])
+world_size = int(os.environ["WORLD_SIZE"])
+out = root / "run"
+
+def finish(state):
+    with (root / "finished").open("a") as stream:
+        stream.write(f"{rank} {state}\n")
+
+def train_stub(*args, reporter, **kwargs):
+    if reporter is not None:
+        reporter.start(dict(starting_step=0, planned_steps=2, world_size=world_size, global_batch_size=2), {})
+    out.mkdir(exist_ok=True)
+    (out / f"ready-{rank}").touch()
+    time.sleep(45)
+
+sys.modules["swanlab"] = SimpleNamespace(
+    init=lambda **kwargs: SimpleNamespace(alive=True, log=lambda *args, **kwargs: None, finish=finish),
+    Settings=lambda **kwargs: kwargs,
+)
+train.find_spec = lambda name: object()
+train.distributed_context = lambda: SimpleNamespace(device="cpu", main=(rank == 0), world_size=world_size)
+train.MultimodalAgent = lambda *args, **kwargs: SimpleNamespace(
+    model=SimpleNamespace(grounding_head=SimpleNamespace(architecture="single-v1")),
+    readout="candidate", prompt_version="v2",
+)
+train.train_multimodal = train_stub
+train.main(["--model", str(root), "--data", str(root), "--out", str(out),
+            "--config", str(root / "train.json"), "--skip-evaluation", "--swanlab", "online"])
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "config.json").write_text('{"model_type":"gemma4"}')
+    (tmp_path / "train.json").write_text("{}")
+    launcher_log = tmp_path / "launcher.log"
+    with launcher_log.open("wb") as stream:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "torch.distributed.run", "--standalone", "--nproc-per-node=2", str(worker)],
+            cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
+            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "1"},
+        )
+        try:
+            deadline = time.monotonic() + 45
+            while not all((tmp_path / "run" / f"ready-{rank}").exists() for rank in (0, 1)):
+                assert process.poll() is None and time.monotonic() < deadline, launcher_log.read_text()
+                time.sleep(.05)
+            process.send_signal(signal.SIGTERM)
+            assert process.wait(timeout=30) != 0
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+    assert (tmp_path / "finished").read_text().splitlines() == ["0 aborted"], launcher_log.read_text()
+    assert " TRAIN_STOPPED signal=SIGTERM" in (tmp_path / "run" / "train.log").read_text()
 
 
 @pytest.mark.parametrize(("metadata", "receipts", "message"), [
