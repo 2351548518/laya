@@ -59,25 +59,37 @@ class DistributedContext:
                     dist.broadcast(parameter, src=0)
 
     def sum_values(self, values, device=None):
-        result = torch.tensor(values, dtype=torch.float64, device=device or self.device)
+        """Return the aggregate as a host list without changing the supplied values."""
+        device = device or self.device
+        result = (values.to(device=device, dtype=torch.float64, copy=True) if torch.is_tensor(values)
+                  else torch.tensor(values, dtype=torch.float64, device=device))
         if self.world_size > 1:
             dist.all_reduce(result, op=dist.ReduceOp.SUM)
         return result.tolist()
 
-    def sum_gradients(self, parameters):
-        """Sum already globally normalized gradients, preserving globally unused grad=None."""
+    def sum_gradients(self, parameters, *, loss=None):
+        """Sum globally normalized gradients after checking any supplied scalar loss on all ranks."""
         if self.world_size == 1:
+            if loss is not None and not torch.isfinite(loss):
+                raise RuntimeError("nonfinite training loss")
             return
         parameters = tuple(parameters)
         # Conditional heads and media towers can be active on different ranks in the same update.
         # 同一次更新中，不同 rank 可能启用不同的任务头或媒体编码分支。
         present = torch.tensor([p.grad is not None for p in parameters], dtype=torch.int32, device=self.device)
+        if loss is not None:
+            # Check the loss in the same collective and host read as the gradient flags.
+            # 复用梯度标志的跨卡归约和主机读取来检查损失。
+            invalid_loss = (~torch.isfinite(loss)).to(device=present.device, dtype=present.dtype).reshape(1)
+            present = torch.cat((present, invalid_loss))
         dist.all_reduce(present, op=dist.ReduceOp.MAX)
-        active = [p for p, flag in zip(parameters, present.tolist()) if flag]
+        flags = present.tolist()
+        if loss is not None and flags.pop():
+            raise RuntimeError("nonfinite training loss")
+        active = [p for p, flag in zip(parameters, flags, strict=True) if flag]
         if not active:
             return
-        # Bound temporary FP32 storage even for full training. The default LoRA/head/
-        # projector experiment fits in one bucket; large matrices are reduced in slices.
+        # Bound temporary FP32 storage by reducing oversized parameters in slices.
         limit, bucket, count = 8 * 1024 * 1024, [], 0
         def reduce_bucket(values):
             if not values:

@@ -128,22 +128,33 @@ python -m json.tool "$work/native/test.jsonl"
 | 设置 | 作用 |
 | --- | --- |
 | `global_batch_size` | 所有 rank 每次优化更新的总样本数，入门配方为 64。 |
+| `stratify_box_batches` | 按训练集中的比例将 Box 和小框样本分配到各步。 |
 | `micro_batch`、`max_micro_tokens` | 组合兼容样本时限制样本数和补齐 token 数，入门配置为 4 和 16,384。 |
 | `max_len` | 单条请求经处理后的上下文上限，包含媒体 token。入门配方为 16,384。 |
 | `length_bucketing`、`balance_ranks` | 将长度相近的请求分组，平衡每个 rank 的已准入负载。 |
-| `video_cache_dir`、`video_cache_size`、`prefetch_video` | 控制磁盘缓存、每个 rank 的内存缓存和 CPU 解码预取。 |
+| `rank_assignment` | 启用 `balance_ranks` 且批次有 token 数估计时，`rotating` 按步轮换分片对应的 rank。默认是 `fixed`。 |
+| `rank_metrics_every` | 设置逐 rank 性能采样的间隔步数，默认为 0（关闭）。 |
+| `video_cache_dir`、`video_cache_size`、`prefetch_video` | 控制磁盘缓存、每个 rank 的内存缓存，以及决策批训练中的后台视频解码。 |
 | `activation_offload_min_tokens` | 达到 token 门槛的微批将反向传播所需的激活保存到 CPU。 |
-| `fused_adamw`、`--qwen-training-delta` | 支持时减少优化器或 Qwen 梯度的临时内存。 |
+| `fused_adamw`、`--qwen-training-delta` | 分别启用 fused AdamW 和本地 Qwen gated-delta scan。 |
 | `shuffle_options` | 重排允许换序的选择题，将目标对齐原候选键。 |
-| `distributed_decision_eval` | 将决策评测分给训练 rank，汇总指标前恢复原顺序。 |
+| `distributed_decision_eval` | 在 `decision_eval_micro_batch=1` 时按 rank 分配决策评测，汇总指标前恢复原顺序。 |
+| `distributed_grounding_eval` | 先抽取同一组 Box 开发样本，再分给各 rank，汇总计数和 IoU 总和。 |
 
-大规模训练 JSONL 使用字节偏移索引，各 rank 按需读取样本。多卡训练由 rank 0 校验并构建一次索引。
-训练和续训期间应保持该数据文件不变。
+对较大的训练 JSONL，rank 0 校验文件并建立字节偏移索引。各 rank 每次读取一个全局批次，再选择
+本 rank 的样本。训练和续训期间应保持已索引的文件不变。
+
+决策与 Box 联合训练时，如果随机打乱后有些批次的 Box 样本偏少，可以设置
+`stratify_box_batches: true`。采样器在每个分层内打乱样本，每个批次的配额会取整，完整一轮中每条样本只使用一次。
+小框指面积低于整张图像 2% 的正框。若同时指定回放数据集，请将 `replay_fraction` 设为 0。
 
 微批补齐后的 token 数等于其中最长输入的 token 数乘以样本数。例如，`max_micro_tokens` 设为 8,192 时，
 两条各 4,000 token 的兼容样本可以合批。在同一微批预算下，若 `max_len` 为 16,384，
 一条符合上下文限制的 12,000 token 样本会独立运行。
 各 rank 的梯度在求和前，按每个微批占全局批次的样本比例加权。末批样本不足时，分母使用实际样本数。
+
+Box 分卡评测使用相同的抽样记录，但可能改变微批组合。接近 IoU 阈值的结果可能因浮点舍入发生变化。
+对比检查点时应使用相同的评测设置。
 
 <a name="learning-rates"></a>
 
@@ -189,11 +200,17 @@ Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、�
 最近两份快照，日志中的最新步数可能领先于快照中的可恢复步数。
 可从阶段目录恢复，也可直接选择 `optimizer-checkpoints/` 下已发布的快照。
 
-续训使用 `--resume STAGE_DIRECTORY`，并沿用该阶段的 `--out`、起始模型、数据、配方、rank 数
-和执行设置。快照会恢复可训练权重、优化器状态、样本顺序和位置，以及各 rank 的随机状态。训练从
+续训使用 `--resume STAGE_DIRECTORY`，并沿用该阶段的 `--out`、起始模型、数据、rank 数
+和训练设置，包括 `rank_assignment` 与评测配置。早期快照使用 `fixed` 分配方式。
+快照会恢复可训练权重、优化器状态、样本顺序和位置，以及各 rank 的随机状态。训练从
 下一次优化器更新继续，沿用本阶段原有的学习率调度。需要对比续训与不中断的训练时，
 在首次启动和续训时都传入 `--deterministic`，并沿用相同的显卡布局和软件版本。
 [续训教程](project-readme/multimodal.md#resume)
+
+续训时可以调整 `rank_metrics_every`。通过命令行启用采样后，`train.log` 在本次启动的首步、
+每个采样间隔和最后一步写入 `RANK_UPDATE` JSON 事件，记录各 rank 补齐前后的 token 数、微批规模、
+输入准备耗时，以及梯度归约与优化器耗时。输入准备包含读取和传输数据。CUDA 还会记录分配器的当前与峰值
+显存，以及包含内核启动间隙的模型流耗时。CUDA 采样会同步设备。
 
 安装 `.[multimodal,swanlab]` 后，用 `--swanlab local` 在 `OUT/swanlog` 记录日志，或在
 登录后用 `--swanlab online --swanlab-project PROJECT` 在线记录。rank 0 上报优化器步数、

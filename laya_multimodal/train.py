@@ -26,8 +26,10 @@ from .training.dataset import (
     validate_visual_training as validate_visual_training,
 )
 from .training.distributed import distributed_context
+from .training.profiling import RankUpdateProfile
 from .training.qwen_gated_delta import use_qwen_training_delta
 from .training.reporting import log_training_event, record_training_events
+from .training.sampling import box_batch_stratum, box_stratified_order
 from .decisions.questions import QTYPES
 from .evaluation.evaluator import file_fingerprint
 from .models.grounding import SMALL_BOX_AREA, box_area, box_iou, crowd_overlap, grounding_loss, validate_boxes
@@ -38,7 +40,7 @@ from .data import (
     target_from_expected as target_from_expected, target_from_gold as target_from_gold,
 )
 from .evaluation.native_metrics import (
-    _evaluation_video_key, collect_records, metrics as decision_metrics, summarize_grounding,
+    _evaluation_video_key, collect_records, merge_grounding, metrics as decision_metrics, summarize_grounding,
 )
 from .evaluation.native_benchmarks import (
     BenchmarkSettings, find_benchmark_manifest, load_benchmark_suites, run_benchmarks,
@@ -155,7 +157,7 @@ def _development_record(metrics, baseline, config, step, phase, best):
                 decision_retention_passed=decision_ok, grounding_retention_passed=geometry_ok)
 
 
-def _training_rows_for_rank(window, rank, world_size, config):
+def _training_rows_for_rank(window, rank, world_size, config, *, step=0):
     """Group compatible lengths and distribute estimated work within one optimizer window."""
     if not config.balance_ranks or world_size == 1:
         return window[rank::world_size]
@@ -193,7 +195,10 @@ def _training_rows_for_rank(window, rank, world_size, config):
         worker = min(range(world_size), key=load.__getitem__)
         assigned[worker].extend(window[index] for _, index in group[1])
         load[worker] += estimated_work(group)
-    return assigned[rank]
+    # Rotation changes placement without repacking the optimizer window.
+    # 轮换只改变分片对应的 rank，不重新分组。
+    shard = (rank - step) % world_size if config.rank_assignment == "rotating" else rank
+    return assigned[shard]
 
 
 def _box_training_scale(row, config, step, qid, question):
@@ -353,13 +358,16 @@ def _set_training_mode(agent, config):
                     module.eval()
 
 
+def _grounding_development_sample(rows, limit):
+    return random.Random(0).sample(rows, min(len(rows), limit)) if limit else rows
+
+
 @torch.no_grad()
 def grounding_metrics(agent, rows, limit=256, threshold=.25, *, micro_batch=1, max_micro_tokens=4096, slices=False):
     """Held-out single-box accuracy and score-thresholded set precision/recall, not COCO AP."""
     if micro_batch < 1 or max_micro_tokens < 1:
         raise ValueError("grounding batch size and token budget must be positive")
-    rng = random.Random(0)
-    chosen = rng.sample(rows, min(len(rows), limit)) if limit else rows
+    chosen = _grounding_development_sample(rows, limit)
     stats = {"single_n": 0, "single_iou": 0., "single_iou50": 0, "single_iou75": 0, "set_tp": 0, "set_pred": 0,
              "set_gold": 0, "set_n": 0, "presence_n": 0, "presence_correct": 0}
     by_area, by_source = defaultdict(list), defaultdict(list)
@@ -430,15 +438,25 @@ def grounding_metrics(agent, rows, limit=256, threshold=.25, *, micro_batch=1, m
 
 
 def _evaluate_development(agent, geometry_rows, decision_rows, config, ctx):
-    sharded = (config.distributed_decision_eval and bool(decision_rows)
-               and ctx.world_size > 1 and config.decision_eval_micro_batch == 1)
-    if not ctx.main and not sharded:
+    shard_grounding = config.distributed_grounding_eval and ctx.world_size > 1 and bool(geometry_rows)
+    shard_decisions = (config.distributed_decision_eval and bool(decision_rows)
+                       and ctx.world_size > 1 and config.decision_eval_micro_batch == 1)
+    if not (ctx.main or shard_grounding or shard_decisions):
         return None
-    result = (grounding_metrics(agent, geometry_rows, config.eval_limit,
-                               micro_batch=config.grounding_eval_micro_batch,
-                               max_micro_tokens=config.max_micro_tokens) if ctx.main else None)
-    if decision_rows:
-        records = _decision_development_records(agent, decision_rows, config, ctx, sharded)
+    grounding_options = dict(micro_batch=config.grounding_eval_micro_batch, max_micro_tokens=config.max_micro_tokens)
+    result = None
+    if shard_grounding:
+        # Select the same global rows as serial evaluation before partitioning them.
+        # 先按单卡评测的相同规则确定全局样本，再将它们分给各 rank。
+        chosen = _grounding_development_sample(geometry_rows, config.eval_limit)
+        local = grounding_metrics(agent, chosen[ctx.rank::ctx.world_size], limit=0, **grounding_options)
+        gathered = ctx.gather(local)
+        if ctx.main:
+            result = merge_grounding(gathered, slices=False)
+    elif ctx.main:
+        result = grounding_metrics(agent, geometry_rows, config.eval_limit, **grounding_options)
+    if decision_rows and (ctx.main or shard_decisions):
+        records = _decision_development_records(agent, decision_rows, config, ctx, shard_decisions)
         if ctx.main:
             result.update(_decision_development_metrics(decision_rows, records, config.retention_tagged_only))
     return result
@@ -453,11 +471,18 @@ def _checkpoint_identity(agent, model, cfg, ctx, total, train_records, train_dig
             stat = path.stat()
             files.append([path.name, stat.st_size, stat.st_mtime_ns])
     config = asdict(cfg)
-    # Snapshot frequency can change on resume. Omit the default scale for older snapshots.
-    # 续训可以调整保存频率。默认倍率不写入运行标识，以兼容较早的快照。
+    # Reporting and snapshot frequencies can change on resume. Omit legacy defaults.
+    # 续训可以调整记录与保存频率。省略历史默认值以兼容较早的快照。
     config.pop("checkpoint_every")
+    config.pop("rank_metrics_every")
+    if not cfg.balance_ranks or ctx.world_size == 1 or cfg.rank_assignment == "fixed":
+        config.pop("rank_assignment")
+    if not cfg.distributed_grounding_eval:
+        config.pop("distributed_grounding_eval")
     if cfg.box_small_scale == 1:
         config.pop("box_small_scale")
+    if not cfg.stratify_box_batches:
+        config.pop("stratify_box_batches")
     return {"format": 1, "config": config, "world_size": ctx.world_size, "schedule_steps": total,
             "train_records": train_records,
             "origin": str(origin.resolve()) if origin.is_dir() else str(origin),
@@ -490,6 +515,8 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
     """
     cfg = config or TrainingConfig()
     cfg.validate()
+    if cfg.stratify_box_batches and replay_data and cfg.replay_fraction:
+        raise ValueError("stratify_box_batches cannot replace training rows with replay data")
     ctx = distributed_context()
     reporter = reporter if ctx.main else None
     if cfg.selection_metric in ('decision_macro', 'harmonic') and not decision_dev_data:
@@ -499,6 +526,7 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
     decision_dev = load_rows(decision_dev_data) if decision_dev_data else []
     dev_groups = {row["group"] for row in dev if row.get("group") is not None}
     decision_groups = set()
+    local_box_strata = bytearray() if cfg.stratify_box_batches and ctx.main else None
     for row in decision_dev:
         if row_validator is not None:
             row_validator("decision_dev", row)
@@ -518,6 +546,8 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
             raise ValueError("grounding train/dev image groups overlap")
         if _decision_group(row) in decision_groups:
             raise ValueError("grounding train/decision development groups overlap: " + str(group))
+        if local_box_strata is not None:
+            local_box_strata.append(box_batch_stratum(row))
 
     for row in dev:
         check_single_box(row)
@@ -525,6 +555,13 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
             row_validator("dev", row)
     rows = load_training_split(train_data, validate_split, ctx)
     indexed = isinstance(rows, IndexedTrainingRows)
+    box_strata = None
+    if cfg.stratify_box_batches:
+        # Gather the one-byte labels during normal validation; do not reread the indexed corpus.
+        # 正常校验时记录单字节分层标签，避免再次扫描索引语料。
+        box_strata = ctx.broadcast(bytes(local_box_strata) if local_box_strata is not None else None)
+        if len(box_strata) != len(rows):
+            raise ValueError("Box strata must match the training index")
     agent = agent or MultimodalAgent(model, device=ctx.device if ctx.world_size > 1 else device,
                                      grounding_slots=cfg.slots, max_len=cfg.max_len)
     agent.max_len = cfg.max_len
@@ -566,7 +603,7 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
             replay = [r for r in replay if not (isinstance(r["state"], dict) and r["state"].get("audio") is not None)]
     rng = random.Random(cfg.seed)
     option_rng = random.Random(cfg.seed + 1009 * (ctx.rank + 1)) if cfg.shuffle_options else None
-    order = list(range(len(rows)))
+    order = list(range(len(rows))) if box_strata is None else []
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     total = min(cfg.max_steps or 10**12, math.ceil(len(rows) / cfg.global_batch_size) * cfg.epochs)
@@ -603,6 +640,8 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
                             decision_dev_records=len(decision_dev), optimizer_groups=optimizer_summary), before)
     ctx.barrier()
     start = time.perf_counter()
+    update_stats = torch.zeros(5, dtype=torch.float64, device=agent.device)
+    loss_sum = update_stats[0]
     for epoch in range(first_epoch, cfg.epochs):
         if steps >= total:
             break
@@ -611,9 +650,17 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
         # A resumed epoch already has its shuffled order and next offset in the snapshot.
         # 快照保留本轮已打乱的样本顺序和下一个游标，续训时直接使用。
         if resume_from is None or epoch != first_epoch:
-            rng.shuffle(order)
+            if box_strata is None:
+                rng.shuffle(order)
+            else:
+                order = box_stratified_order(box_strata, cfg.global_batch_size, rng)
         offset_start = first_offset if epoch == first_epoch else 0
         for offset in range(offset_start, len(order), cfg.global_batch_size):
+            step = steps + 1
+            sample_rank = cfg.rank_metrics_every and (
+                step == starting_step + 1 or step % cfg.rank_metrics_every == 0 or step == total)
+            profile = (RankUpdateProfile(agent.device, offload_min_tokens=cfg.activation_offload_min_tokens)
+                       if sample_rank else None)
             window = [rows[i] for i in order[offset:offset + cfg.global_batch_size]]
             window_size = len(window)
             if replay:
@@ -621,7 +668,7 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
                 if replay_count:
                     window[-replay_count:] = rng.choices(replay, k=replay_count)
             optimizer.zero_grad(set_to_none=True)
-            loss_sum = 0.
+            loss_sum.zero_()
             positive_targets = [0, 0]  # Single-box and set targets, in that order.
             geometry_forwards, decision_forwards = 0, 0
             _set_training_mode(agent, cfg)
@@ -630,22 +677,23 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
                     'checkpointed_training_modules': sum(bool(getattr(module, 'gradient_checkpointing', False)
                         or getattr(module, 'activation_checkpointing', False)) and module.training
                         for module in agent.model.modules())}
-            local_rows = _training_rows_for_rank(window, ctx.rank, ctx.world_size, cfg)
+            local_rows = _training_rows_for_rank(window, ctx.rank, ctx.world_size, cfg, step=steps)
             # Weight each microbatch by its share of the global window before summing rank gradients.
             # 每个微批按其占全局批次的样本比例加权，随后跨 rank 求和。
             augmentation_step = steps if steps >= total // 3 else None
             for chunk, inputs, multiple in _box_microbatches(agent, local_rows, cfg, augmentation_step=augmentation_step):
+                if profile is not None:
+                    profile.observe(inputs)
                 with _activation_offload_context(inputs, cfg):
                     result = agent._grounding_outputs(inputs, multiple=multiple)
                     geometry_forwards += 1
                     loss, _ = grounding_loss(result, [row['grounding']['boxes'] for row in chunk], multiple=multiple,
                         ignored=[row['grounding'].get('ignored', []) for row in chunk],
                         quality_matched_only=cfg.quality_matched_only, collect_components=False)
-                loss_value = float(loss.detach())
-                if not math.isfinite(loss_value):
-                    raise RuntimeError("nonfinite grounding loss")
                 (loss * len(chunk) / window_size).backward()
-                loss_sum += loss_value * len(chunk)
+                if profile is not None:
+                    profile.finish_microbatch()
+                loss_sum.add_(loss.detach(), alpha=len(chunk))
                 positive_targets[int(multiple)] += sum(bool(row['grounding']['boxes']) for row in chunk)
             for row in local_rows:
                 if cfg.batch_decisions or not train_decisions or 'grounding' in row:
@@ -653,6 +701,8 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
                 qid, qdef = next(iter(row["questions"].items()))
                 request, question = record_input(agent, row, qid, _training_question(qdef, option_rng))
                 inputs, q, _ = agent._prepare(request, question)
+                if profile is not None:
+                    profile.observe(inputs)
                 values = decision_target(row, qid, q)
                 with _activation_offload_context(inputs, cfg):
                     logits = agent._logits(inputs, len(values))
@@ -678,29 +728,45 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
                         raise ValueError('replay reference option order/size mismatch')
                     if int(reference.argmax()) == int(target.argmax()) and float(reference.max()) >= .5:
                         loss = loss + cfg.replay_kl_weight * F.kl_div(F.log_softmax(logits[0].float(), -1), reference, reduction='sum')
-                loss_value = float(loss.detach())
-                if not math.isfinite(loss_value):
-                    raise RuntimeError("nonfinite decision loss")
                 (loss / window_size).backward()
-                loss_sum += loss_value
+                if profile is not None:
+                    profile.finish_microbatch()
+                loss_sum.add_(loss.detach())
             if cfg.batch_decisions and train_decisions:
                 for chunk, inputs in _decision_microbatches(agent, local_rows, cfg, option_rng=option_rng):
+                    if profile is not None:
+                        profile.observe(inputs)
                     with _activation_offload_context(inputs, cfg):
                         loss = _decision_batch_loss(agent, chunk, inputs, cfg)
                         decision_forwards += 1
-                    loss_value = float(loss.detach())
-                    if not math.isfinite(loss_value):
-                        raise RuntimeError('nonfinite decision micro-batch loss')
                     (loss * len(chunk) / window_size).backward()
-                    loss_sum += loss_value * len(chunk)
-            ctx.sum_gradients(params)
+                    if profile is not None:
+                        profile.finish_microbatch()
+                    loss_sum.add_(loss.detach(), alpha=len(chunk))
+            if profile is not None:
+                profile.start_reduction()
+            # Check the accumulated loss across ranks together with gradient presence.
+            # 将累积损失的有效性与梯度参与掩码一并跨卡检查。
+            ctx.sum_gradients(params, loss=loss_sum)
             grad_norm = torch.nn.utils.clip_grad_norm_(params, 1., error_if_nonfinite=True)
             factor = learning_rate_factor(steps + 1, total, cfg.warmup_ratio, cfg.min_lr_ratio)
             for group in optimizer.param_groups:
                 group['lr'] = group['base_lr'] * factor
             optimizer.step()
             steps += 1
-            reduced = ctx.sum_values([loss_sum, *positive_targets, geometry_forwards, decision_forwards], agent.device)
+            if profile is not None:
+                rank_metrics = profile.finish()
+                modalities = defaultdict(int)
+                for row in local_rows:
+                    modalities[record_modality(row)] += 1
+                rank_metrics.update(rank=ctx.rank, rows=len(local_rows), modalities=dict(modalities),
+                                    box_rows=sum('grounding' in row for row in local_rows),
+                                    box_microbatches=geometry_forwards, decision_microbatches=decision_forwards)
+                metrics_by_rank = ctx.gather(rank_metrics)
+                if ctx.main:
+                    log_training_event("RANK_UPDATE", json.dumps({"step": steps, "ranks": metrics_by_rank}))
+            update_stats[1:] = update_stats.new_tensor([*positive_targets, geometry_forwards, decision_forwards])
+            reduced = ctx.sum_values(update_stats, agent.device)
             total_loss, single_targets, set_targets, geometry_calls, decision_calls = reduced
             forward_counts['geometry'] += int(geometry_calls)
             forward_counts['decisions'] += int(decision_calls)

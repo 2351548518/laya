@@ -70,6 +70,10 @@ class TrainingConfig:
     checkpoint_every: int = 0
     fused_adamw: bool = False
     box_small_scale: float = 1.
+    stratify_box_batches: bool = False
+    rank_assignment: str = "fixed"
+    rank_metrics_every: int = 0
+    distributed_grounding_eval: bool = False
 
     def validate(self):
         """Reject malformed recipe values before loading data or initializing a model."""
@@ -77,6 +81,8 @@ class TrainingConfig:
             raise ValueError("mode must be head, lora or full")
         if self.lora_targets not in ('qv', 'attention', 'all-linear'):
             raise ValueError('lora_targets must be qv, attention or all-linear')
+        if self.rank_assignment not in ("fixed", "rotating"):
+            raise ValueError("rank_assignment must be fixed or rotating")
         if self.selection_metric not in ('joint', 'decision_macro', 'harmonic'):
             raise ValueError('invalid selection_metric')
         if type(self.box_small_scale) not in (int, float) or not 1 <= self.box_small_scale <= 2:
@@ -91,7 +97,7 @@ class TrainingConfig:
             value = getattr(self, key)
             if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
                 raise ValueError(key + " must be a positive integer or None")
-        for key in ("eval_every", "checkpoint_every", "video_cache_size"):
+        for key in ("eval_every", "checkpoint_every", "rank_metrics_every", "video_cache_size"):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(key + " must be a nonnegative integer")
@@ -116,8 +122,9 @@ class TrainingConfig:
             raise ValueError("replay_fraction must lie in [0,1)")
 
         for key in ("shuffle_options", "balance_ranks", "prefetch_video", "distributed_decision_eval", "fused_adamw",
+                    "distributed_grounding_eval",
                     "include_initial_selection", "quality_matched_only", "retention_tagged_only", "batch_decisions",
-                    "length_bucketing", "train_readout_in_warmup"):
+                    "length_bucketing", "train_readout_in_warmup", "stratify_box_batches"):
             if not isinstance(getattr(self, key), bool):
                 raise ValueError(key + " must be boolean")
         if self.video_cache_dir is not None and (not isinstance(self.video_cache_dir, str) or not self.video_cache_dir):

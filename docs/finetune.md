@@ -132,18 +132,28 @@ uses the model's observed IoU against the target.
 | Setting | Effect |
 | --- | --- |
 | `global_batch_size` | Records per optimizer step across all ranks. The starter value is 64. |
+| `stratify_box_batches` | Spread Box examples, including small positive boxes, across updates in proportion to their counts in the training split. |
 | `micro_batch`, `max_micro_tokens` | Limit sample count and padded tokens when grouping compatible examples. Starter values are 4 and 16,384. |
 | `max_len` | Context limit for one processed request, including media tokens. The starter value is 16,384. |
 | `length_bucketing`, `balance_ranks` | Group similar lengths and spread admitted work across ranks. |
-| `video_cache_dir`, `video_cache_size`, `prefetch_video` | Control disk cache, in-memory clips per rank and CPU decode overlap. |
+| `rank_assignment` | With `balance_ranks` and token estimates for the window, `rotating` cycles its shards across ranks. The default is `fixed`. |
+| `rank_metrics_every` | Set the per-rank profiling interval in optimizer updates. The default is 0 (disabled). |
+| `video_cache_dir`, `video_cache_size`, `prefetch_video` | Control disk caching, in-memory clips per rank and background decoding in batched decision training. |
 | `activation_offload_min_tokens` | Offload saved activations to CPU for sufficiently large training microbatches. |
-| `fused_adamw`, `--qwen-training-delta` | Reduce temporary optimizer or Qwen gradient allocations when supported. |
+| `fused_adamw`, `--qwen-training-delta` | Select fused AdamW or the local Qwen gated-delta scan, respectively. |
 | `shuffle_options` | Permute order-safe choices and realign targets to the original keys. |
-| `distributed_decision_eval` | Shard decision evaluation across the training ranks and restore the original order before reporting. |
+| `distributed_decision_eval` | Shard decision evaluation with `decision_eval_micro_batch=1` and restore the original order for reporting. |
+| `distributed_grounding_eval` | Sample the same Box development rows, then shard them across ranks and combine counts and IoU sums. |
 
-Large training JSONL files use a byte-offset index so each rank can fetch the rows it needs.
-Rank zero validates and indexes the file once in a distributed run. Keep that file fixed
-through training and resume.
+For large training JSONL files, rank zero validates the file and builds a byte-offset
+index. Each rank reads one global batch at a time and then selects its own rows.
+Keep the indexed file fixed through training and resume.
+
+Set `stratify_box_batches` to `true` for mixed decision and Box training when random
+sampling leaves some updates with few Box examples. The sampler shuffles within each
+group and uses every record once per full epoch, with quotas rounded per batch. Small boxes
+cover less than 2% of the image area. Set `replay_fraction` to 0 when using this sampling
+mode with a replay set.
 
 The padded workload is the longest processed input length multiplied by the number of records
 in the microbatch. For example, with `max_micro_tokens` set to 8,192, two compatible
@@ -151,6 +161,10 @@ in the microbatch. For example, with `max_micro_tokens` set to 8,192, two compat
 a valid 12,000-token record runs on its own.
 Each microbatch's loss is weighted by its share of the global batch before gradients are summed
 across ranks. A short final batch uses its actual record count as the denominator.
+
+Distributed Box evaluation retains the same sampled rows but can change which rows
+share a microbatch. Floating-point results near an IoU threshold may change slightly.
+Use the same settings when comparing checkpoints.
 
 ## Learning rates
 
@@ -195,12 +209,21 @@ snapshot and its immediate predecessor. The latest logged step can be ahead of t
 For resume, use the stage directory or a published snapshot under `optimizer-checkpoints/`.
 
 Resume with `--resume STAGE_DIRECTORY`, keeping the same `--out`, starting model, data,
-training recipe, rank count and execution settings. The snapshot restores trainable weights,
+rank count and training settings, including `rank_assignment` and the evaluation settings.
+Older snapshots use `fixed` allocation. The snapshot restores trainable weights,
 optimizer state, data order and cursor, and per-rank random state. Training continues from the
 next optimizer update and uses the original stage's learning-rate schedule.
 To compare a resumed run with an uninterrupted run, pass `--deterministic` at the start and again
 on resume. Use the same GPU layout and software versions for both runs.
 [Resume tutorial](project-readme/multimodal.md#resume)
+
+You can change `rank_metrics_every` on resume. With CLI profiling enabled,
+`train.log` gets a `RANK_UPDATE` JSON event at the first
+update of the invocation, each configured interval and the final update. It includes
+token counts before and after padding, microbatch sizes, and timing for input preparation
+and gradient reduction plus optimizer work. Preparation includes data loading and input transfers.
+CUDA also reports current and peak allocator usage and model stream time, which includes
+kernel launch gaps. CUDA profiling synchronizes the device on sampled updates.
 
 Install `.[multimodal,swanlab]` and set `--swanlab local` for runs under `OUT/swanlog`,
 or authenticate and use `--swanlab online --swanlab-project PROJECT`. Rank zero records optimizer

@@ -1,6 +1,7 @@
 """Production parity and isolation for ordinal calibration and vision reuse."""
 import copy
 import math
+import random
 import threading
 from types import SimpleNamespace
 
@@ -9,8 +10,13 @@ import pytest
 import torch
 
 from laya_multimodal.data import microbatch_needs_flush
-from laya_multimodal.train import TrainingConfig, _activation_offload_context, _decision_microbatches, _training_rows_for_rank
+from laya_multimodal.train import (
+    TrainingConfig, _activation_offload_context, _decision_microbatches, _training_rows_for_rank, train_multimodal,
+)
 from laya_multimodal.training.qwen_gated_delta import use_qwen_training_delta
+from laya_multimodal.training.sampling import (
+    DECISION, EMPTY_BOX, POSITIVE_BOX, SMALL_BOX, box_batch_stratum, box_stratified_order,
+)
 from laya_multimodal.models.multimodal import MultimodalAgent
 from laya_multimodal.models.modality_calibration import (fit_ordinal_calibration, ordinal_probabilities,
                                         validate_ordinal_calibration)
@@ -24,6 +30,38 @@ def test_microbatch_budget_accepts_a_long_single_input_and_exact_limit():
     assert not microbatch_needs_flush(1, 4096, 2, 8192)
     assert microbatch_needs_flush(1, 4097, 2, 8192)
     assert microbatch_needs_flush(2, 128, 2, None)
+
+
+def test_stratified_box_batches_preserve_rows_and_nested_proportions():
+    decision = box_batch_stratum({})
+    empty = box_batch_stratum({"grounding": {"task": "single", "boxes": []}})
+    positive = box_batch_stratum({"grounding": {"task": "single", "boxes": [[0, 0, .4, .4]]}})
+    small = box_batch_stratum({"grounding": {"task": "single", "boxes": [[0, 0, .1, .1]]}})
+    assert (decision, empty, positive, small) == (DECISION, EMPTY_BOX, POSITIVE_BOX, SMALL_BOX)
+
+    strata = bytes([decision] * 263 + [empty] * 23 + [positive] * 40 + [small] * 21)
+    for batch_size in (1, 64, 512):
+        order = box_stratified_order(strata, batch_size, random.Random(105))
+        assert sorted(order) == list(range(len(strata)))
+        assert order == box_stratified_order(strata, batch_size, random.Random(105))
+        assert order != box_stratified_order(strata, batch_size, random.Random(106))
+        for start in range(0, len(order), batch_size):
+            batch = [strata[index] for index in order[start:start + batch_size]]
+            boxes = len(batch) - batch.count(DECISION)
+            positives = boxes - batch.count(EMPTY_BOX)
+            assert abs(boxes - len(batch) * 84 / 347) < 1
+            assert abs(positives - boxes * 61 / 84) < 1
+            assert abs(batch.count(SMALL_BOX) - positives * 21 / 61) < 1
+
+    for stratum in (DECISION, EMPTY_BOX, POSITIVE_BOX, SMALL_BOX):
+        order = box_stratified_order(bytes([stratum] * 7), 2, random.Random(105))
+        assert sorted(order) == list(range(7))
+
+
+def test_stratified_box_batches_reject_replay_that_would_replace_rows(tmp_path):
+    with pytest.raises(ValueError, match="stratify_box_batches cannot replace training rows"):
+        train_multimodal(tmp_path / "train", tmp_path / "dev", tmp_path / "run",
+                         config=TrainingConfig(stratify_box_batches=True), replay_data=tmp_path / "replay")
 
 
 def channel(kind="mix", k=4):
@@ -177,6 +215,20 @@ def test_rank_balancing_keeps_optimizer_windows_and_handles_missing_admission():
     assert _training_rows_for_rank(rows, 0, 1, config) == rows
     rows[-1].pop("training_admission")
     assert [_training_rows_for_rank(rows, rank, 4, config) for rank in range(4)] == [rows[rank::4] for rank in range(4)]
+
+
+@pytest.mark.parametrize("lengths", [(12_000, 5000, 2200, 550, 500, 490, 370), (12_000,)])
+def test_rank_rotation_moves_the_heaviest_shard_without_repacking(lengths):
+    rows = [{"id": index, "state": "text", "training_admission": {"tokens": length}}
+            for index, length in enumerate(lengths)]
+    fixed = TrainingConfig(balance_ranks=True, batch_decisions=True, rank_assignment="fixed")
+    rotating = TrainingConfig(balance_ranks=True, batch_decisions=True, rank_assignment="rotating")
+    shards = [_training_rows_for_rank(rows, rank, 4, fixed, step=7) for rank in range(4)]
+    assert rows[0] in shards[0]
+    for step in range(8):
+        assigned = [_training_rows_for_rank(rows, rank, 4, rotating, step=step) for rank in range(4)]
+        assert assigned == [shards[(rank - step) % 4] for rank in range(4)]
+        assert sorted(row["id"] for shard in assigned for row in shard) == list(range(len(rows)))
 
 
 def test_video_prefetch_reuses_the_same_media_and_preserves_targets():

@@ -1,5 +1,6 @@
 """Real two-process gradient synchronization, uneven tails and optimizer/data-cursor resume."""
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
+from dataclasses import replace
 from datetime import datetime
 from io import StringIO
 import json
@@ -66,10 +67,29 @@ def _distributed_worker(rank, world, directory):
         # One conditional parameter per rank and a globally unused parameter.
         parameters = [torch.nn.Parameter(torch.zeros(2)) for _ in range(3)]
         parameters[rank].grad = torch.full((2,), float(rank + 1))
-        context.sum_gradients(iter(parameters))
+        context.sum_gradients(iter(parameters), loss=torch.tensor(float(rank)))
         torch.testing.assert_close(parameters[0].grad, torch.ones(2))
         torch.testing.assert_close(parameters[1].grad, torch.full((2,), 2.))
         assert parameters[2].grad is None
+        values = torch.tensor([rank + .5, 2.], dtype=torch.float64)
+        assert context.sum_values(values) == [2., 4.]
+        assert values.tolist() == [rank + .5, 2.]
+        assert context.sum_values([rank, 1.]) == [1., 2.]
+
+        # A bad loss on just one rank stops both ranks even with finite gradients.
+        parameter = torch.nn.Parameter(torch.ones(2))
+        parameter.grad = torch.full((2,), float(rank + 1))
+        optimizer = torch.optim.AdamW([parameter])
+        for invalid in (float("nan"), float("inf"), -float("inf")):
+            with patch.object(dist, "all_reduce", wraps=dist.all_reduce) as reduce:
+                with pytest.raises(RuntimeError, match="nonfinite training loss"):
+                    context.sum_gradients([parameter], loss=torch.tensor(invalid if rank == 1 else 1.))
+                    optimizer.step()
+                reduce.assert_called_once()
+            torch.testing.assert_close(parameter, torch.ones(2))
+            torch.testing.assert_close(parameter.grad, torch.full((2,), float(rank + 1)))
+            assert not optimizer.state
+
         # A noncontiguous BF16 matrix larger than one FP32 reduction bucket.
         large = torch.nn.Parameter(torch.zeros((4097, 2048), dtype=torch.bfloat16).T)
         large.grad = torch.full_like(large, float(rank + 1))
@@ -102,6 +122,14 @@ def test_two_process_training_matches_single_process_with_uneven_tail(tmp_path):
         torch.testing.assert_close(actual, expected, atol=3e-7, rtol=3e-6)
 
 
+def test_single_rank_checks_explicit_loss_without_any_gradients():
+    context = DistributedContext()
+    context.sum_gradients([], loss=torch.tensor(0.))
+    context.sum_gradients([])
+    with pytest.raises(RuntimeError, match="nonfinite training loss"):
+        context.sum_gradients([], loss=torch.tensor(float("nan")))
+
+
 def _joint_development_worker(rank, world, directory):
     torch.set_num_threads(1)
     path = Path(directory)
@@ -131,6 +159,50 @@ def _joint_development_worker(rank, world, directory):
             assert actual == original and actual["decisions"]["overall"]["n"] == len(decision_rows)
         else:
             assert actual is None
+
+        box_rows = [{"state": f"geometry {index}", "questions": {"target": {
+            "type": "box", "instructions": "a target"}}, "grounding": {"task": "single",
+            "boxes": [[0, 0, .5, .5]] if index in (1, 4) else []}} for index in range(5)]
+        seen = []
+
+        def grounding_outputs(inputs, multiple):
+            assert not multiple
+            indexes = (inputs["input_ids"][:, -1] - 2).tolist()
+            seen.extend(indexes)
+            boxes = [[0, 0, .5, .5] if index == 4 else [0, 0, .25, .25] for index in indexes]
+            return {"boxes": torch.tensor(boxes)[:, None]}
+
+        agent._grounding_outputs = grounding_outputs
+        for decisions, micro_batch in (([], 1), (decision_rows, 1), (decision_rows, 2)):
+            seen.clear()
+            sharded = replace(cfg, distributed_grounding_eval=True, eval_limit=4,
+                              grounding_eval_micro_batch=2, decision_eval_micro_batch=micro_batch)
+            actual = _evaluate_development(agent, box_rows, decisions, sharded, ctx)
+            # The global sample is [3, 4, 0, 1]. Rank zero has no positive targets.
+            assert seen == [[3, 0], [4, 1]][rank]
+            if ctx.main:
+                original = _evaluate_development(agent, box_rows, decisions, sharded, DistributedContext())
+                assert actual == original
+                assert actual["evaluated"] == 4 and actual["single_n"] == 2
+                assert actual["miou"] == .625 and actual["acc_iou50"] == .5
+                assert ("decisions" in actual) == bool(decisions)
+            else:
+                assert actual is None
+
+        seen.clear()
+        legacy = replace(cfg, eval_limit=4)
+        result = _evaluate_development(agent, box_rows, [], legacy, ctx)
+        assert seen == ([3, 4, 0, 1] if ctx.main else [])
+        assert (result is not None) == ctx.main
+
+        seen.clear()
+        single_row = replace(sharded, eval_limit=1)
+        result = _evaluate_development(agent, box_rows, [], single_row, ctx)
+        assert len(seen) == int(ctx.main)
+        if ctx.main:
+            assert result["evaluated"] == 1
+        else:
+            assert result is None
     finally:
         dist.destroy_process_group()
 
@@ -140,7 +212,7 @@ def test_joint_development_and_startup_share_work_without_changing_results(tmp_p
     mp.spawn(_joint_development_worker, args=(2, str(tmp_path)), nprocs=2, join=True)
 
 
-def _joint_restart_worker(rank, world, directory):
+def _joint_restart_worker(rank, world, directory, stratified):
     from laya_multimodal.training.checkpoint import resolve_checkpoint, save_checkpoint
 
     torch.set_num_threads(1)
@@ -165,14 +237,23 @@ def _joint_restart_worker(rank, world, directory):
             self.events.append(("final" if final else "dev", step))
             assert report["grounding_retention_passed"] and isinstance(selected, bool)
 
-    def train(output, resume_from=None, reporter=None):
+    def train(output, resume_from=None, reporter=None, rank_assignment=None):
         agent = _joint_agent()
+        if stratified:
+            agent._backbone_hidden_state = lambda base, inputs: base.embeddings(inputs["input_ids"])
+        if rank_assignment is None:
+            rank_assignment = "rotating" if stratified else "fixed"
         cfg = TrainingConfig(epochs=2, global_batch_size=2, micro_batch=1, eval_every=2,
             learning_rate=.01, head_learning_rate=.01, train_readout_in_warmup=True,
-            batch_decisions=True, shuffle_options=True, checkpoint_every=1, replay_fraction=.5)
-        train_multimodal(path / "train.jsonl", path / "dev.jsonl", output, agent=agent, config=cfg,
-                           replay_data=path / "replay.jsonl", resume_from=resume_from, reporter=reporter)
-        return agent.model.lm_head.weight.detach().clone()
+            batch_decisions=True, shuffle_options=True, checkpoint_every=1, replay_fraction=.5,
+            stratify_box_batches=stratified, balance_ranks=stratified,
+            rank_metrics_every=3 if stratified and resume_from is not None else 0, rank_assignment=rank_assignment)
+        replay = None if stratified else path / "replay.jsonl"
+        with (patch("laya_multimodal.train.load_training_split", side_effect=load_indexed_training_rows)
+              if stratified else nullcontext()):
+            train_multimodal(path / "train.jsonl", path / "dev.jsonl", output, agent=agent, config=cfg,
+                             replay_data=replay, resume_from=resume_from, reporter=reporter)
+        return {name: value.detach().clone() for name, value in agent.model.named_parameters() if value.requires_grad}
 
     def interrupted(*args):
         save_checkpoint(*args)
@@ -185,7 +266,11 @@ def _joint_restart_worker(rank, world, directory):
             with pytest.raises(RuntimeError, match="simulated interruption"):
                 train(path / "interrupted")
         saved = resolve_checkpoint(path / "interrupted")
-        assert json.loads((saved / "progress.json").read_text())["steps"] == 2
+        progress = json.loads((saved / "progress.json").read_text())
+        assert progress["steps"] == 2
+        assert progress["identity"]["config"].get("stratify_box_batches") is (True if stratified else None)
+        assert progress["identity"]["config"].get("rank_assignment") == ("rotating" if stratified else None)
+        assert "rank_metrics_every" not in progress["identity"]["config"]
         assert (saved / ("option_rng_rank%d.pt" % rank)).is_file()
         reporter = Recorder()
         log = StringIO()
@@ -193,7 +278,13 @@ def _joint_restart_worker(rank, world, directory):
             actual = train(path / "continued", resume_from=path / "interrupted", reporter=reporter)
         torch.testing.assert_close(actual, expected, atol=0, rtol=0)
         if ctx.main:
-            events = [line.split(" ", 2) for line in log.getvalue().splitlines()]
+            entries = [line.split(" ", 2) for line in log.getvalue().splitlines()]
+            events = [entry for entry in entries if entry[1] != "RANK_UPDATE"]
+            profiles = [json.loads(payload) for _, kind, payload in entries if kind == "RANK_UPDATE"]
+            assert [profile["step"] for profile in profiles] == ([3, 6] if stratified else [])
+            for profile in profiles:
+                assert [rank["rank"] for rank in profile["ranks"]] == [0, 1]
+                assert all(rank["input_tokens"] <= rank["padded_tokens"] for rank in profile["ranks"])
             assert [kind for _, kind, _ in events] == [
                 "RESUME", "TRAIN", "DEV", "TRAIN", "DEV_START", "DEV", "TRAIN_END",
             ]
@@ -205,19 +296,47 @@ def _joint_restart_worker(rank, world, directory):
             resumed = json.loads((path / "continued/training_report.json").read_text())
             assert resumed["steps"] == reference["steps"] == 6
             assert resumed["resume"]["starting_step"] == 2
+            assert resumed["forward_passes"]["geometry"] == (6 if stratified else 0)
             assert resumed["selection_history"] == reference["selection_history"]
             assert [json.loads(payload) for _, kind, payload in events if kind == "DEV"] == resumed["selection_history"][-2:]
             assert len(list((path / "continued/optimizer-checkpoints").glob("step-*"))) == 2
         else:
             assert not reporter.events and not log.getvalue()
+        if stratified:
+            old = path / "fixed-interrupted"
+            with patch("laya_multimodal.train.save_checkpoint", side_effect=interrupted):
+                with pytest.raises(RuntimeError, match="simulated interruption"):
+                    train(old, rank_assignment="fixed")
+            progress = json.loads((resolve_checkpoint(old) / "progress.json").read_text())
+            assert "rank_assignment" not in progress["identity"]["config"]
+            dest = path / "fixed-resumed"
+            train(dest, resume_from=old, rank_assignment="fixed")
+            if ctx.main:
+                report = json.loads((dest / "training_report.json").read_text())
+                assert report["config"]["rank_assignment"] == "fixed"
+                assert report["resume"]["starting_step"] == 2 and report["steps"] == 6
+            with pytest.raises(ValueError, match="resume checkpoint does not match"):
+                train(path / "incompatible", resume_from=old, rank_assignment="rotating")
     finally:
         dist.destroy_process_group()
 
 
-def test_joint_training_restores_optimizer_and_order_across_ranks(tmp_path):
+@pytest.mark.parametrize("stratified", [False, True])
+def test_joint_training_restores_optimizer_and_order_across_ranks(tmp_path, stratified):
     for name in ("train", "dev", "replay"):
         _dataset(tmp_path / (name + ".jsonl"))
-    mp.spawn(_joint_restart_worker, args=(2, str(tmp_path)), nprocs=2, join=True)
+    if stratified:
+        from PIL import Image
+
+        Image.new("RGB", (8, 8), "white").save(tmp_path / "sample.png")
+        train_path = tmp_path / "train.jsonl"
+        rows = [json.loads(line) for line in train_path.read_text().splitlines()]
+        for length, (row, boxes) in enumerate(zip(rows, ([], [[0, 0, .1, .1]], [[0, 0, .4, .4]])), 8):
+            row.pop("expected")
+            row.update(state={"image": "sample.png"}, questions={"target": {"type": "box", "instructions": "a target"}},
+                       grounding={"task": "single", "boxes": boxes}, training_admission={"tokens": length})
+        train_path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    mp.spawn(_joint_restart_worker, args=(2, str(tmp_path), stratified), nprocs=2, join=True)
 
 
 def test_optimizer_restore_rejects_missing_rank_rng_before_mutating_optimizer(tmp_path):

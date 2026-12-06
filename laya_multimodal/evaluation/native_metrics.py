@@ -32,9 +32,11 @@ def summarize_grounding(totals):
             "presence_accuracy": totals["presence_correct"] / max(1, totals["presence_n"])}
 
 
-def merge_grounding(parts):
+def merge_grounding(parts, *, slices=True):
     """Merge exact counts and count-weighted slices across disjoint ranks."""
     result = summarize_grounding({key: sum(part[key] for part in parts) for key in GROUNDING_TOTALS})
+    if not slices:
+        return result
     for dimension in ("by_area", "by_source"):
         groups = {}
         for part in parts:
