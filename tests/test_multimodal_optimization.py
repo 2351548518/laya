@@ -11,7 +11,8 @@ import torch
 
 from laya_multimodal.data import microbatch_needs_flush
 from laya_multimodal.train import (
-    TrainingConfig, _activation_offload_context, _decision_microbatches, _training_rows_for_rank, train_multimodal,
+    TrainingConfig, _activation_offload_context, _decision_microbatches, _training_rows_for_rank,
+    _training_windows, train_multimodal,
 )
 from laya_multimodal.training.qwen_gated_delta import use_qwen_training_delta
 from laya_multimodal.training.sampling import (
@@ -231,7 +232,8 @@ def test_rank_rotation_moves_the_heaviest_shard_without_repacking(lengths):
         assert sorted(row["id"] for shard in assigned for row in shard) == list(range(len(rows)))
 
 
-def test_video_prefetch_reuses_the_same_media_and_preserves_targets():
+@pytest.mark.parametrize("mode", ["head", "lora"])
+def test_video_prefetch_reuses_the_same_media_and_preserves_targets(mode):
     seen = []
     owner = threading.get_ident()
 
@@ -249,13 +251,45 @@ def test_video_prefetch_reuses_the_same_media_and_preserves_targets():
               "expected": {"q": True}}
     output = []
     for prefetch in (False, True):
-        config = TrainingConfig(prefetch_video=prefetch, micro_batch=1)
-        output.append(list(_decision_microbatches(agent, [record, record], config)))
+        config = TrainingConfig(mode=mode, prefetch_video=prefetch, batch_decisions=True, micro_batch=1)
+        ctx = SimpleNamespace(rank=0, world_size=1)
+        windows = _training_windows(agent, [record, record], [0, 1], 0, 0, 1, config, ctx, random.Random(5), [], True)
+        for _, load_window in windows:
+            _, rows, videos = load_window()
+            output.append(list(_decision_microbatches(agent, rows, config, videos=videos)))
     assert seen[:2] == [("clip.mp4", owner)] * 2
     assert len(seen) == 3 and seen[2][0] == "clip.mp4" and seen[2][1] != owner
     for (serial, left), (parallel, right) in zip(*output, strict=True):
         assert serial == parallel
         torch.testing.assert_close(left["input_ids"], right["input_ids"], rtol=0, atol=0)
+
+
+def test_window_lookahead_prepares_one_video_window_and_stops_before_evaluation():
+    decoded = {}
+    ready = {name: threading.Event() for name in ("first", "second", "third", "unused")}
+
+    def decode(request):
+        name = request["video"]
+        decoded[name] = decoded.get(name, 0) + 1
+        ready[name].set()
+        return name
+
+    rows = [{"state": {"video": name}} for name in ready]
+    agent = SimpleNamespace(_input=dict, _media=decode)
+    config = TrainingConfig(global_batch_size=1, prefetch_video=True, batch_decisions=True, eval_every=2)
+    ctx = SimpleNamespace(rank=0, world_size=1)
+    batches = _training_windows(agent, rows, list(range(len(rows))), 0, 0, 3, config, ctx, random.Random(5), [], True)
+    for index, load_window in batches:
+        size, local, videos = load_window()
+        assert size == 1 and local[0] is rows[index]
+        name = local[0]["state"]["video"]
+        assert videos[id(local[0])].result(timeout=5) == name
+        if index == 0:
+            assert ready["second"].wait(timeout=5)
+            assert not ready["third"].is_set()
+        elif index == 1:
+            assert not ready["third"].is_set()
+    assert decoded == {"first": 1, "second": 1, "third": 1}
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])

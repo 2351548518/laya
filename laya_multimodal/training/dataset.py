@@ -8,9 +8,13 @@ import os
 from pathlib import Path
 import threading
 
-from ..data import decision_target, normalize_record, read_records
+from ..data import decision_target, normalize_record, read_records, record_modality
 from ..models.grounding import validate_boxes
 from ..models.multimodal import MultimodalAgent
+
+
+_SCHEDULING_MODALITIES = ("text", "image", "audio", "video")
+_SCHEDULING_BOX_TASKS = (None, "single", "multiple")
 
 
 def validate_training_row(row):
@@ -52,11 +56,16 @@ class IndexedTrainingRows:
     def __init__(self, path, validate_split, *, index=None):
         self.path = Path(path).resolve()
         self.offsets = array('Q')
+        self._tokens = array('I')
+        self._row_kinds = bytearray()
+        self._large_token_counts = {}
         if index is None:
             file_signature, self.sha256 = self._build_index(validate_split)
         else:
-            file_signature, self.sha256, offsets = index
+            file_signature, self.sha256, offsets, tokens, row_kinds, self._large_token_counts = index
             self.offsets.frombytes(offsets)
+            self._tokens.frombytes(tokens)
+            self._row_kinds.extend(row_kinds)
         self.stream = self.path.open('rb')
         self._read_lock = threading.Lock()
         self.file_signature = file_signature
@@ -71,6 +80,7 @@ class IndexedTrainingRows:
     def _build_index(self, validate_split):
         offset = 0
         digest = hashlib.sha256()
+        token_limit = (1 << (8 * self._tokens.itemsize)) - 1
         with self.path.open('rb') as stream:
             file_signature = self._file_signature(os.fstat(stream.fileno()))
             for line_number, line in enumerate(stream, 1):
@@ -81,6 +91,19 @@ class IndexedTrainingRows:
                     try:
                         row = normalize_record(json.loads(line), self.path.parent, verify_media=False)
                         validate_training_row(row)
+                        admission = row.get("training_admission")
+                        tokens = admission.get("tokens") if isinstance(admission, dict) else None
+                        # Zero keeps the scheduler's existing fallback for unmeasured rows.
+                        # 用零标记没有可靠长度的记录，沿用调度器原有的回退策略。
+                        if type(tokens) is not int or tokens < 1:
+                            tokens = 0
+                        elif tokens > token_limit:
+                            self._large_token_counts[len(self.offsets)] = tokens
+                            tokens = 0
+                        self._tokens.append(tokens)
+                        modality = _SCHEDULING_MODALITIES.index(record_modality(row))
+                        task = _SCHEDULING_BOX_TASKS.index(row.get("grounding", {}).get("task"))
+                        self._row_kinds.append(modality * len(_SCHEDULING_BOX_TASKS) + task)
                         validate_split(row)
                     except (ValueError, KeyError, TypeError) as error:
                         raise ValueError("%s:%d: %s" % (self.path, line_number, error)) from error
@@ -94,7 +117,25 @@ class IndexedTrainingRows:
         return file_signature, digest.hexdigest()
 
     def share_index(self):
-        return self.file_signature, self.sha256, self.offsets.tobytes()
+        return (self.file_signature, self.sha256, self.offsets.tobytes(), self._tokens.tobytes(),
+                bytes(self._row_kinds), self._large_token_counts)
+
+    def scheduling_rows(self, indices):
+        """Read scheduling fields without loading or normalizing the JSONL window."""
+        rows = []
+        for index in indices:
+            if index < 0:
+                index += len(self)
+            if not 0 <= index < len(self):
+                raise IndexError(index)
+            modality, task = divmod(self._row_kinds[index], len(_SCHEDULING_BOX_TASKS))
+            tokens = self._large_token_counts.get(index, self._tokens[index])
+            state = {_SCHEDULING_MODALITIES[modality]: True} if modality else {}
+            row = {"row_index": index, "state": state, "training_admission": {"tokens": tokens}}
+            if task:
+                row["grounding"] = {"task": _SCHEDULING_BOX_TASKS[task]}
+            rows.append(row)
+        return rows
 
     def check_unchanged(self):
         # The pathname and the open descriptor must still refer to the indexed revision.

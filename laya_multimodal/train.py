@@ -250,7 +250,70 @@ def _training_question(qdef, option_rng):
     return {**qdef, "option_order": order}
 
 
-def _decision_microbatches(agent, rows, config, *, option_rng=None):
+def _decision_input_order(rows, config):
+    if getattr(config, 'length_bucketing', False):
+        return sorted(rows, key=lambda row: row.get('training_admission', {}).get('tokens', 0))
+    return rows
+
+
+def _prefetch_decision_videos(agent, rows, loader):
+    videos = {}
+    for row in rows:
+        state = row["state"]
+        if (id(row) not in videos and 'grounding' not in row and not row.get('_image_assets')
+                and isinstance(state, dict) and state.get('video') is not None):
+            videos[id(row)] = loader.submit(agent._media, agent._input(state))
+    return videos
+
+
+def _rank_training_window(rows, indices, config, ctx, step, rng, replay):
+    replay_count = int(len(indices) * config.replay_fraction) if replay else 0
+    if isinstance(rows, IndexedTrainingRows) and not replay_count:
+        if not config.balance_ranks or ctx.world_size == 1:
+            return [rows[index] for index in indices[ctx.rank::ctx.world_size]]
+        schedule = _training_rows_for_rank(rows.scheduling_rows(indices), ctx.rank, ctx.world_size, config, step=step)
+        return [rows[item["row_index"]] for item in schedule]
+    window = [rows[index] for index in indices]
+    if replay_count:
+        window[-replay_count:] = rng.choices(replay, k=replay_count)
+    return _training_rows_for_rank(window, ctx.rank, ctx.world_size, config, step=step)
+
+
+def _training_windows(agent, rows, order, offset_start, steps, total, config, ctx, rng, replay, train_decisions):
+    """Prepare at most one future window per rank while preserving the optimizer order."""
+    size = config.global_batch_size
+    end = min(len(order), offset_start + (total - steps) * size)
+    # Head warmup benefits from overlapping media decode with the frozen backbone.
+    # 头部预热可将媒体解码与冻结主干的计算重叠。
+    prefetch = config.mode == "head" and config.prefetch_video and config.batch_decisions and train_decisions
+    with ThreadPoolExecutor(max_workers=1) if prefetch else nullcontext() as loader:
+        def prepare(offset, step):
+            indices = order[offset:offset + size]
+            local_rows = _rank_training_window(rows, indices, config, ctx, step, rng, replay)
+            videos = None
+            if loader is not None:
+                videos = _prefetch_decision_videos(agent, _decision_input_order(local_rows, config), loader)
+            return len(indices), local_rows, videos
+
+        pending = None
+        for offset in range(offset_start, end, size):
+            # Let the caller start rank timing before waiting for this window.
+            # 由调用方先开始逐 rank 计时，再等待当前批次。
+            def load_window(offset=offset, steps=steps):
+                nonlocal pending
+                window = pending.result() if pending is not None else prepare(offset, steps)
+                pending = None
+                # Replay draws belong to the current checkpoint cursor. Pause lookahead for evaluation.
+                # 回放采样的随机状态必须与当前检查点游标一致。评测前暂停预取。
+                evaluating = config.eval_every and (steps + 1) % config.eval_every == 0
+                if loader is not None and not replay and not evaluating and offset + size < end:
+                    pending = loader.submit(prepare, offset + size, steps + 1)
+                return window
+            yield offset, load_window
+            steps += 1
+
+
+def _decision_microbatches(agent, rows, config, *, option_rng=None, videos=None):
     """Pack native decision inputs by media fields and the actual padded token budget."""
     buckets = {}
 
@@ -259,16 +322,10 @@ def _decision_microbatches(agent, rows, config, *, option_rng=None):
             [item[1] for item in items], getattr(agent.tok, 'pad_token_id', 0) or 0)
         return [item[0] for item in items], inputs
 
-    if getattr(config, 'length_bucketing', False):
-        rows = sorted(rows, key=lambda row: row.get('training_admission', {}).get('tokens', 0))
-    with ThreadPoolExecutor(max_workers=1) if config.prefetch_video else nullcontext() as loader:
-        videos = {}
-        if loader is not None:
-            for row in rows:
-                state = row["state"]
-                if (id(row) not in videos and 'grounding' not in row and not row.get('_image_assets')
-                        and isinstance(state, dict) and state.get('video') is not None):
-                    videos[id(row)] = loader.submit(agent._media, agent._input(state))
+    rows = _decision_input_order(rows, config)
+    with ThreadPoolExecutor(max_workers=1) if videos is None and config.prefetch_video else nullcontext() as loader:
+        if videos is None:
+            videos = _prefetch_decision_videos(agent, rows, loader) if loader is not None else {}
         for row in rows:
             if 'grounding' in row:
                 continue
@@ -655,18 +712,14 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
             else:
                 order = box_stratified_order(box_strata, cfg.global_batch_size, rng)
         offset_start = first_offset if epoch == first_epoch else 0
-        for offset in range(offset_start, len(order), cfg.global_batch_size):
+        for offset, load_window in _training_windows(
+                agent, rows, order, offset_start, steps, total, cfg, ctx, rng, replay, train_decisions):
             step = steps + 1
             sample_rank = cfg.rank_metrics_every and (
                 step == starting_step + 1 or step % cfg.rank_metrics_every == 0 or step == total)
             profile = (RankUpdateProfile(agent.device, offload_min_tokens=cfg.activation_offload_min_tokens)
                        if sample_rank else None)
-            window = [rows[i] for i in order[offset:offset + cfg.global_batch_size]]
-            window_size = len(window)
-            if replay:
-                replay_count = int(window_size * cfg.replay_fraction)
-                if replay_count:
-                    window[-replay_count:] = rng.choices(replay, k=replay_count)
+            window_size, local_rows, videos = load_window()
             optimizer.zero_grad(set_to_none=True)
             loss_sum.zero_()
             positive_targets = [0, 0]  # Single-box and set targets, in that order.
@@ -677,7 +730,6 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
                     'checkpointed_training_modules': sum(bool(getattr(module, 'gradient_checkpointing', False)
                         or getattr(module, 'activation_checkpointing', False)) and module.training
                         for module in agent.model.modules())}
-            local_rows = _training_rows_for_rank(window, ctx.rank, ctx.world_size, cfg, step=steps)
             # Weight each microbatch by its share of the global window before summing rank gradients.
             # 每个微批按其占全局批次的样本比例加权，随后跨 rank 求和。
             augmentation_step = steps if steps >= total // 3 else None
@@ -733,7 +785,7 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
                     profile.finish_microbatch()
                 loss_sum.add_(loss.detach())
             if cfg.batch_decisions and train_decisions:
-                for chunk, inputs in _decision_microbatches(agent, local_rows, cfg, option_rng=option_rng):
+                for chunk, inputs in _decision_microbatches(agent, local_rows, cfg, option_rng=option_rng, videos=videos):
                     if profile is not None:
                         profile.observe(inputs)
                     with _activation_offload_context(inputs, cfg):
@@ -809,8 +861,6 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
                             "execution": execution, "grounding_trained": agent.grounding_trained,
                             "detection_trained": agent.detection_trained}
                 save_checkpoint(output, agent, ctx, optimizer, progress, order, rng, option_rng)
-            if steps >= total:
-                break
         if steps >= total:
             break
     if ctx.main:

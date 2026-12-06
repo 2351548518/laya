@@ -184,6 +184,47 @@ def test_indexed_training_preserves_unicode_labels_random_access_and_validation(
     with pytest.raises(ValueError, match='exactly one'): IndexedTrainingRows(path2, lambda row: None)
 
 
+def test_indexed_scheduler_matches_full_jsonl_windows(tmp_path):
+    from laya_multimodal.train import _training_rows_for_rank
+    from laya_multimodal.training.dataset import IndexedTrainingRows
+
+    question = {"q": {"type": "noul", "instructions": "Does this require review?"}}
+    boxes = {"q": {"type": "box", "instructions": "Find the target"}}
+    rows = [{"id": index, "state": state, "questions": question, "expected": {"q": True},
+             "training_admission": {"tokens": tokens}}
+            for index, (state, tokens) in enumerate([
+                ("long text", 65536), ({"video": "clip.mp4"}, 500), ({"audio": "clip.wav"}, 501),
+                ({"image": "scene.png"}, 512), ("large token receipt", 1 << 40),
+                ("missing token receipt", None), ("boolean token receipt", True),
+            ])]
+    rows.extend([
+        {"id": 7, "request": {"state": "Look at the image", "questions": boxes,
+                              "assets": {"scene": {"type": "image", "part": "scene"}}},
+         "expected": {"q": {"type": "box", "box": {"left": 0, "top": 0, "right": .2, "bottom": .2}}},
+         "media_files": {"scene": "scene.png"}, "training_admission": {"tokens": 513}},
+        {"id": 8, "state": {"image": "scene.png"}, "questions": boxes,
+         "grounding": {"task": "multiple", "boxes": []}, "training_admission": {"tokens": 514}},
+    ])
+    path = tmp_path / "train.jsonl"
+    path.write_text("# training rows\n" + "\n\n".join(json.dumps(row) for row in rows))
+    indexed = IndexedTrainingRows(path, lambda row: None)
+    with indexed.stream:
+        full = list(indexed)
+        shared = indexed.share_index()
+
+    replica = IndexedTrainingRows(path, None, index=shared)
+    replica.stream.close()
+    assert replica.scheduling_rows([-1])[0]["row_index"] == len(rows) - 1
+    for window in ([4, 0, 1, 7, 8, 2, 3], [0, 5, 1], [2, 6, 8]):
+        scheduled = replica.scheduling_rows(window)
+        for assignment in ("fixed", "rotating"):
+            config = TrainingConfig(balance_ranks=True, batch_decisions=True, rank_assignment=assignment)
+            for rank in range(3):
+                expected = _training_rows_for_rank([full[index] for index in window], rank, 3, config, step=4)
+                actual = _training_rows_for_rank(scheduled, rank, 3, config, step=4)
+                assert [row["row_index"] for row in actual] == [row["id"] for row in expected]
+
+
 @pytest.mark.parametrize('values', [{'projector_learning_rate': 0}, {'projector_learning_rate': True},
     {'warmup_ratio': -1}, {'min_lr_ratio': 1.1}, {'warmup_ratio': float('nan')},
     {'mode': ['head']}, {'learning_rate': '0.001'}, {'replay_kl_weight': True},

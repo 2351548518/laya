@@ -437,10 +437,27 @@ class MultimodalAgent(DecisionAgent):
             if use_audio:
                 raise ValueError("bounded video requires video_audio=False; provide an explicitly bounded soundtrack separately")
             key += (tuple(float(x) for x in bounds),)
-        cache = getattr(self, "_video_cache", None)
-        if cache is not None and key in cache:
-            cache.move_to_end(key)
-            return cache[key]
+        if cache_size:
+            with self._lock:
+                cache = getattr(self, "_video_cache", None)
+                if cache is not None and key in cache:
+                    cache.move_to_end(key)
+                    return cache[key]
+
+        def remember(value):
+            if cache_size:
+                # Training can prepare later clips while the current batch is using the cache.
+                # 训练预取后续视频时，当前批仍可能访问缓存。
+                with self._lock:
+                    cache = getattr(self, "_video_cache", None)
+                    if cache is None:
+                        cache = self._video_cache = OrderedDict()
+                    cache[key] = value
+                    cache.move_to_end(key)
+                    while len(cache) > cache_size:
+                        cache.popitem(last=False)
+            return value
+
         disk = getattr(self, "_video_cache_dir", None)
         cached_path = Path(disk) / (hashlib.sha256(json.dumps(key).encode()).hexdigest() + ".npz") if disk else None
         if cached_path is not None and cached_path.is_file():
@@ -450,14 +467,7 @@ class MultimodalAgent(DecisionAgent):
                 times = saved["times"].tolist()
                 images = [Image.fromarray(saved["frame_%d" % i]) for i in range(len(times))]
                 wave = saved["wave"] if saved["wave"].size else None
-                value = info, images, times, wave
-            if cache_size:
-                if cache is None:
-                    cache = self._video_cache = OrderedDict()
-                cache[key] = value
-                while len(cache) > cache_size:
-                    cache.popitem(last=False)
-            return value
+            return remember((info, images, times, wave))
         info = probe(path)
         if use_audio and info["has_audio"]:
             if self.model_type not in _AUDIO_MODELS:
@@ -502,13 +512,7 @@ class MultimodalAgent(DecisionAgent):
             finally:
                 if temporary is not None:
                     Path(temporary).unlink(missing_ok=True)
-        if cache_size:
-            if cache is None:
-                cache = self._video_cache = OrderedDict()
-            cache[key] = value
-            while len(cache) > cache_size:
-                cache.popitem(last=False)
-        return value
+        return remember(value)
 
     @staticmethod
     def _check_question(qid, qdef):

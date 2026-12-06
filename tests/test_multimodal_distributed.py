@@ -246,7 +246,7 @@ def _joint_restart_worker(rank, world, directory, stratified):
         cfg = TrainingConfig(epochs=2, global_batch_size=2, micro_batch=1, eval_every=2,
             learning_rate=.01, head_learning_rate=.01, train_readout_in_warmup=True,
             batch_decisions=True, shuffle_options=True, checkpoint_every=1, replay_fraction=.5,
-            stratify_box_batches=stratified, balance_ranks=stratified,
+            stratify_box_batches=stratified, balance_ranks=stratified, prefetch_video=stratified,
             rank_metrics_every=3 if stratified and resume_from is not None else 0, rank_assignment=rank_assignment)
         replay = None if stratified else path / "replay.jsonl"
         with (patch("laya_multimodal.train.load_training_split", side_effect=load_indexed_training_rows)

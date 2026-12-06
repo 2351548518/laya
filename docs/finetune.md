@@ -138,16 +138,20 @@ uses the model's observed IoU against the target.
 | `length_bucketing`, `balance_ranks` | Group similar lengths and spread admitted work across ranks. |
 | `rank_assignment` | With `balance_ranks` and token estimates for the window, `rotating` cycles its shards across ranks. The default is `fixed`. |
 | `rank_metrics_every` | Set the per-rank profiling interval in optimizer updates. The default is 0 (disabled). |
-| `video_cache_dir`, `video_cache_size`, `prefetch_video` | Control disk caching, in-memory clips per rank and background decoding in batched decision training. |
+| `video_cache_dir`, `video_cache_size`, `prefetch_video` | Control disk caching, in-memory clips per rank and background decoding in batched decision training. In head warmup, prefetch can prepare one upcoming optimizer batch while the current batch runs. |
 | `activation_offload_min_tokens` | Offload saved activations to CPU for sufficiently large training microbatches. |
 | `fused_adamw`, `--qwen-training-delta` | Select fused AdamW or the local Qwen gated-delta scan, respectively. |
 | `shuffle_options` | Permute order-safe choices and realign targets to the original keys. |
 | `distributed_decision_eval` | Shard decision evaluation with `decision_eval_micro_batch=1` and restore the original order for reporting. |
 | `distributed_grounding_eval` | Sample the same Box development rows, then shard them across ranks and combine counts and IoU sums. |
 
-For large training JSONL files, rank zero validates the file and builds a byte-offset
-index. Each rank reads one global batch at a time and then selects its own rows.
-Keep the indexed file fixed through training and resume.
+For large training JSONL files, rank zero validates the file and builds an index of
+byte offsets, admitted lengths, modalities and Box task types. Each rank uses the
+index to assign samples within the global batch, then parses the JSONL records it
+needs. Batches that mix in replay records are assembled before rank assignment.
+Keep the indexed file fixed through training and resume. Video prefetch uses one
+worker per rank. Head warmup skips lookahead before development evaluation and
+when replay is active. LoRA and full training prefetch within the current batch.
 
 Set `stratify_box_batches` to `true` for mixed decision and Box training when random
 sampling leaves some updates with few Box examples. The sampler shuffles within each

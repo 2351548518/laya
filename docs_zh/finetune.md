@@ -134,15 +134,18 @@ python -m json.tool "$work/native/test.jsonl"
 | `length_bucketing`、`balance_ranks` | 将长度相近的请求分组，平衡每个 rank 的已准入负载。 |
 | `rank_assignment` | 启用 `balance_ranks` 且批次有 token 数估计时，`rotating` 按步轮换分片对应的 rank。默认是 `fixed`。 |
 | `rank_metrics_every` | 设置逐 rank 性能采样的间隔步数，默认为 0（关闭）。 |
-| `video_cache_dir`、`video_cache_size`、`prefetch_video` | 控制磁盘缓存、每个 rank 的内存缓存，以及决策批训练中的后台视频解码。 |
+| `video_cache_dir`、`video_cache_size`、`prefetch_video` | 分别控制磁盘缓存、每个 rank 的内存缓存和决策批训练中的后台视频解码。头部预热可以在当前步计算期间预取下一步的批次。 |
 | `activation_offload_min_tokens` | 达到 token 门槛的微批将反向传播所需的激活保存到 CPU。 |
 | `fused_adamw`、`--qwen-training-delta` | 分别启用 fused AdamW 和本地 Qwen gated-delta scan。 |
 | `shuffle_options` | 重排允许换序的选择题，将目标对齐原候选键。 |
 | `distributed_decision_eval` | 在 `decision_eval_micro_batch=1` 时按 rank 分配决策评测，汇总指标前恢复原顺序。 |
 | `distributed_grounding_eval` | 先抽取同一组 Box 开发样本，再分给各 rank，汇总计数和 IoU 总和。 |
 
-对较大的训练 JSONL，rank 0 校验文件并建立字节偏移索引。各 rank 每次读取一个全局批次，再选择
-本 rank 的样本。训练和续训期间应保持已索引的文件不变。
+对较大的训练 JSONL，rank 0 校验文件并记录每条样本的字节偏移、准入长度、模态和 Box 任务类型。
+各 rank 根据索引完成全局批次的样本分配，再解析本 rank 所需的 JSONL 记录。混入回放样本时，
+先组齐批次，再分配到各 rank。训练和续训期间应保持已索引的文件不变。视频预取每个 rank
+使用一个工作线程。头部预热在开发集评测前和使用回放时暂停跨步预取。LoRA 和全参数训练
+在当前批次内进行预取。
 
 决策与 Box 联合训练时，如果随机打乱后有些批次的 Box 样本偏少，可以设置
 `stratify_box_batches: true`。采样器在每个分层内打乱样本，每个批次的配额会取整，完整一轮中每条样本只使用一次。
