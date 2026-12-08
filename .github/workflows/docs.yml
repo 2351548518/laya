@@ -1,6 +1,6 @@
 name: Docs
 
-# Builds the documentation and release blog and publishes them to GitHub Pages.
+# Publishes the documentation, release blog, and sample browser to GitHub Pages.
 # Enable Pages before deploying: Settings -> Pages -> Source: GitHub Actions.
 
 on:
@@ -44,6 +44,21 @@ jobs:
           python scripts/docs_site.py build 2>&1 | tee "$RUNNER_TEMP/docs-build.log"
           if grep '^griffe:' "$RUNNER_TEMP/docs-build.log"; then
             echo "::error::Fix the docstring warnings above; the API reference is built from them."
+            exit 1
+          fi
+
+      - name: Include the v11 sample browser
+        if: github.repository == '2351548518/laya' && github.ref == 'refs/heads/main'
+        run: |
+          archive="$RUNNER_TEMP/v11-human-select-pages.zip"
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$archive" \
+            https://github.com/2351548518/laya/releases/download/v11-human-select/v11-human-select-pages.zip
+          printf '%s  %s\n' d6d07ac06ead00cfabead265ed44ed5b0779123ff73ebc2f74c7e5573c453d72 "$archive" | sha256sum --check
+          unzip -q "$archive" -d site/human_select
+          test -s site/human_select/index.html
+          if [ "$(du -sb site | cut -f1)" -ge 1000000000 ]; then
+            echo "::error::The combined GitHub Pages site exceeds 1 GB."
             exit 1
           fi
 
