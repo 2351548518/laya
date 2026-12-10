@@ -177,10 +177,13 @@ def distributed_context():
     """Reuse an existing group, or initialize torchrun's local NCCL/Gloo process group."""
     local_rank = int(os.environ.get("LOCAL_RANK", "0"))
     if not dist.is_initialized() and int(os.environ.get("WORLD_SIZE", "1")) > 1:
+        timeout = timedelta(hours=6)
         if torch.cuda.is_available():
-            torch.cuda.set_device(local_rank)
-        dist.init_process_group(backend="nccl" if torch.cuda.is_available() else "gloo",
-                                timeout=timedelta(hours=6))
+            device = torch.device("cuda", local_rank)
+            torch.cuda.set_device(device)
+            dist.init_process_group(backend="nccl", timeout=timeout, device_id=device)
+        else:
+            dist.init_process_group(backend="gloo", timeout=timeout)
     if dist.is_initialized():
         return DistributedContext(dist.get_rank(), dist.get_world_size(), local_rank)
     return DistributedContext()

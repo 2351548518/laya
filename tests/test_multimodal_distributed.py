@@ -112,6 +112,31 @@ def _dataset(path):
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
 
+@pytest.mark.parametrize("cuda_available", [False, True])
+def test_distributed_startup_binds_device_for_nccl_only(monkeypatch, cuda_available):
+    monkeypatch.setenv("LOCAL_RANK", "1")
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    with (
+        patch.object(torch.cuda, "is_available", return_value=cuda_available),
+        patch.object(torch.cuda, "set_device") as set_device,
+        patch.object(dist, "init_process_group") as initialize,
+        patch.object(dist, "is_initialized", side_effect=[False, True]),
+        patch.object(dist, "get_rank", return_value=1),
+        patch.object(dist, "get_world_size", return_value=2),
+    ):
+        assert distributed_context() == DistributedContext(rank=1, world_size=2, local_rank=1)
+
+    initialize.assert_called_once()
+    kwargs = initialize.call_args.kwargs
+    if cuda_available:
+        device = torch.device("cuda", 1)
+        set_device.assert_called_once_with(device)
+        assert kwargs["backend"] == "nccl" and kwargs["device_id"] == device
+    else:
+        set_device.assert_not_called()
+        assert kwargs["backend"] == "gloo" and "device_id" not in kwargs
+
+
 def test_two_process_training_matches_single_process_with_uneven_tail(tmp_path):
     for name in ("train", "dev", "decision_dev"):
         _dataset(tmp_path / (name + ".jsonl"))
