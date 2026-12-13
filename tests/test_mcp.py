@@ -2943,7 +2943,8 @@ def test_cli_mcp_page_batch_rows():
             label = "docs-mcp/%s/%s" % (page.relative_to(root), tool)
             row = next((line for line in lines if line.startswith("| `%s` |" % tool)), "")
             match = re.search(r"`\{([^`]*)\}`", row)
-            ok(label + "_item_shape", match is not None, repr(row))
+            # Keep diagnostics printable on Windows consoles with a legacy code page.
+            ok(label + "_item_shape", match is not None, ascii(row))
             if match:
                 named = {part.strip().rstrip("?") for part in match.group(1).split(",")}
                 want = {"state", "questions"} | (set(BATCH_ITEM_OVERRIDES) - set(omit))

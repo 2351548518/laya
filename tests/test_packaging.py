@@ -61,7 +61,7 @@ class PackagingTests(unittest.TestCase):
                 self.assertIn(f"[English]({en_link})", zh.read_text(encoding="utf-8"))
 
     def test_console_commands_resolve_to_shipped_functions(self):
-        config = tomllib.loads((ROOT / "pyproject.toml").read_text())
+        config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         project = config["project"]
         self.assertEqual(project["name"], "laya-multimodal")
         source_packages = {".".join(path.parent.relative_to(ROOT).parts)
@@ -75,7 +75,8 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(project["scripts"], {cmd: f"{module}:main" for cmd, module in paths.items()})
         for command, module in paths.items():
             with self.subTest(command=command):
-                tree = ast.parse((ROOT / (module.replace(".", "/") + ".py")).read_text())
+                source = ROOT / (module.replace(".", "/") + ".py")
+                tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
                 self.assertTrue(any(isinstance(node, ast.FunctionDef) and node.name == "main" for node in tree.body))
 
     def test_local_documentation_links_resolve(self):

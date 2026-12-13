@@ -24,7 +24,7 @@ def test_runtime_and_commands_have_no_research_dependencies():
     paths = list((ROOT / 'scripts/multimodal').glob('*.py'))
     paths += list((ROOT / 'laya_multimodal').rglob('*.py'))
     for path in paths:
-        for node in ast.walk(ast.parse(path.read_text())):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
             modules = [node.module or ''] if isinstance(node, ast.ImportFrom) else [
                 name.name for name in node.names] if isinstance(node, ast.Import) else []
             assert not any(name.startswith(('research', '_local')) for name in modules), str(path)
