@@ -364,6 +364,24 @@ def test_joint_training_restores_optimizer_and_order_across_ranks(tmp_path, stra
     mp.spawn(_joint_restart_worker, args=(2, str(tmp_path), stratified), nprocs=2, join=True)
 
 
+@pytest.mark.parametrize("order", [[0, 0, 2], [-1, 0, 1], [1, 2, 3], [[0, 1, 2]], [0., 1., 2.]])
+def test_resume_validates_selection_and_row_order_before_restoring(tmp_path, order):
+    from laya_multimodal.training.checkpoint import load_checkpoint
+
+    snapshot = tmp_path / "snapshot"
+    (snapshot / "initial").mkdir(parents=True)
+    identity = {"train_records": 3, "schedule_steps": 2, "config": {"global_batch_size": 2, "epochs": 1}}
+    progress = {"identity": identity, "steps": 1, "epoch": 0, "next_offset": 2, "best": 0.}
+    (snapshot / "progress.json").write_text(json.dumps(progress))
+    torch.save({"order": torch.tensor(order)}, snapshot / "sampler.pt")
+    args = (snapshot, tmp_path, None, None, None, identity, None, None)
+    with pytest.raises(ValueError, match="missing the best model directory"):
+        load_checkpoint(*args)
+    (snapshot / "best").mkdir()
+    with pytest.raises(ValueError, match="invalid sampling order"):
+        load_checkpoint(*args)
+
+
 def test_optimizer_restore_rejects_missing_rank_rng_before_mutating_optimizer(tmp_path):
     parameter = torch.nn.Parameter(torch.ones(2))
     optimizer = torch.optim.AdamW([parameter])

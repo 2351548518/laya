@@ -16,6 +16,10 @@ from .distributed import _atomic_torch_save
 _STAGING_PREFIX = ".partial-"
 
 
+def _selection_directories(progress):
+    return ("initial", "best") if progress["best"] >= 0 else ("initial",)
+
+
 def _atomic_json(path, value):
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
     temporary = Path(name)
@@ -76,9 +80,8 @@ def save_checkpoint(output, agent, ctx, optimizer, progress, order, rng, option_
                            staged / "sampler.pt")
         # Capture the selection at this step, since best/ can change in later evaluations.
         # 保存本步的模型选择结果，后续评测可能更新 best/。
-        for name in ("best", "initial"):
-            if (output / name).is_dir():
-                shutil.copytree(output / name, staged / name)
+        for name in _selection_directories(progress):
+            shutil.copytree(output / name, staged / name)
     ctx.save_training_state(staged, optimizer)
     if ctx.main:
         _publish_checkpoint(output, staged, progress)
@@ -93,8 +96,17 @@ def load_checkpoint(path, output, agent, ctx, optimizer, identity, rng, option_r
     progress = json.loads((directory / "progress.json").read_text())
     if progress["identity"] != identity:
         raise ValueError("resume checkpoint does not match the data, model, ranks or training configuration")
+    # Verify the saved selection before moving any existing weights out of the way.
+    # 在移动现有权重前，先确认快照包含恢复选模结果所需的目录。
+    selections = _selection_directories(progress)
+    for name in selections:
+        if not (directory / name).is_dir():
+            raise ValueError(f"resume checkpoint is missing the {name} model directory")
     sampler = torch.load(directory / "sampler.pt", map_location="cpu", weights_only=True)
-    order = sampler["order"].tolist()
+    order = sampler["order"]
+    if not isinstance(order, torch.Tensor) or order.ndim != 1:
+        raise ValueError("resume checkpoint has an invalid sampling order")
+    order = order.tolist()
     count = identity["train_records"]
     batch = identity["config"]["global_batch_size"]
     steps, epoch, offset = progress["steps"], progress["epoch"], progress["next_offset"]
@@ -105,6 +117,13 @@ def load_checkpoint(path, output, agent, ctx, optimizer, identity, rng, option_r
             or not 0 <= epoch < identity["config"]["epochs"] or not 0 < offset <= count
             or (offset != count and offset % batch) or expected_step != steps):
         raise ValueError("resume checkpoint has an invalid optimizer cursor")
+    # A valid epoch visits every training row once. Replay is applied after sampling.
+    # 每轮采样顺序应恰好覆盖所有训练行，回放替换发生在取样之后。
+    seen = bytearray(count)
+    for index in order:
+        if type(index) is not int or not 0 <= index < count or seen[index]:
+            raise ValueError("resume checkpoint has an invalid sampling order")
+        seen[index] = 1
     weights = load_file(str(directory / "trainable.safetensors"))
     params = {name: p for name, p in agent.model.named_parameters() if p.requires_grad}
     if weights.keys() != params.keys() or any(
@@ -133,7 +152,7 @@ def load_checkpoint(path, output, agent, ctx, optimizer, identity, rng, option_r
                 if previous_selection is None:
                     previous_selection = Path(tempfile.mkdtemp(prefix=".selection-before-resume-", dir=output))
                 destination.replace(previous_selection / name)
-            if source.is_dir():
+            if name in selections:
                 shutil.copytree(source, destination)
     ctx.barrier()
     return progress, order
