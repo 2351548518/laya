@@ -273,15 +273,17 @@ def _score_suite_shards(agent, suite, identity, shards, validation_error):
 
 
 def _run_benchmarks(checkpoint, manifest, suites, output, ctx, agent_factory, box_metrics,
-                    settings, device, training_steps):
+                    settings, device, training_steps, selected_step):
     summary = {"status": "running", "checkpoint": str(checkpoint), "manifest": str(Path(manifest).resolve()),
-               "world_size": ctx.world_size, "training_steps": training_steps, "suites": {}}
+               "world_size": ctx.world_size, "training_steps": training_steps,
+               "selected_step": selected_step, "suites": {}}
     with _synchronize_report_writes(ctx):
         if ctx.main:
             (output / "reports").mkdir(parents=True, exist_ok=True)
             _atomic_json(output / "summary.json", summary)
             log_training_event("BENCHMARK_START", json.dumps(
-                dict(checkpoint=str(checkpoint), manifest=summary["manifest"], suites=len(suites))))
+                dict(checkpoint=str(checkpoint), selected_step=selected_step,
+                     manifest=summary["manifest"], suites=len(suites))))
     agent, error = _run_evaluation_action(lambda: agent_factory(checkpoint, device=device or ctx.device), ctx.rank)
     errors = ctx.gather(error)
     load_errors = ctx.broadcast([err for err in errors if err] if ctx.main else None)
@@ -337,7 +339,7 @@ def _run_benchmarks(checkpoint, manifest, suites, output, ctx, agent_factory, bo
 
 
 def run_benchmarks(checkpoint, manifest, suites, output, *, ctx, agent_factory, box_metrics,
-                   settings, device=None, training_steps=None):
+                   settings, device=None, training_steps=None, selected_step=None):
     """Score every suite on the selected saved weights, with one model per rank."""
     output = Path(output).resolve()
     with ExitStack() as stack:
@@ -346,4 +348,4 @@ def run_benchmarks(checkpoint, manifest, suites, output, *, ctx, agent_factory, 
                 validate_benchmark_outputs(suites, manifest, output)
                 stack.enter_context(record_training_events(output / _EVALUATION_LOG))
         return _run_benchmarks(checkpoint, manifest, suites, output, ctx, agent_factory,
-                               box_metrics, settings, device, training_steps)
+                               box_metrics, settings, device, training_steps, selected_step)

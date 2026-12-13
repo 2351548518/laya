@@ -150,7 +150,7 @@ def test_training_scores_the_selected_checkpoint_and_records_benchmark_status(tm
 
     def train_once(*args, **kwargs):
         (output / "training_report.json").write_text(json.dumps(
-            {"status": "complete", "steps": 3, "checkpoint": selected}))
+            {"status": "complete", "steps": 3, "selected_step": 1, "checkpoint": selected}))
 
     monkeypatch.setattr(train, "distributed_context", CpuContext)
     monkeypatch.setattr(train, "MultimodalAgent", load)
@@ -173,6 +173,7 @@ def test_training_scores_the_selected_checkpoint_and_records_benchmark_status(tm
     assert report["evaluation"]["status"] == evaluation_status
     summary = json.loads(Path(report["evaluation"]["report"]).read_text())
     assert summary["status"] == evaluation_status and summary["training_steps"] == 3
+    assert summary["selected_step"] == 1
     assert set(summary["suites"]) == {"test", "native_calibration"}
     assert summary["suites"]["test"]["status"] == evaluation_status
     assert summary["suites"]["native_calibration"]["status"] == "complete"

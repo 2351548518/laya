@@ -241,7 +241,9 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 
 ## 评测并解读结果
 
-最终开发集指标写到 `sft/train.log`，对应带时间戳且含 `phase=final` 的 `DEV` 事件。
+`sft/train.log` 中的 `DEV_START step=… phase=final` 表示最后一次开发集评测开始。
+随后含 `"phase": "final"` 的 `DEV` 事件给出末步权重的指标。在 `training_report.json` 中查看
+`selected_step`，确认实际选中了哪一步的权重。
 如果指定了评测清单，或训练器自动发现评测清单，选模后会在同一组 GPU 上评测选中的检查点。
 查看 `sft/evaluation/evaluation.log` 跟踪进度，从 `sft/evaluation/summary.json` 找到
 各分片报告。训练报告的 `evaluation.status` 单独记录基准评测是否完成。

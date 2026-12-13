@@ -180,10 +180,12 @@ torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
 省略 `--visual-only`。[训练流程图](docs/project-readme/assets/training.svg) · [复现训练与续训](docs_zh/project-readme/multimodal.md)
 
 用 `laya-multimodal train --help` 查看配置参数。将 `checkpoint_every` 设为正整数，按优化器更新步数保存恢复快照。
-续训时沿用原有设置并传入 `--resume`。阶段目录的 `train.log` 以含 `phase=final` 的 `DEV` 事件记录末步开发集指标。
-训练 `train` 分片时，若数据集版本提供 `evaluation/manifest.json`，选模后会自动用保存的检查点评测。
-用 `--evaluation-manifest`
-指定其他清单，或用 `--skip-evaluation` 在终点开发集评测后结束运行。基准日志与 JSON
+续训时沿用原有设置并传入 `--resume`。在阶段目录的 `train.log` 中查找含 `"phase": "final"` 的
+`DEV` 事件，查看末步权重的开发集指标。`training_report.json` 中的 `steps` 是优化器更新总步数，
+`selected_step` 是选中检查点对应的步数。
+
+训练 `train` 分片时，若数据集提供 `evaluation/manifest.json`，训练器会用选中的检查点自动评测清单中的各项任务。
+用 `--evaluation-manifest` 指定其他清单，或用 `--skip-evaluation` 在最后一次开发集评测后结束运行。基准日志与 JSON
 报告保存在运行目录的 `evaluation/` 下。 [全量评测与单独重跑](scripts/multimodal/README.md#prepare-and-evaluate-local-splits)
 
 安装 `.[multimodal,swanlab]` 后，

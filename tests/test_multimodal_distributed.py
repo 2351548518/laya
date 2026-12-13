@@ -323,6 +323,8 @@ def _joint_restart_worker(rank, world, directory, stratified):
             assert resumed["resume"]["starting_step"] == 2
             assert resumed["forward_passes"]["geometry"] == (6 if stratified else 0)
             assert resumed["selection_history"] == reference["selection_history"]
+            assert resumed["selected_step"] == reference["selected_step"]
+            assert json.loads(events[-1][2])["selected_step"] == resumed["selected_step"]
             assert [json.loads(payload) for _, kind, payload in events if kind == "DEV"] == resumed["selection_history"][-2:]
             assert len(list((path / "continued/optimizer-checkpoints").glob("step-*"))) == 2
         else:

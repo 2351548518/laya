@@ -953,7 +953,15 @@ def test_real_backbone_image_audio_and_reload(tmp_path):
     assert before["answers"] == after["answers"]
 
 
-def test_joint_training_preserves_best_development_checkpoint(tmp_path, monkeypatch):
+@pytest.mark.parametrize("accuracies,include_initial,selected_step,checkpoint", [
+    ([.5, 1., .75], True, 1, "best"),
+    ([.5, .75, 1.], True, 2, "best"),
+    ([1., .75, .5], True, 0, "best"),
+    ([1., .75, .5], False, 0, "initial"),
+])
+def test_joint_training_preserves_best_development_checkpoint(
+        tmp_path, monkeypatch, accuracies, include_initial, selected_step, checkpoint):
+    from hashlib import sha256
     from laya_multimodal import train
     from laya_multimodal.models.grounding import GroundingHead
 
@@ -975,7 +983,7 @@ def test_joint_training_preserves_best_development_checkpoint(tmp_path, monkeypa
         return []
 
     def development_metrics(records):
-        accuracy = [.5, 1., .75][len(calls) - 1]
+        accuracy = accuracies[len(calls) - 1]
         return {"by_modality": {"text": {"accuracy": accuracy}}, "overall": {"accuracy": accuracy}}
 
     agent.save = save
@@ -983,15 +991,17 @@ def test_joint_training_preserves_best_development_checkpoint(tmp_path, monkeypa
     monkeypatch.setattr(train, "decision_metrics", development_metrics)
     config = train.TrainingConfig(mode="head", epochs=2, head_learning_rate=.01, eval_every=1,
                                         train_readout_in_warmup=True, max_micro_tokens=32,
-                                        selection_metric="decision_macro", include_initial_selection=True)
+                                        selection_metric="decision_macro", include_initial_selection=include_initial)
     output = tmp_path / "out"
     train.train_multimodal(train_rows, development, output, decision_dev_data=development, agent=agent, config=config)
     report = json.loads((output / "training_report.json").read_text())
-    assert [record["decisions"]["overall"]["accuracy"] for record in report["selection_history"]] == [1., .75]
+    assert [record["decisions"]["overall"]["accuracy"] for record in report["selection_history"]] == accuracies[1:]
     assert [(r["step"], r["phase"]) for r in report["selection_history"]] == [(1, "periodic"), (2, "final")]
-    assert calls == [32, 32, 32] and report["checkpoint"] == str(output / "best")
-    assert not torch.equal(saved["initial"], saved["best"])
-    assert not torch.equal(saved["best"], saved["last"])
+    assert calls == [32, 32, 32] and report["checkpoint"] == str(output / checkpoint)
+    assert report["steps"] == 2 and report["selected_step"] == selected_step
+    assert report["dev_sha256"] == report["decision_dev_sha256"] == sha256(development.read_bytes()).hexdigest()
+    assert torch.equal(saved[checkpoint], saved["initial"]) == (selected_step == 0)
+    assert torch.equal(saved[checkpoint], saved["last"]) == (selected_step == 2)
 
 
 @pytest.mark.parametrize("mode", ["head", "lora", "full", "merged"])

@@ -192,12 +192,14 @@ use a Gemma 4 backbone and an audio-capable dataset without the `--visual-only` 
 
 Run `laya-multimodal train --help` for settings. Set `checkpoint_every` to a positive number
 of optimizer updates to save recoverable snapshots. Resume with the original settings and
-`--resume`. The final development evaluation appears as a `DEV` event with `phase=final`
-in the stage's `train.log`.
-The `train` split also runs the dataset release's `evaluation/manifest.json` on the selected
-checkpoint when present. Use
-`--evaluation-manifest` to choose another manifest or `--skip-evaluation` to end the run after
-the terminal development assessment. The run stores benchmark logs and JSON reports under
+`--resume`. In the stage's `train.log`, look for the `DEV` event with `"phase": "final"` to
+see how the final weights performed. In `training_report.json`, `steps` counts all optimizer
+updates and `selected_step` identifies the weights chosen for evaluation.
+
+For the `train` split, the trainer evaluates the selected checkpoint on the suites listed in
+`evaluation/manifest.json` when the dataset provides one. Use `--evaluation-manifest` to choose
+another manifest or `--skip-evaluation` to stop after the final development evaluation.
+The run stores benchmark logs and JSON reports under
 `evaluation/`. [Full-manifest evaluation and retries](scripts/multimodal/README.md#prepare-and-evaluate-local-splits)
 
 Install `.[multimodal,swanlab]` and set `--swanlab local` for local metrics. After authenticating

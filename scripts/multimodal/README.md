@@ -71,10 +71,10 @@ The trainer writes the following files relative to the stage directory passed to
 
 | Path | Contents |
 | --- | --- |
-| `train.log` | Timestamped training, development and benchmark events. The terminal development result is `DEV` with `phase=final`. |
-| `training_report.json` | Steps, development metrics, checkpoint selection and benchmark status. |
+| `train.log` | `DEV_START step=… phase=final` announces the final evaluation. The following `DEV` event includes `"phase": "final"` and its metrics. |
+| `training_report.json` | Total updates (`steps`), selected checkpoint and `selected_step`, split digests, development metrics and benchmark status. |
 | `evaluation/evaluation.log` | Start, progress, results and failures for benchmark suites. |
-| `evaluation/summary.json` | Benchmark status and links to the reports in `evaluation/reports/`. |
+| `evaluation/summary.json` | Benchmark status, `training_steps`, `selected_step` and links to the reports in `evaluation/reports/`. |
 
 When training on the `train` split, the trainer looks for `evaluation/manifest.json`
 in the dataset release, including when `--data` points to the release's `native/` directory.

@@ -265,8 +265,10 @@ network recovery. [Local dashboard](https://docs.swanlab.cn/en/api/cli-swanlab-w
 
 ## Evaluate and read results
 
-The final development result appears as a timestamped `DEV` event with `phase=final` in
-`sft/train.log`. If a benchmark manifest is provided or discovered, the same ranks then
+In `sft/train.log`, `DEV_START step=… phase=final` marks the start of the final evaluation.
+Look for the following `DEV` event with `"phase": "final"` to find the metrics for the final
+weights. Check `selected_step` in `training_report.json` to see which update was chosen.
+If a benchmark manifest is provided or discovered, the same ranks then
 score the selected checkpoint on that manifest. Follow progress in
 `sft/evaluation/evaluation.log` and read per-suite metrics through
 `sft/evaluation/summary.json`. The `evaluation.status` field in the training report tracks

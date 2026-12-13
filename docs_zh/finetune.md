@@ -190,9 +190,17 @@ Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、�
 | --- | --- |
 | `initialization.json` | 起始模型或检查点、随机种子、读出方式、rank 数和执行设置。 |
 | `train.log` | rank 0 写入的带时间戳事件。`TRAIN` 计数优化器更新，`DEV` 记录开发集指标和选模结果。即使 `eval_every` 为 0，训练结束时也会写最终的 `DEV`。 |
-| `training_report.json` | `checkpoint` 是用于导出和评测的模型路径，通常指向 `best/`。`after` 是末步权重 `last/` 在开发集上的评测结果。 |
+| `training_report.json` | `checkpoint` 是用于导出和评测的模型路径，`selected_step` 是这份权重对应的步数。`steps` 是已完成的优化器更新总步数，`after` 是末步权重 `last/` 的开发集指标。 |
 | `initial/`、`best/`、`last/` | 分别保存起始权重、排名最高的合格权重和末步权重。启用 `include_initial_selection` 后，起始权重也可保留为 `best/`。若无合格权重，训练报告指向 `initial/`。 |
 | `checkpoint_latest.json` | 启用快照时指向最新的优化器快照，用于恢复该阶段的训练。 |
+
+假设 `steps` 为 1,500，`selected_step` 为 1,000。要查看选中模型的开发集指标，请在
+`selection_history` 中找到第 1,000 步。若选中第 0 步，查看 `before`，它记录了本阶段起始权重的表现。
+自动基准评测会把这两个步数分别写入 `evaluation/summary.json` 的 `training_steps` 和 `selected_step`。
+
+比较两次训练的曲线时，先核对各自报告中的 `dev_sha256` 和 `decision_dev_sha256`，确认单框和决策开发集
+文件是否一致。这两个摘要基于完整文件计算。还应核对 `config.eval_limit`，它决定了单框开发集的抽样上限。
+`train_sha256` 标识本阶段使用的训练文件。
 
 <a name="resume-and-monitor"></a>
 

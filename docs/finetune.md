@@ -200,9 +200,18 @@ single-box Acc@IoU ≥ 0.5 and modality-macro decision accuracy.
 | --- | --- |
 | `initialization.json` | Starting model or checkpoint, seed, readout, rank count and execution settings. |
 | `train.log` | Timestamped rank-zero events. `TRAIN` counts optimizer updates. `DEV` records the development metrics and the checkpoint selection result. The final `DEV` is written even with `eval_every` set to zero. |
-| `training_report.json` | `checkpoint` is the path to export or score, usually `best/`. `after` reports the end-of-stage development evaluation of `last/`. |
+| `training_report.json` | `checkpoint` gives the path to export or score. `selected_step` identifies the update that produced those weights. `steps` counts completed updates and `after` describes `last/`. |
 | `initial/`, `best/`, `last/` | Starting weights, highest-ranked eligible weights and final weights. With `include_initial_selection`, the starting weights can stay in `best/`. If no weights qualify for selection, the report points to `initial/`. |
 | `checkpoint_latest.json` | Pointer to the latest optimizer snapshot, when snapshots are enabled. Use it for resuming the stage. |
+
+For example, if `steps` is 1,500 and `selected_step` is 1,000, find step 1,000 in
+`selection_history` for the selected model's development scores. Step 0 refers to `before`,
+the weights at the start of this stage. Automatic benchmark runs record the same pair as
+`training_steps` and `selected_step` in `evaluation/summary.json`.
+
+Before comparing two training curves, check `dev_sha256` and `decision_dev_sha256` in each
+report. They identify the full Box and decision development files. Also compare `config.eval_limit`,
+which controls the size of the Box sample. `train_sha256` identifies the training split for this stage.
 
 ## Resume and monitor
 

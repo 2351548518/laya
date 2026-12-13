@@ -523,7 +523,7 @@ def _evaluate_development(agent, geometry_rows, decision_rows, config, ctx):
     return result
 
 
-def _checkpoint_identity(agent, model, cfg, ctx, total, train_records, train_digest, dev, decisions, replay):
+def _checkpoint_identity(agent, model, cfg, ctx, total, train_records, fingerprints):
     origin = Path(model)
     backbone = Path(getattr(agent, "model_id", model))
     files = []
@@ -551,9 +551,7 @@ def _checkpoint_identity(agent, model, cfg, ctx, total, train_records, train_dig
             "revision": getattr(agent, "revision", None), "dtype": str(agent.dtype),
             "readout": getattr(agent, "readout", "letter"), "prompt_version": getattr(agent, "prompt_version", "v1"),
             "execution": getattr(agent, "_training_variant", {}),
-            "data": {"train": train_digest, "dev": file_fingerprint(str(dev)),
-                     "decision_dev": file_fingerprint(str(decisions)) if decisions else None,
-                     "replay": file_fingerprint(str(replay)) if replay else None}}
+            "data": fingerprints}
 
 
 def _decision_group(row):
@@ -676,11 +674,18 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
     forward_counts = {'geometry': 0, 'decisions': 0}
     execution = {}
     train_decisions = cfg.mode != 'head' or cfg.train_readout_in_warmup
-    identity = None
-    if cfg.checkpoint_every or resume_from is not None:
-        train_digest = rows.sha256 if indexed else file_fingerprint(str(train_data))
-        identity = _checkpoint_identity(agent, model, cfg, ctx, total, len(rows), train_digest,
-                                        dev_data, decision_dev_data, replay_data)
+    checkpointing = cfg.checkpoint_every > 0 or resume_from is not None
+    if ctx.main or checkpointing:
+        # Reuse the index digest and identify both development splits even without snapshots.
+        # 复用训练索引的摘要。即使未保存快照，也记录两份开发集的指纹。
+        fingerprints = {
+            "train": rows.sha256 if indexed else file_fingerprint(str(train_data)),
+            "dev": file_fingerprint(str(dev_data)),
+            "decision_dev": file_fingerprint(str(decision_dev_data)) if decision_dev_data else None,
+            "replay": file_fingerprint(str(replay_data)) if replay_data and checkpointing else None,
+        }
+    if checkpointing:
+        identity = _checkpoint_identity(agent, model, cfg, ctx, total, len(rows), fingerprints)
     if resume_from is None:
         before = _evaluate_development(agent, dev, decision_dev, cfg, ctx)
         if ctx.main:
@@ -889,22 +894,25 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
             history.append(final_record)
         if indexed:
             rows.check_unchanged()
-        train_sha256 = identity["data"]["train"] if identity is not None else (
-            rows.sha256 if indexed else file_fingerprint(str(train_data)))
+        # History includes the selections restored from a previous run. Step 0 is the initial model.
+        # 续训历史包含恢复前的选模结果，步数 0 表示本阶段的初始模型。
+        selected_step = next((item["step"] for item in reversed(history) if item["checkpoint_selected"]), 0)
         report = {'status': 'complete', 'steps': steps, 'config': asdict(cfg), 'train_records': len(rows),
             'dev_records': len(dev), 'before': before, 'after': after, 'selection_history': history,
-            'world_size': ctx.world_size, 'train_sha256': train_sha256,
+            'world_size': ctx.world_size, 'train_sha256': fingerprints['train'], 'dev_sha256': fingerprints['dev'],
+            'decision_dev_sha256': fingerprints['decision_dev'], 'selected_step': selected_step,
             'training_data_access': 'indexed_jsonl' if indexed else 'in_memory',
             'forward_passes': forward_counts, 'execution': execution, 'optimizer_groups': optimizer_summary,
             'checkpoint': str(output / ('best' if best >= 0 else 'initial')),
             'final_decision_retention_passed': final_record['decision_retention_passed'],
             'final_grounding_retention_passed': final_record['grounding_retention_passed'],
             'note': 'Development selection uses the best eligible checkpoint and falls back to the initial weights when none qualify.'}
-        if cfg.checkpoint_every or resume_from is not None:
+        if checkpointing:
             report["resume"] = {"starting_step": starting_step,
                                 "latest": str(output / "checkpoint_latest.json") if cfg.checkpoint_every else None}
         _atomic_json(output / "training_report.json", report)
-        log_training_event("TRAIN_END", json.dumps(dict(step=steps, checkpoint=report["checkpoint"])))
+        log_training_event("TRAIN_END", json.dumps(dict(step=steps, selected_step=selected_step,
+                                                        checkpoint=report["checkpoint"])))
         if reporter is not None:
             reporter.evaluation(steps, final_record, score=final_score, selected=selected, final=True)
     ctx.barrier()
@@ -916,7 +924,8 @@ def _evaluate_selected_checkpoint(output, manifest, suites, config, ctx):
     # 独立记录基准评测状态，便于区分训练结束和评测完成。
     report_path = output / "training_report.json"
     report = json.loads(report_path.read_text(encoding="utf-8")) if ctx.main else None
-    checkpoint, steps = ctx.broadcast((report["checkpoint"], report["steps"]) if ctx.main else None)
+    selection = (report["checkpoint"], report["steps"], report["selected_step"]) if ctx.main else None
+    checkpoint, steps, selected_step = ctx.broadcast(selection)
     destination = output / "evaluation"
     summary_path = (destination / "summary.json").resolve()
     evaluation = {"status": "running", "report": str(summary_path)}
@@ -929,7 +938,7 @@ def _evaluate_selected_checkpoint(output, manifest, suites, config, ctx):
                                 video_cache_size=config.video_cache_size)
     summary = run_benchmarks(checkpoint, manifest, suites, destination, ctx=ctx,
                              agent_factory=MultimodalAgent, box_metrics=grounding_metrics,
-                             settings=settings, training_steps=steps)
+                             settings=settings, training_steps=steps, selected_step=selected_step)
     if ctx.main:
         evaluation["status"] = summary["status"]
         _atomic_json(report_path, report)
