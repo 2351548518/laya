@@ -169,7 +169,9 @@ and use ISO 8601 timestamps with the machine's UTC offset.
   `global_batch_size`, `epochs` and any `max_steps` cap. The recorded SFT recipe used 23,438
   updates. Estimate the rate from two `elapsed` values in the same launch because the timer
   starts again when resuming. The interval includes checkpoint saves and development runs.
-- `loss` averages the training objective for the current global window.
+- `loss` averages the examples in that optimizer update. The trainer logs the first update of
+  each launch, every tenth step and the final update. Longer trends are easier to see by
+  smoothing several logged points.
 - `DEV` holds development metrics as JSON. `EVAL` shows the decision evaluation progress
   for the current worker. The recorded SFT recipe sets `eval_every` to 500.
 - The recorded SFT recipe sets `checkpoint_every` to 250, which also saves snapshots after
@@ -242,11 +244,18 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --swanlab online --swanlab-project laya-multimodal
 ```
 
-Use the experiment link printed to the terminal. Rank zero records `train/loss`,
-`train/gradient_norm`, window size, rate, optimizer group learning rates and estimated
-remaining time. `dev` tracks the evaluation slices, box metrics and selected score. `final`
-holds the endpoint evaluation. A continuation creates an experiment in the same group and
-continues the original step numbering.
+Open the experiment link printed in the terminal. Rank zero reports `train/loss` and
+`train/gradient_norm` at the same steps as the training log. `train/window_size` counts
+records across all ranks for that update. The `lr` charts show each optimizer group's learning rate.
+
+After two logged updates, `train/examples_per_second` divides the actual record count between
+log points by elapsed time, including partial batches at epoch boundaries. It uses the same
+rolling interval as `train/seconds_per_step_500`, roughly the last 500 updates once enough
+history is available. Development evaluations and snapshot saves count toward elapsed time.
+`train/estimated_hours_left` projects this average step time over the remaining updates.
+Evaluations after the last update are outside that estimate.
+Resuming starts a fresh timing window in a new experiment while preserving optimizer step numbers.
+The `dev` charts show periodic evaluations and `final` shows the final weights.
 
 `--swanlab local` writes to the run's `swanlog/` directory. Open the dashboard with
 `swanlab watch "$run/sft/swanlog"`. The offline records can also be synchronized after

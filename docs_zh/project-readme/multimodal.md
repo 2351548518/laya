@@ -152,7 +152,8 @@ fi
 - `step` 是已经完成的优化器更新。计划步数由数据量、`global_batch_size`、`epochs` 及可选的
   `max_steps` 决定，归档中的联合微调共 23,438 步。用同一次启动的两条 `elapsed` 记录估算步速，
   因为续训会重新计时。期间的评测与快照保存也计入耗时。
-- `loss` 是当前全局窗口的平均训练损失。样本的任务、长度和难度会影响单步数值，趋势可用一段窗口的平均值看。
+- `loss` 是该步全局批次的平均训练损失。每次启动后，训练器记录首次和最后一次更新，也在步数为
+  10 的整数倍时记录。单步数值受任务、长度和难度影响，可以对多个日志点取移动平均来观察趋势。
 - `DEV` 以 JSON 记录开发集指标，`EVAL` 显示当前进程的决策评测进度。归档的联合微调配方将
   `eval_every` 设为 500。通过 `decisions.overall.accuracy`、`decisions.by_modality`
   和 `acc_iou50` 查看决策与定位结果，两类指标同时用于选模。
@@ -224,7 +225,15 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --swanlab online --swanlab-project laya-multimodal
 ```
 
-在终端打印的 SwanLab 实验链接中打开面板。主进程按优化器步直接记录 `train/loss`、`train/gradient_norm`、实际窗口大小、步速和预计剩余时间。`lr` 区域显示实际使用的学习率。`dev` 区域记录初始及各轮开发集评测，包含模态和题型切片、单框 IoU 和选模分。`final` 单独显示训练结束后的评测。预热和 SFT 按输出目录分组，`--resume` 时在同组创建新的续训实验，曲线沿用原优化器步数。
+打开终端打印的 SwanLab 实验链接。主进程在写入训练日志的同一步上报 `train/loss` 和
+`train/gradient_norm`。`train/window_size` 是该步所有 rank 合计处理的记录数。`lr` 区域显示
+各参数组实际使用的学习率。
+
+从第二个训练日志点起，`train/examples_per_second` 用统计区间内实际处理的记录数除以耗时，
+每轮末批按实际条数计入。它和 `train/seconds_per_step_500` 使用相同的滚动区间，历史足够时
+覆盖最近约 500 步。耗时包含期间的开发集评测和快照保存。`train/estimated_hours_left` 用这个区间的
+平均每步耗时估算剩余训练时间，未计入末步之后的评测。续训会在同组创建新实验，沿用优化器
+步数并重新计时。`dev` 展示周期性开发集评测，`final` 展示末步权重的评测结果。
 
 本地实验数据写到输出目录下的 `swanlog/`。使用 `--swanlab local` 可在自己的机器上记录，再用 `swanlab watch "$run/sft/swanlog"` 打开。在线初始化遇到暂时的网络故障时使用离线记录，连接恢复后可通过 SwanLab 同步。 [本地面板](https://docs.swanlab.cn/en/api/cli-swanlab-watch.html) · [同步离线记录](https://docs.swanlab.cn/en/api/cli-swanlab-sync.html)
 

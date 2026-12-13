@@ -78,7 +78,17 @@ def development_metrics(report):
     return metrics
 
 
-def progress_metrics(step, loss, elapsed, ranks, history, total_steps, batch_size):
+def _examples_seen(step, batch_size, train_records):
+    # Each epoch ends with its own partial update, even between two sparse log points.
+    # 每轮末批可能不足一个全局批次，两个日志点之间也可能跨越多轮。
+    if not train_records:
+        return step * batch_size
+    steps_per_epoch = (train_records + batch_size - 1) // batch_size
+    epochs, updates = divmod(step, steps_per_epoch)
+    return epochs * train_records + updates * batch_size
+
+
+def progress_metrics(step, loss, elapsed, ranks, history, total_steps, batch_size, train_records=None):
     metrics = {"train/loss": loss, "train/optimizer_step": step,
                "train/elapsed_hours": elapsed / 3600, "train/ranks": ranks}
     if total_steps:
@@ -91,7 +101,9 @@ def progress_metrics(step, loss, elapsed, ranks, history, total_steps, batch_siz
         seconds = (elapsed - first_elapsed) / (step - first_step)
         metrics["train/seconds_per_step_500"] = seconds
         if batch_size:
-            metrics["train/examples_per_second"] = batch_size / seconds
+            examples = (_examples_seen(step, batch_size, train_records)
+                        - _examples_seen(first_step, batch_size, train_records))
+            metrics["train/examples_per_second"] = examples / (elapsed - first_elapsed)
         if total_steps:
             metrics["train/estimated_hours_left"] = max(0, total_steps - step) * seconds / 3600
     return metrics
@@ -142,6 +154,7 @@ class SwanLabReporter:
         self.total_steps = config["planned_steps"]
         self.ranks = config["world_size"]
         self.batch_size = config["global_batch_size"]
+        self.train_records = config.get("train_records")
         # Training can roll back to a step already shown in the previous experiment.
         # 续训可能回到已上报过的步数，单独命名以区分续训前后的曲线。
         name = f"{self.name}-resume-{starting_step}" if starting_step else self.name
@@ -161,7 +174,8 @@ class SwanLabReporter:
             self.evaluation(0, baseline)
 
     def training_step(self, step, loss, elapsed, grad_norm, window_size, learning_rates):
-        metrics = progress_metrics(step, loss, elapsed, self.ranks, self.history, self.total_steps, self.batch_size)
+        metrics = progress_metrics(step, loss, elapsed, self.ranks, self.history, self.total_steps,
+                                   self.batch_size, self.train_records)
         metrics.update({"train/gradient_norm": grad_norm, "train/window_size": window_size})
         metrics.update({f"lr/{name}": value for name, value in learning_rates.items()})
         self._log(metrics, step)

@@ -11,6 +11,19 @@ import torch
 from laya_multimodal.training import profiling
 
 
+@pytest.mark.parametrize("records,expected_examples", [(65, 1), (128, 64), (12, 12), (None, 64)])
+def test_throughput_uses_only_examples_since_resume(records, expected_examples):
+    from collections import deque
+    from laya_multimodal.training.reporting import progress_metrics
+
+    history = deque()
+    first = progress_metrics(11, .4, 5., 4, history, 12, 64, records)
+    last = progress_metrics(12, .3, 7., 4, history, 12, 64, records)
+    assert "train/examples_per_second" not in first
+    assert last["train/examples_per_second"] == expected_examples / 2
+    assert last["train/estimated_hours_left"] == 0
+
+
 def test_cpu_profile_counts_real_and_padded_tokens(monkeypatch):
     ticks = iter((10.0, 10.25, 10.5, 11.0, 11.25, 12.0, 12.5, 13.0, 14.25))
     monkeypatch.setattr(profiling, "perf_counter", lambda: next(ticks))

@@ -81,6 +81,7 @@ PYTEST_SUITES = [
     "tests/test_policy.py",
     "tests/test_multimodal.py",
     "tests/test_multimodal_distributed.py",
+    "tests/test_training_profiling.py",
     "tests/test_grounding.py",
     "tests/test_multimodal_readout.py",
     "tests/test_multimodal_optimization.py",
