@@ -26,6 +26,24 @@ def test_box_geometry_and_masked_last_state():
     assert set(answer['box']) == {'top', 'bottom', 'left', 'right'}
 
 
+@pytest.mark.parametrize("directory", ["docs", "docs_zh"])
+def test_grounding_guide_matches_recorded_coffee_example(directory):
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    assets = root / "docs/project-readme/assets/recorded-examples"
+    responses = json.loads((assets / "responses.json").read_text(encoding="utf-8"))
+    prediction = responses["native"]["coffee"]["answers"]["target"]
+    label = json.loads((assets / "coffee-label.jsonl").read_text(encoding="utf-8"))
+    page = (root / directory / "grounding.md").read_text(encoding="utf-8")
+    examples = [json.loads(block.split("\n```", 1)[0]) for block in page.split("```json\n")[1:]]
+    assert prediction in examples and label in examples
+    coords = [prediction["box"][edge] for edge in ("left", "top", "right", "bottom")]
+    iou = box_iou(validate_boxes([coords]), validate_boxes(label["grounding"]["boxes"])).item()
+    assert f"IoU ≈ {iou:.4f}" in page
+
+
 @pytest.mark.parametrize('architecture',['set-v1','set-v2'])
 def test_single_head_migration_preserves_outputs_input_gradients_and_trained_weights(architecture):
     torch.manual_seed(19);torch.set_num_threads(1)
@@ -50,6 +68,31 @@ def test_single_box_default_trains_without_importing_the_set_matcher(monkeypatch
     output=head(torch.randn(2,4,16))
     loss,_=grounding_loss(output,[[[.1,.2,.8,.9]],[]]);loss.backward()
     assert torch.isfinite(loss) and torch.isfinite(head.single[-1].weight.grad).all()
+
+
+def test_single_box_batch_matches_pairwise_loss_and_gradients():
+    from laya_multimodal.models.grounding import aligned_box_iou
+
+    # Include identical, disjoint and partially overlapping predictions.
+    boxes = torch.tensor([[0., 0., .2, .4], [.1, .1, .5, .7], [.3, .2, .8, .8]], requires_grad=True)
+    truth = torch.tensor([[0., 0., .2, .4], [.6, .8, .9, 1.], [.2, .3, .6, .9]])
+    logits = torch.tensor([.7, -.2, 1.], requires_grad=True)
+    output = {"boxes": boxes[:, None], "quality_logits": logits[:, None]}
+    targets = truth[:, None].tolist()
+    loss, parts = grounding_loss(output, targets, ignored=[[], [], []])
+    iou = box_iou(boxes, truth).diag().detach()
+    torch.testing.assert_close(aligned_box_iou(boxes, truth), iou, atol=0, rtol=0)
+    with pytest.raises(ValueError, match="same shape"):
+        aligned_box_iou(boxes, truth[:1])
+    l1 = (boxes - truth).abs().sum(-1).mean()
+    giou = (1 - box_iou(boxes, truth, True).diag()).mean()
+    quality = torch.nn.functional.binary_cross_entropy_with_logits(logits, iou)
+    expected = 5 * l1 + 2 * giou + .5 * quality
+    torch.testing.assert_close(loss, expected)
+    assert parts == pytest.approx({"l1": l1.item(), "giou": giou.item(), "quality": quality.item(), "objectness": 0.})
+    torch.testing.assert_close(torch.autograd.grad(loss, (boxes, logits)), torch.autograd.grad(expected, (boxes, logits)))
+    with pytest.raises(ValueError, match="positive width"):
+        grounding_loss(output, [*targets[:2], [[.8, 0., .2, .4]]])
 
 
 @pytest.mark.parametrize('dtype',[torch.float32,torch.float16,torch.bfloat16])

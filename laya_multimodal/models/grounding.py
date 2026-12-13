@@ -29,20 +29,38 @@ def validate_boxes(boxes):
     return boxes
 
 
-def box_iou(boxes, targets, generalized=False):
-    """Differentiable pairwise IoU/GIoU in normalized xyxy coordinates."""
-    area_a = (boxes[:, 2:] - boxes[:, :2]).clamp_min(0).prod(-1)
-    area_b = (targets[:, 2:] - targets[:, :2]).clamp_min(0).prod(-1)
-    lo = torch.maximum(boxes[:, None, :2], targets[None, :, :2])
-    hi = torch.minimum(boxes[:, None, 2:], targets[None, :, 2:])
+def _box_overlaps(boxes, targets, *, generalized):
+    """Compute aligned or broadcast overlaps, sharing the union between IoU and GIoU."""
+    area_a = (boxes[..., 2:] - boxes[..., :2]).clamp_min(0).prod(-1)
+    area_b = (targets[..., 2:] - targets[..., :2]).clamp_min(0).prod(-1)
+    lo = torch.maximum(boxes[..., :2], targets[..., :2])
+    hi = torch.minimum(boxes[..., 2:], targets[..., 2:])
     intersection = (hi - lo).clamp_min(0).prod(-1)
-    union = area_a[:, None] + area_b[None, :] - intersection
+    union = area_a + area_b - intersection
     iou = intersection / union.clamp_min(1e-8)
     if not generalized:
-        return iou
-    cover = (torch.maximum(boxes[:, None, 2:], targets[None, :, 2:])
-             - torch.minimum(boxes[:, None, :2], targets[None, :, :2])).clamp_min(0).prod(-1)
-    return iou - (cover - union) / cover.clamp_min(1e-8)
+        return iou, None
+    cover = (torch.maximum(boxes[..., 2:], targets[..., 2:])
+             - torch.minimum(boxes[..., :2], targets[..., :2])).clamp_min(0).prod(-1)
+    return iou, iou - (cover - union) / cover.clamp_min(1e-8)
+
+
+def box_iou(boxes, targets, generalized=False):
+    """Differentiable pairwise IoU/GIoU in normalized xyxy coordinates."""
+    iou, giou = _box_overlaps(boxes[:, None], targets[None, :], generalized=generalized)
+    return giou if generalized else iou
+
+
+def aligned_box_iou(boxes, targets):
+    """Score one target per prediction without constructing a pairwise matrix."""
+    if boxes.shape != targets.shape:
+        raise ValueError("aligned boxes and targets must have the same shape")
+    return _box_overlaps(boxes, targets, generalized=False)[0]
+
+
+def _matched_box_terms(boxes, truth):
+    iou, giou = _box_overlaps(boxes, truth, generalized=True)
+    return (boxes - truth).abs().sum(-1), 1 - giou, iou.detach()
 
 
 def ordered_boxes(raw):
@@ -159,6 +177,20 @@ def grounding_loss(output, targets, *, multiple=False, l1_weight=5., giou_weight
         from scipy.optimize import linear_sum_assignment
     if len(targets) != len(output["boxes"]):
         raise ValueError("grounding target batch mismatch")
+    # A positive single-box batch already has one-to-one matches. Transfer all labels together.
+    # 单框正样本的预测与标注已一一对应，整个微批只传输一次标签。
+    if (not multiple and output["boxes"].shape[1] == 1 and len(targets)
+            and (ignored is None or all(len(group) == 0 for group in ignored))
+            and all(len(group) == 1 and isinstance(group[0], (tuple, list)) and len(group[0]) == 4
+                    for group in targets)):
+        boxes = output["boxes"][:, 0]
+        truth = validate_boxes(targets).to(boxes.device)
+        l1, giou, quality = _matched_box_terms(boxes, truth)
+        qloss = F.binary_cross_entropy_with_logits(output["quality_logits"][:, 0], quality, reduction="none")
+        loss = (l1_weight * l1 + giou_weight * giou + quality_weight * qloss).mean()
+        parts = {"l1": float(l1.detach().mean()), "giou": float(giou.detach().mean()),
+                 "quality": float(qloss.detach().mean()), "objectness": 0.} if collect_components else {}
+        return loss, parts
     loss = output["boxes"].sum() * 0
     totals = {"l1": 0., "giou": 0., "quality": 0., "objectness": 0.} if collect_components else {}
     for batch, values in enumerate(targets):
@@ -180,13 +212,13 @@ def grounding_loss(output, targets, *, multiple=False, l1_weight=5., giou_weight
             predicted = torch.as_tensor(predicted, device=boxes.device)
             actual = torch.as_tensor(actual, device=boxes.device)
             selected, matched = boxes[predicted], truth[actual]
-            l1 = (selected - matched).abs().sum(-1).mean()
-            giou = (1 - box_iou(selected, matched, True).diag()).mean()
+            l1, giou, scores = _matched_box_terms(selected, matched)
+            l1, giou = l1.mean(), giou.mean()
             loss = loss + l1_weight * l1 + giou_weight * giou
             if collect_components:
                 totals["l1"] += float(l1.detach())
                 totals["giou"] += float(giou.detach())
-            quality[predicted] = box_iou(selected, matched).diag().detach()
+            quality[predicted] = scores
             presence[predicted] = 1
         valid = torch.ones(len(boxes), dtype=torch.bool, device=boxes.device)
         if ignored is not None and len(ignored[batch]):

@@ -34,7 +34,9 @@ from .training.reporting import (
 from .training.sampling import box_batch_stratum, box_stratified_order
 from .decisions.questions import QTYPES
 from .evaluation.evaluator import file_fingerprint
-from .models.grounding import SMALL_BOX_AREA, box_area, box_iou, crowd_overlap, grounding_loss, validate_boxes
+from .models.grounding import (
+    SMALL_BOX_AREA, aligned_box_iou, box_area, box_iou, crowd_overlap, grounding_loss, validate_boxes,
+)
 from .models.multimodal import MultimodalAgent, _active_head, _is_adapter_model
 from .data import (
     can_shuffle_choice, collate_multimodal_inputs, decision_target, example_hash, load_rows, microbatch_needs_flush,
@@ -452,7 +454,7 @@ def grounding_metrics(agent, rows, limit=256, threshold=.25, *, micro_batch=1, m
             positive = [i for i, row in enumerate(chunk) if row["grounding"]["boxes"]]
             if positive:
                 truth = validate_boxes([chunk[i]["grounding"]["boxes"][0] for i in positive]).to(agent.device)
-                ious = box_iou(out["boxes"][positive, 0], truth).diag().tolist()
+                ious = aligned_box_iou(out["boxes"][positive, 0], truth).tolist()
                 stats["single_n"] += len(ious)
                 stats["single_iou"] += sum(ious)
                 stats["single_iou50"] += sum(iou >= .5 for iou in ious)

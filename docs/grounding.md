@@ -95,17 +95,22 @@ of zero and skips the coordinate losses.
 
 `train_multimodal` can mix these rows with `choice`, `noul` and `score` decisions. The box loss
 combines L1 coordinate error, generalized IoU (GIoU) and quality supervision from the observed
-IoU. During development, joint selection can combine box accuracy with macro decision accuracy
-across modalities.
+IoU. For a batch of positive single-box examples, each prediction is paired with its own target.
+The trainer computes IoU and GIoU together. The quality target is detached so its loss does
+not change the coordinate gradients through IoU. Evaluation and calibration use the same
+one-to-one pairing. During development, joint selection can combine box accuracy with macro
+decision accuracy across modalities.
 
 [Joint fine-tuning](finetune.md) · [Architecture with tensor dimensions](project-readme/architecture.md)
 
 ## Evaluation and scope
 
 For positive single-box examples, the local evaluator reports mean IoU and accuracy at
-IoU ≥ 0.5 and ≥ 0.75. The prediction above has IoU about 0.942 against the manual tutorial
-reference and meets both thresholds. The IoU is measured from the two boxes. The predicted
-confidence is the separate value reported by the model.
+IoU ≥ 0.5 and ≥ 0.75. For the recorded coffee cup prediction and the manual reference above,
+the intersection covers 0.275499 of the image and the union covers 0.308036. Their ratio
+gives **IoU ≈ 0.8944**, a hit at both thresholds. The model estimates localization quality
+separately as `confidence` (0.8823). Rerunning inference with a different precision or
+backend can shift the predicted coordinates slightly.
 
 Report the source split, input budget, backbone and annotation
 conversion alongside these metrics when comparing with other implementations. [Native benchmarks](benchmarks.md)

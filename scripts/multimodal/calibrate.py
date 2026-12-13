@@ -17,7 +17,7 @@ from laya_multimodal.evaluation.native_metrics import collect_records, metrics
 
 @torch.no_grad()
 def collect_box_quality(agent, rows):
-    from laya_multimodal.models.grounding import box_iou, validate_boxes
+    from laya_multimodal.models.grounding import aligned_box_iou, validate_boxes
     from laya_multimodal.train import TrainingConfig, _box_microbatches
 
     if any(row.get("grounding", {}).get("task") != "single" for row in rows):
@@ -31,7 +31,7 @@ def collect_box_quality(agent, rows):
         prediction = agent._grounding_outputs(inputs)
         boxes = validate_boxes([row["grounding"]["boxes"][0] for row in chunk]).to(agent.device)
         qualities.extend(prediction["quality_logits"][:, 0].tolist())
-        hits.extend((box_iou(prediction["boxes"][:, 0], boxes).diag() >= .5).tolist())
+        hits.extend((aligned_box_iou(prediction["boxes"][:, 0], boxes) >= .5).tolist())
     return np.asarray(qualities, dtype=np.float64), np.asarray(hits, dtype=np.float64)
 
 
