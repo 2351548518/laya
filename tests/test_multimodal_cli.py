@@ -70,6 +70,8 @@ def test_train_command_dispatches_to_joint_trainer(tmp_path, monkeypatch, merged
         model=SimpleNamespace(grounding_head=SimpleNamespace(architecture="single-v1")),
         readout="candidate", prompt_version="v2",
     )
+    if merged:
+        agent.model.peft_config = {"default": object()}
     run = Mock()
     monkeypatch.setattr(train, "MultimodalAgent", Mock(return_value=agent))
     monkeypatch.setattr(train, "distributed_context",
@@ -90,6 +92,7 @@ def test_train_command_dispatches_to_joint_trainer(tmp_path, monkeypatch, merged
         assert initialization.read_bytes() == original
     else:
         cli.main(args)
+        assert json.loads(initialization.read_text())["inherited_adapters"] is False
 
     run.assert_called_once()
     assert run.call_args.args == (data / "warmup.jsonl", data / "dev.jsonl", str(out))

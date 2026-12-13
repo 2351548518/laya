@@ -1020,7 +1020,7 @@ def main(argv=None):
         agent.model.set_attn_implementation({
             '': 'sdpa', 'text_config': args.text_attention, 'vision_config': 'sdpa', 'audio_config': 'eager',
         })
-    inherited_adapters = hasattr(agent.model, 'peft_config')
+    inherited_adapters = _is_adapter_model(agent.model)
     base = agent.model.get_base_model() if inherited_adapters else agent.model
     if base.grounding_head.architecture != 'single-v1':
         raise ValueError('expected compact single-box head')

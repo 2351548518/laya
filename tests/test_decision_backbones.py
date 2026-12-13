@@ -66,7 +66,8 @@ def test_native_qwen_candidate_scores_survive_left_padding_and_unequal_options()
     assert batched[0, 2] < -1000
 
 
-def test_merged_qwen_keeps_decision_and_box_inference_with_stale_peft_metadata():
+@pytest.mark.parametrize("stale_metadata", [False, True])
+def test_merged_qwen_keeps_decision_and_box_inference(stale_metadata):
     Qwen3_5ForConditionalGeneration = pytest.importorskip(
         "transformers.models.qwen3_5.modeling_qwen3_5").Qwen3_5ForConditionalGeneration
     peft = pytest.importorskip("peft")
@@ -86,11 +87,18 @@ def test_merged_qwen_keeps_decision_and_box_inference_with_stale_peft_metadata()
     ids = torch.tensor([[2, 3, 4, 5]])
     inputs = dict(input_ids=ids, attention_mask=torch.ones_like(ids), _candidate_positions=torch.tensor([[1, 3]]))
     assert _is_adapter_model(agent.model)
+    adapter_config = dict(agent.model.peft_config)
     with torch.no_grad():
         expected = agent._logits(inputs, 2)
         boxes = agent._grounding_outputs(inputs)
         agent.model = agent.model.merge_and_unload(safe_merge=True)
-        assert hasattr(agent.model, 'peft_config') and not _is_adapter_model(agent.model)
+        # PEFT versions differ in whether they remove the config on merge.
+        # 不同版本的 PEFT 合并权重后可能保留或清除配置，两种情况都要验证。
+        if stale_metadata:
+            agent.model.peft_config = adapter_config
+        elif hasattr(agent.model, "peft_config"):
+            del agent.model.peft_config
+        assert not _is_adapter_model(agent.model)
         torch.testing.assert_close(agent._logits(inputs, 2), expected, rtol=0, atol=0)
         for name, value in boxes.items():
             torch.testing.assert_close(agent._grounding_outputs(inputs)[name], value, rtol=0, atol=0)
