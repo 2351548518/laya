@@ -17,6 +17,13 @@ _SCHEDULING_MODALITIES = ("text", "image", "audio", "video")
 _SCHEDULING_BOX_TASKS = (None, "single", "multiple")
 
 
+def scheduling_tokens(row):
+    """Use zero for unmeasured lengths in both the index and the live batch."""
+    admission = row.get("training_admission")
+    tokens = admission.get("tokens") if isinstance(admission, dict) else None
+    return tokens if type(tokens) is int and tokens > 0 else 0
+
+
 def validate_training_row(row):
     """Validate the single training target after transport normalization."""
     questions = row.get("questions", {})
@@ -91,13 +98,8 @@ class IndexedTrainingRows:
                     try:
                         row = normalize_record(json.loads(line), self.path.parent, verify_media=False)
                         validate_training_row(row)
-                        admission = row.get("training_admission")
-                        tokens = admission.get("tokens") if isinstance(admission, dict) else None
-                        # Zero keeps the scheduler's existing fallback for unmeasured rows.
-                        # 用零标记没有可靠长度的记录，沿用调度器原有的回退策略。
-                        if type(tokens) is not int or tokens < 1:
-                            tokens = 0
-                        elif tokens > token_limit:
+                        tokens = scheduling_tokens(row)
+                        if tokens > token_limit:
                             self._large_token_counts[len(self.offsets)] = tokens
                             tokens = 0
                         self._tokens.append(tokens)

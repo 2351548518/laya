@@ -22,7 +22,8 @@ from torch.nn import functional as F
 from .training.checkpoint import _atomic_json, load_checkpoint, save_checkpoint
 from .training.config import TrainingConfig, load_training_config
 from .training.dataset import (
-    IndexedTrainingRows, load_training_rows, load_training_split, visual_row_validator,
+    IndexedTrainingRows, load_training_rows, load_training_split, scheduling_tokens,
+    validate_training_row, visual_row_validator,
     validate_visual_training as validate_visual_training,
 )
 from .training.distributed import distributed_context
@@ -167,9 +168,8 @@ def _training_rows_for_rank(window, rank, world_size, config, *, step=0):
         return window[rank::world_size]
     buckets = {}
     for index, row in enumerate(window):
-        admission = row.get("training_admission")
-        length = admission.get("tokens") if isinstance(admission, dict) else None
-        if type(length) is not int or length < 1:
+        length = scheduling_tokens(row)
+        if not length:
             return window[rank::world_size]
         modality = record_modality(row)
         task = row.get("grounding", {}).get("task")
@@ -256,7 +256,7 @@ def _training_question(qdef, option_rng):
 
 def _decision_input_order(rows, config):
     if getattr(config, 'length_bucketing', False):
-        return sorted(rows, key=lambda row: row.get('training_admission', {}).get('tokens', 0))
+        return sorted(rows, key=scheduling_tokens)
     return rows
 
 
@@ -594,14 +594,14 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
         if row.get("group") is not None:
             decision_groups.add(_decision_group(row))
 
-    def check_single_box(row):
+    def validate_input(split, row):
         if cfg.slots == 1 and row.get("grounding", {}).get("task") == "multiple":
             raise ValueError("single-box training requires a single-target view; never relabel multi-object annotations as one box")
+        if row_validator is not None:
+            row_validator(split, row)
 
     def validate_split(row):
-        check_single_box(row)
-        if row_validator is not None:
-            row_validator("train", row)
+        validate_input("train", row)
         group = row.get("group")
         if group in dev_groups:
             raise ValueError("grounding train/dev image groups overlap")
@@ -611,9 +611,7 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
             local_box_strata.append(box_batch_stratum(row))
 
     for row in dev:
-        check_single_box(row)
-        if row_validator is not None:
-            row_validator("dev", row)
+        validate_input("dev", row)
     rows = load_training_split(train_data, validate_split, ctx)
     indexed = isinstance(rows, IndexedTrainingRows)
     box_strata = None
@@ -657,11 +655,16 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
         {'parameters': sum(parameter.numel() for parameter in group['params'])} for group in optimizer.param_groups]
     ctx.synchronize_parameters(params)
     replay = []
-    if replay_data:
+    if replay_data and cfg.replay_fraction:
         replay = [row for row in load_rows(replay_data)
                   if row.get("group") not in dev_groups and _decision_group(row) not in decision_groups]
         if agent.model_type not in {"gemma4", "qwen2_5_omni", "qwen2_5_omni_thinker", "gemma3n"}:
             replay = [r for r in replay if not (isinstance(r["state"], dict) and r["state"].get("audio") is not None)]
+        # Both update paths consume exactly one question from each sampled row.
+        # 两种更新方式都只读取每条样本的一个问题，回放数据也要提前校验。
+        for row in replay:
+            validate_training_row(row)
+            validate_input("train", row)
     rng = random.Random(cfg.seed)
     option_rng = random.Random(cfg.seed + 1009 * (ctx.rank + 1)) if cfg.shuffle_options else None
     order = list(range(len(rows))) if box_strata is None else []

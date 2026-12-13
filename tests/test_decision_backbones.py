@@ -185,7 +185,7 @@ def test_indexed_training_preserves_unicode_labels_random_access_and_validation(
 
 
 def test_indexed_scheduler_matches_full_jsonl_windows(tmp_path):
-    from laya_multimodal.train import _training_rows_for_rank
+    from laya_multimodal.train import _decision_input_order, _training_rows_for_rank
     from laya_multimodal.training.dataset import IndexedTrainingRows
 
     question = {"q": {"type": "noul", "instructions": "Does this require review?"}}
@@ -215,6 +215,9 @@ def test_indexed_scheduler_matches_full_jsonl_windows(tmp_path):
     replica = IndexedTrainingRows(path, None, index=shared)
     replica.stream.close()
     assert replica.scheduling_rows([-1])[0]["row_index"] == len(rows) - 1
+    config = TrainingConfig(length_bucketing=True)
+    unmeasured = [full[6], full[5], {**full[0], "training_admission": None}]
+    assert _decision_input_order([full[0], *unmeasured, full[1]], config) == [*unmeasured, full[1], full[0]]
     for window in ([4, 0, 1, 7, 8, 2, 3], [0, 5, 1], [2, 6, 8]):
         scheduled = replica.scheduling_rows(window)
         for assignment in ("fixed", "rotating"):

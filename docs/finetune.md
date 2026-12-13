@@ -135,7 +135,7 @@ uses the model's observed IoU against the target.
 | `stratify_box_batches` | Spread Box examples, including small positive boxes, across updates in proportion to their counts in the training split. |
 | `micro_batch`, `max_micro_tokens` | Limit sample count and padded tokens when grouping compatible examples. Starter values are 4 and 16,384. |
 | `max_len` | Context limit for one processed request, including media tokens. The starter value is 16,384. |
-| `length_bucketing`, `balance_ranks` | Group similar lengths and spread admitted work across ranks. |
+| `length_bucketing`, `balance_ranks` | Group decision inputs by token count and distribute work across ranks. If a batch lacks reliable lengths, rank assignment falls back to round-robin. |
 | `rank_assignment` | With `balance_ranks` and token estimates for the window, `rotating` cycles its shards across ranks. The default is `fixed`. |
 | `rank_metrics_every` | Set the per-rank profiling interval in optimizer updates. The default is 0 (disabled). |
 | `video_cache_dir`, `video_cache_size`, `prefetch_video` | Control disk caching, in-memory clips per rank and background decoding in batched decision training. In head warmup, prefetch can prepare one upcoming optimizer batch while the current batch runs. |
@@ -255,6 +255,7 @@ also appear in `train.log`. [Evaluation guide](benchmarks.md)
 ## Use the Python training API
 
 For Python calls use `TrainingConfig` and `train_multimodal` in `laya_multimodal.train`.
-Replay uses the same group keys as the training split and excludes rows that overlap either development split.
+Replay excludes groups that overlap either development split. Each remaining replay record must
+contain one labelled question and pass the same training input checks as the main split.
 Both the command and the Python API use this trainer. Run held-out evaluation and calibration
 on its saved checkpoints. [Training API](reference/train.md)

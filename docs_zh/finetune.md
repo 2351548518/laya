@@ -131,7 +131,7 @@ python -m json.tool "$work/native/test.jsonl"
 | `stratify_box_batches` | 按训练集中的比例将 Box 和小框样本分配到各步。 |
 | `micro_batch`、`max_micro_tokens` | 组合兼容样本时限制样本数和补齐 token 数，入门配置为 4 和 16,384。 |
 | `max_len` | 单条请求经处理后的上下文上限，包含媒体 token。入门配方为 16,384。 |
-| `length_bucketing`、`balance_ranks` | 将长度相近的请求分组，平衡每个 rank 的已准入负载。 |
+| `length_bucketing`、`balance_ranks` | 按 token 数将决策请求分组，并在各 rank 间分配负载。如果批次中有样本缺少可靠的长度记录，则按样本顺序轮流分配给各 rank。 |
 | `rank_assignment` | 启用 `balance_ranks` 且批次有 token 数估计时，`rotating` 按步轮换分片对应的 rank。默认是 `fixed`。 |
 | `rank_metrics_every` | 设置逐 rank 性能采样的间隔步数，默认为 0（关闭）。 |
 | `video_cache_dir`、`video_cache_size`、`prefetch_video` | 分别控制磁盘缓存、每个 rank 的内存缓存和决策批训练中的后台视频解码。头部预热可以在当前步计算期间预取下一步的批次。 |
@@ -240,5 +240,5 @@ Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、�
 ## 使用 Python 训练接口
 
 Python 调用使用 `laya_multimodal.train` 中的 `TrainingConfig` 和 `train_multimodal`。
-回放使用与训练相同的分组键，排除与任一开发集分组重叠的记录。
+回放会排除与任一开发集分组重叠的记录。其余回放记录每条只能包含一个有标注的问题，并须通过与训练集相同的输入校验。
 命令行和 Python API 使用同一训练器。使用保存的检查点进行独立评测和校准。 [训练 API](reference/train.md)

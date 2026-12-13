@@ -896,6 +896,28 @@ def test_joint_training_excludes_decision_development_groups_from_replay(tmp_pat
     assert updated_states[-1] == "other source"
 
 
+def test_replay_requires_single_question_and_training_admission(tmp_path):
+    from laya_multimodal.models.grounding import GroundingHead
+    from laya_multimodal.train import TrainingConfig, train_multimodal
+    from laya_multimodal.training.dataset import visual_row_validator
+
+    agent = tiny_agent()
+    agent.model.grounding_head = GroundingHead(8, 16, 1, "single-v1")
+    sample = {"state": "test", "questions": {"x": Q["present"]}, "expected": {"x": True}}
+    train, dev, replay = (tmp_path / f"{split}.jsonl" for split in ("train", "dev", "replay"))
+    train.write_text(json.dumps(dict(sample, training_admission={"processor": str(tmp_path)})))
+    dev.write_text(json.dumps(dict(sample, state="development")))
+    options = dict(agent=agent, config=TrainingConfig(train_readout_in_warmup=True, replay_fraction=.5),
+                   row_validator=visual_row_validator(tmp_path, None, True), replay_data=replay)
+    replay.write_text(json.dumps(dict(sample, questions={"x": Q["present"], "y": Q["present"]},
+                                      expected={"x": True, "y": False})))
+    with pytest.raises(ValueError, match="exactly one question"):
+        train_multimodal(train, dev, tmp_path / "output", **options)
+    replay.write_text(json.dumps(sample))
+    with pytest.raises(ValueError, match="processor admission"):
+        train_multimodal(train, dev, tmp_path / "output", **options)
+
+
 def test_evaluation_respects_padded_token_budget_without_truncating():
     agent = tiny_agent()
     lengths = {"short": 2, "medium": 4, "long": 9, "tail": 3}
