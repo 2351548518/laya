@@ -22,8 +22,7 @@ and media identity. Resolve each relative media path from the JSONL file's direc
 | --- | --- |
 | `warmup.jsonl` | Examples for head warmup. This split can be drawn from the training data. |
 | `train.jsonl` | Decision and single-box examples for joint fine-tuning. |
-| `dev.jsonl` | Single-box development data for checkpoint selection. |
-| `decision_dev.jsonl` | Decision development data for checkpoint selection. |
+| `dev.jsonl` | All development decisions and Box rows. Keep one question per record. [Development sampling](#development-sampling) |
 | `calibration.jsonl` | Separate labeled data to fit decision probabilities. |
 | `test.jsonl` | Held-out decisions and boxes for the final evaluation. |
 
@@ -49,7 +48,7 @@ that you prepared for each split. Choose a new output directory.
 data=multimodal-data/example/native
 python scripts/multimodal/prepare_dataset.py --training \
   --split train=path/to/train.jsonl --split warmup=path/to/warmup.jsonl \
-  --split dev=path/to/box-dev.jsonl --split decision_dev=path/to/decision-dev.jsonl \
+  --split dev=path/to/dev.jsonl \
   --split calibration=path/to/calibration.jsonl --split test=path/to/test.jsonl \
   --out "$data"
 ```
@@ -133,14 +132,14 @@ uses the model's observed IoU against the target.
 | --- | --- |
 | `global_batch_size` | Records per optimizer step across all ranks. The starter value is 64. |
 | `stratify_box_batches` | Spread Box examples, including small positive boxes, across updates in proportion to their counts in the training split. |
-| `micro_batch`, `max_micro_tokens` | Limit sample count and padded tokens when grouping compatible examples. Starter values are 4 and 16,384. |
+| `micro_batch`, `max_micro_tokens` | Limit sample count and padded tokens when grouping compatible examples. Warmup uses 4 and 16,384. LoRA uses 2 and 8,192. |
 | `max_len` | Context limit for one processed request, including media tokens. The starter value is 16,384. |
 | `length_bucketing`, `balance_ranks` | Group decision inputs by token count and distribute work across ranks. If a batch lacks reliable lengths, rank assignment falls back to round-robin. |
 | `rank_assignment` | With `balance_ranks` and token estimates for the window, `rotating` cycles its shards across ranks. The default is `fixed`. |
-| `rank_metrics_every` | Set the per-rank profiling interval in optimizer updates. The default is 0 (disabled). |
-| `video_cache_dir`, `video_cache_size`, `prefetch_video` | Control disk caching, in-memory clips per rank and background decoding in batched decision training. In head warmup, prefetch can prepare one upcoming optimizer batch while the current batch runs. |
-| `activation_offload_min_tokens` | Offload saved activations to CPU for sufficiently large training microbatches. |
-| `fused_adamw`, `--qwen-training-delta` | Select fused AdamW or the local Qwen gated-delta scan, respectively. |
+| `rank_metrics_every` | Profile each rank every 100 LoRA updates. Warmup disables profiling (0). |
+| `video_cache_dir`, `video_cache_size`, `prefetch_video` | Warmup caches on disk. LoRA prefetches video and keeps up to 24 clips in memory per rank with disk caching disabled. |
+| `activation_offload_min_tokens` | LoRA offloads saved activations to CPU at 4,096 padded tokens or more. |
+| `fused_adamw`, `--qwen-training-delta` | LoRA enables fused AdamW. The CLI flag independently enables the local Qwen gated-delta scan. |
 | `shuffle_options` | Permute order-safe choices and realign targets to the original keys. |
 | `distributed_decision_eval` | Shard decision evaluation with `decision_eval_micro_batch=1` and restore the original order for reporting. |
 | `distributed_grounding_eval` | Sample the same Box development rows, then shard them across ranks and combine counts and IoU sums. |
@@ -153,8 +152,8 @@ Keep the indexed file fixed through training and resume. Video prefetch uses one
 worker per rank. Head warmup skips lookahead before development evaluation and
 when replay is active. LoRA and full training prefetch within the current batch.
 
-Set `stratify_box_batches` to `true` for mixed decision and Box training when random
-sampling leaves some updates with few Box examples. The sampler shuffles within each
+The LoRA recipe enables `stratify_box_batches`, `balance_ranks` and both distributed
+evaluation settings. The sampler shuffles within each
 group and uses every record once per full epoch, with quotas rounded per batch. Small boxes
 cover less than 2% of the image area. Set `replay_fraction` to 0 when using this sampling
 mode with a replay set.
@@ -172,14 +171,26 @@ Use the same settings when comparing checkpoints.
 
 ## Learning rates
 
-For Qwen LoRA, the visual encoder stays frozen. The starter recipe trains language adapters,
-the visual merger and both readouts. Set their peak rates with `learning_rate`,
-`projector_learning_rate` and `head_learning_rate`, respectively. In the starter head
-recipe, both heads use `head_learning_rate`. Each stage has its own learning-rate schedule.
-The starter recipes ramp up over the first 5% of scheduled optimizer updates, then use
-cosine decay toward 10% of each group's peak. The `warmup_ratio` controls that ramp within the
-current stage.
-[Optimizer groups and worked updates](project-readme/training-method.md#optimizer-step)
+The current Qwen LoRA recipe (E) freezes the vision encoder and uses four peak learning rates.
+Head warmup freezes the backbone and trains the two heads together at `3e-4` with no EMA.
+
+| Trainable component in `configs/train.json` | Setting | Peak |
+| --- | --- | ---: |
+| Language LoRA adapters | `learning_rate` | `5e-5` |
+| Visual merger | `projector_learning_rate` | `2e-5` |
+| Decision head | `head_learning_rate` | `2e-4` |
+| Box head | `box_learning_rate` | `1e-4` |
+
+Each stage ramps up over the first 5% of its own optimizer updates, then applies cosine decay
+toward 10% of each peak. Omit `box_learning_rate` to share the decision head's optimizer group.
+[Worked update for the published checkpoint](project-readme/training-method.md#optimizer-step)
+
+After each optimizer step, `box_ema_decay=0.99` updates only the Box head's exponential moving
+average (EMA). The average starts at the initial weights and retains about 37% of their contribution
+after 100 updates. Training gradients use the live parameters. Development evaluation, selection
+and the exported `best/` and `last/` use the averaged Box head. Recovery snapshots store the live
+weights alongside `box_ema.safetensors`. Omit `box_ema_decay` to disable EMA. Start a new run if
+the optimizer groups, EMA, development data or selected view changes.
 
 ## Small Box targets
 
@@ -209,15 +220,48 @@ For example, if `steps` is 1,500 and `selected_step` is 1,000, find step 1,000 i
 the weights at the start of this stage. Automatic benchmark runs record the same pair as
 `training_steps` and `selected_step` in `evaluation/summary.json`.
 
-Before comparing two training curves, check `dev_sha256` and `decision_dev_sha256` in each
-report. They identify the full Box and decision development files. Also compare `config.eval_limit`,
-which controls the size of the Box sample. `train_sha256` identifies the training split for this stage.
+## Development sampling
+
+Use one `dev.jsonl` for decisions and Box targets. The loader identifies Box supervision after
+normalizing each request. It checks the entire development set for group overlap with training
+before applying Box sampling. The decision metrics always use all decision questions.
+
+For reproducible sampling, add `dev_views` beside the request. Its values are one-based positions
+in named samples. For example, `"dev_views": {"joint": 669, "balanced": 669, "probe": 167}`
+places the same record at position 669 in `joint` and `balanced`, and 167 in `probe`. Other rows remain available for full
+evaluation. Set `box_dev_view` in the recipe. On a marked dataset, an unknown name,
+a duplicate or missing position, or a view larger than `eval_limit` stops the run. If the file has
+no views or the recipe omits the name, the trainer samples up to `eval_limit` Box rows with seed 0.
+
+| Fixed sample in the prepared Qwen data | Box rows | What it measures |
+| --- | ---: | --- |
+| `joint` | 1,536 | 512 original English queries and 512 English–Chinese pairs on 1,024 distinct images |
+| `balanced` | 1,024 | All pairs in `joint`, half referring expressions and half open vocabulary |
+| `probe` | 256 | A fixed subset of 128 pairs for frequent checks |
+
+Head warmup and LoRA use the same `joint` sample and all 1,624 decisions. Both stages score
+the same 3,160 requests at each evaluation. The full development file contains 25,679 rows, including 24,055 Box questions.
+Run `scripts/multimodal/evaluate.py --dev` for [full-file evaluation](benchmarks.md#accuracy-and-calibration).
+For earlier datasets with separate `dev.jsonl` and `decision_dev.jsonl`, keep both files together.
+Avoid leaving a second decision file beside a mixed split.
+
+Use the same `pair_id`, image and target box in both languages. Label the paired rows with
+`box_dev_slice` values `reference_en`, `reference_zh`, `open_en` and `open_zh`. Each contributes
+256 rows to `joint`. The other 512 rows include `anchor_tiny` (area below 0.5%) and `anchor_other`.
+Each positive question has the same weight. Compare languages within the same domain and count
+independent images when estimating uncertainty. Open vocabulary can include familiar categories.
+
+The `DEV_DATA` log entry records the selected view and counts. Check `dev_sha256`, `box_dev_view`
+and `config.eval_limit` before comparing curves. For separate files also check `decision_dev_sha256`.
+Tagged samples report counts, Acc@0.5, Acc@0.75 and mIoU by slice, source and area.
+SwanLab logs slices under `dev/box/slice/` and areas under `dev/box/area/`.
 
 ## Resume and monitor
 
-`checkpoint_every` is zero by default in both starter recipes. Set it to a positive optimizer
-update interval before launching a resumable run. The trainer publishes snapshots at that
-interval, after periodic development evaluation and at the last update. It keeps the newest
+LoRA sets `checkpoint_every=250` and evaluates development data every 500 updates.
+Warmup evaluates every 250 updates and disables recovery snapshots unless you set a positive
+`checkpoint_every`. When enabled, the trainer publishes snapshots at that interval, after
+periodic development evaluation and at the last update. It keeps the newest
 snapshot and its immediate predecessor. The latest logged step can be ahead of the saved step.
 For resume, use the stage directory or a published snapshot under `optimizer-checkpoints/`.
 

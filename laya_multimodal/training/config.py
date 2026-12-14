@@ -74,6 +74,9 @@ class TrainingConfig:
     rank_assignment: str = "fixed"
     rank_metrics_every: int = 0
     distributed_grounding_eval: bool = False
+    box_learning_rate: float | None = None
+    box_ema_decay: float | None = None
+    box_dev_view: str | None = None
 
     def validate(self):
         """Reject malformed recipe values before loading data or initializing a model."""
@@ -102,9 +105,15 @@ class TrainingConfig:
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(key + " must be a nonnegative integer")
 
-        for key in ("learning_rate", "head_learning_rate", "projector_learning_rate"):
+        if self.box_dev_view is not None and (
+                not isinstance(self.box_dev_view, str) or not self.box_dev_view.strip()):
+            raise ValueError("box_dev_view must be a nonempty name or None")
+        if self.box_ema_decay is not None and (
+                not _is_finite_number(self.box_ema_decay) or not 0 < self.box_ema_decay < 1):
+            raise ValueError("box_ema_decay must lie in (0,1) or be None")
+        for key in ("learning_rate", "head_learning_rate", "projector_learning_rate", "box_learning_rate"):
             value = getattr(self, key)
-            if key == "projector_learning_rate" and value is None:
+            if key in ("projector_learning_rate", "box_learning_rate") and value is None:
                 continue
             if not _is_finite_number(value) or value <= 0:
                 raise ValueError(key + " must be finite and positive")

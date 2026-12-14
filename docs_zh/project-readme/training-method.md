@@ -2,6 +2,9 @@
 
 [English](../../docs/project-readme/training-method.md) · **简体中文**
 
+本页的数值与流程图对应已发布模型的训练记录。新实验使用[当前学习率与定位头 EMA](../finetune.md#learning-rates)
+和[统一开发集](../finetune.md#development-sampling)。
+
 两个监督训练阶段统一使用 `python -m laya_multimodal.train`。头部预热从原始 Qwen3.5-4B 权重
 开始，联合 LoRA 监督微调（SFT）从预热选中的检查点开始。每条 JSONL 记录根据题型计算决策或单框损失，
 两个分支的梯度在 `train_multimodal` 的优化器循环中汇总。

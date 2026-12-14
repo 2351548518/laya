@@ -79,6 +79,9 @@
 
 ## 选模、评测与续训
 
+以下数字对应已发布模型的原始训练记录。新实验统一从 `dev.jsonl` 读取两类题目，
+详见[开发集抽样](../finetune.md#development-sampling)。
+
 - `decision_dev.jsonl` 包含 1,624 条决策，报告总体、按模态和按类型的准确率，以及 NLL、Brier 和 ECE。`dev.jsonl` 共有 23,269 条定位验证记录。SFT 在线评测固定抽取 512 条，其中 449 条是正框，用于计算平均 IoU 和 Acc@IoU≥0.5。
 - 预热按决策模态宏平均与定位指标的联合分选模。SFT 对单框 Acc@IoU≥0.5 与决策模态宏平均取调和平均，从 `sft/initial` 的评测起比较。保存 `best` 还要求各模态决策相对基线退化不超过 3 个百分点，定位退化不超过 5 个百分点。
 - `checkpoint_latest.json` 指向最近的可恢复快照。`training/checkpoint.py` 保存训练权重、优化器、采样顺序、各 rank 随机状态、历史评测和运行标识。训练器保留最近两个完整快照。续训使用原模型、数据、配置和 rank 数。 [本地启动和续训](multimodal.md#resume)

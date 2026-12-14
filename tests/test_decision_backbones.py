@@ -162,6 +162,17 @@ def test_joint_optimizer_applies_head_and_projector_rates_without_duplicates():
         expected = 1e-4 if name.startswith(('decision_scorer', 'grounding_head', 'lm_head')) else 3e-5 if name.startswith('embed_audio') else 2e-5
         assert group['lr'] == group['base_lr'] == expected
         assert group['weight_decay'] == (0. if parameter.ndim < 2 else .01)
+    split = optimizer_groups(model, 2e-5, 1e-4, 3e-5, box_lr=5e-5)
+    split_params = {id(p): group for group in split for p in group['params']}
+    assert split_params.keys() == assigned.keys()
+    assert len(assigned) == sum(len(g['params']) for g in split)
+    for name, parameter in model.named_parameters():
+        if parameter.requires_grad:
+            group = split_params[id(parameter)]
+            previous = assigned[id(parameter)]
+            assert group['weight_decay'] == previous['weight_decay']
+            expected = ('box', 5e-5) if name.startswith('grounding_head.') else (previous['name'], previous['lr'])
+            assert (group['name'], group['base_lr']) == expected
 
 
 @pytest.mark.parametrize("portable", [False, True])

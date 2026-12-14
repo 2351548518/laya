@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from laya_multimodal.evaluation.evaluator import file_fingerprint
 from laya_multimodal.train import grounding_metrics, load_training_rows
 from laya_multimodal.models.multimodal import MultimodalAgent
-from laya_multimodal.data import load_rows
+from laya_multimodal.data import load_rows, partition_records
 from laya_multimodal.evaluation.native_metrics import harmonic_accuracy as harmonic_accuracy
 from laya_multimodal.evaluation.native_benchmarks import (
     BenchmarkSettings, collect_benchmark_shard, collect_native_predictions, evaluation_file_identity, load_benchmark_suites,
@@ -22,6 +22,7 @@ from laya_multimodal.training.distributed import distributed_context
 def _build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--model', required=True)
+    parser.add_argument('--dev', type=Path, help='Score every decision and Box row in a combined development file')
     parser.add_argument('--decisions', type=Path)
     parser.add_argument('--grounding', type=Path)
     parser.add_argument('--suite-manifest', type=Path, help='manifest from prepare_dataset.py')
@@ -39,14 +40,16 @@ def _build_parser():
 
 
 def _load_suites(args, parser):
-    individual = args.decisions or args.grounding
+    if args.dev and (args.decisions or args.grounding):
+        parser.error('--dev cannot be combined with --decisions or --grounding')
+    individual = args.dev or args.decisions or args.grounding
     if args.all_suites:
         if not args.suite_manifest or args.suite or individual:
             parser.error('--all-suites requires --suite-manifest without individual inputs')
     elif bool(args.suite_manifest) != bool(args.suite) or (args.suite_manifest and individual):
         parser.error('Use --suite and --suite-manifest together, or pass individual files')
     elif not args.suite_manifest and not individual:
-        parser.error('Provide --decisions, --grounding, or a named suite')
+        parser.error('Provide --dev, --decisions, --grounding, or a named suite')
     if args.suite_manifest is None:
         return {}
     try:
@@ -60,6 +63,7 @@ def _load_suites(args, parser):
 
 def _evaluate_input_files(agent, args, settings):
     sources = {name: (path, loader) for name, path, loader in (
+        ("dev", args.dev, load_training_rows),
         ("decisions", args.decisions, load_rows), ("grounding", args.grounding, load_training_rows),
     ) if path is not None}
     datasets, revisions, rows = {}, {}, {}
@@ -69,6 +73,8 @@ def _evaluate_input_files(agent, args, settings):
         revisions[name] = evaluation_file_identity(path)
         datasets[name] = dict(path=str(path.resolve()), sha256=file_fingerprint(path))
         rows[name] = loader(path)
+    if args.dev:
+        rows["decisions"], rows["grounding"] = partition_records(rows.pop("dev"))
     part = collect_native_predictions(agent, rows.get("decisions", []), rows.get("grounding", []),
                                       grounding_metrics, settings)
     result = score_native_predictions(agent, [part])
@@ -84,7 +90,7 @@ def _evaluate_single(args, parser, settings, suite):
     if int(os.environ.get("WORLD_SIZE", "1")) > 1:
         parser.error('torchrun requires --all-suites')
     output = args.out.resolve()
-    for source in (args.decisions, args.grounding, suite.path if suite else None, args.suite_manifest):
+    for source in (args.dev, args.decisions, args.grounding, suite.path if suite else None, args.suite_manifest):
         if source and (output == source.resolve() or
                        (output.is_file() and source.is_file() and output.samefile(source))):
             parser.error('--out must refer to a separate file from the input datasets')

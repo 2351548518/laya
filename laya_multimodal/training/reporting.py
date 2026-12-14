@@ -61,6 +61,9 @@ def development_metrics(report):
         for label, scores in decision.get(section, {}).items():
             metrics.update(_scalars(f"dev/{name}/{label}", scores, _DECISION_FIELDS))
     metrics.update(_scalars("dev/box", report, _BOX_FIELDS))
+    for dimension, prefix in (("by_area", "area"), ("by_slice", "slice")):
+        for label, scores in report.get(dimension, {}).items():
+            metrics.update(_scalars(f"dev/box/{prefix}/{label}", scores, ("n", "acc_iou50", "acc_iou75", "miou")))
     modalities = [value for key, value in metrics.items()
                   if key.startswith("dev/modality/") and key.endswith("/accuracy")]
     if modalities:

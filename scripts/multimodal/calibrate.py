@@ -11,8 +11,9 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from laya_multimodal.models.multimodal import MultimodalAgent
 from laya_multimodal.models.modality_calibration import calibrate_multimodal
-from laya_multimodal.data import check_splits, load_rows
+from laya_multimodal.data import check_splits, load_rows, partition_records, read_records
 from laya_multimodal.evaluation.native_metrics import collect_records, metrics
+from laya_multimodal.training.dataset import validate_training_row
 
 
 @torch.no_grad()
@@ -91,6 +92,20 @@ def calibration_passes(raw, changed):
     return not failures, failures
 
 
+def validation_rows(path, kind):
+    """Use the relevant targets from a mixed development file for each calibrator."""
+    decisions, boxes = partition_records(read_records(path))
+    rows = boxes if kind == "box" else decisions
+    if not rows:
+        raise ValueError(f"No {kind} validation rows in {path}")
+    if kind == "box":
+        for row in rows:
+            validate_training_row(row)
+    elif any("expected" not in row and "gold" not in row for row in rows):
+        raise ValueError(f"{path} needs expected (or gold) labels")
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--model', required=True)
@@ -105,7 +120,7 @@ def main():
     if args.kind == 'box':
         from laya_multimodal.train import load_training_rows
         reader = load_training_rows
-    rows, development = reader(args.calibration), reader(args.validation)
+    rows, development = reader(args.calibration), validation_rows(args.validation, args.kind)
     check_splits(calibration=rows, development=development)
     agent = MultimodalAgent(args.model, device=args.device)
     if args.video_cache:

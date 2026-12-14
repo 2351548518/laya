@@ -1,6 +1,7 @@
 """Decision losses, LoRA setup and optimizer policy for joint training."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import math
 from typing import Dict
 
@@ -117,14 +118,48 @@ def expand_lora(model, scope):
         config.target_modules = pattern
 
 
-def optimizer_groups(model, learning_rate, head_lr=None, projector_lr=None):
-    """Separate decision head, language adapters and native media projectors."""
+class BoxHeadEMA:
+    """Track a detached FP32 copy for evaluation without smoothing the shared backbone."""
+
+    def __init__(self, head, decay):
+        self.head = head
+        self.decay = decay
+        self.shadow = {name: p.detach().clone() for name, p in head.named_parameters()}
+
+    @torch.no_grad()
+    def update(self):
+        for name, param in self.head.named_parameters():
+            self.shadow[name].lerp_(param, 1. - self.decay)
+
+    @contextmanager
+    def average_parameters(self):
+        # Preserve Parameter identities and the live Adam weights, even if evaluation fails.
+        # 仅在评测及导出时临时换值，异常退出也要恢复优化器对应的原始权重。
+        live = {name: p.detach().clone() for name, p in self.head.named_parameters()}
+        try:
+            self.head.load_state_dict(self.shadow)
+            yield
+        finally:
+            self.head.load_state_dict(live)
+
+
+def optimizer_groups(model, learning_rate, head_lr=None, projector_lr=None, *, box_lr=None):
+    """Keep the original joint head group unless a separate Box rate is requested."""
     groups = {}
+    rates = {"adapter": learning_rate, "projector": projector_lr or learning_rate,
+             "head": head_lr or learning_rate, "box": box_lr}
     for name, parameter in model.named_parameters():
         if not parameter.requires_grad:
             continue
-        kind = "head" if any(k in name for k in ("lm_head", "decision_scorer", "grounding_head")) else "projector" if any(k in name for k in ("embed_audio", "embed_vision", "visual.merger")) else "adapter"
-        lr = (head_lr or learning_rate) if kind == "head" else (projector_lr or learning_rate) if kind == "projector" else learning_rate
+        if "grounding_head" in name and box_lr is not None:
+            kind = "box"
+        elif any(k in name for k in ("lm_head", "decision_scorer", "grounding_head")):
+            kind = "head"
+        elif any(k in name for k in ("embed_audio", "embed_vision", "visual.merger")):
+            kind = "projector"
+        else:
+            kind = "adapter"
+        lr = rates[kind]
         decay = 0.0 if parameter.ndim < 2 or "norm" in name else 0.01
         key = kind, lr, decay
         groups.setdefault(key, []).append(parameter)

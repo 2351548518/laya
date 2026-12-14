@@ -1,10 +1,42 @@
-"""Preserve the data mixture while spreading Box examples across optimizer batches."""
+"""Select fixed development samples and balance Box examples across optimizer batches."""
 from __future__ import annotations
+
+import random
 
 from ..models.grounding import SMALL_BOX_AREA, box_area
 
 
 DECISION, EMPTY_BOX, POSITIVE_BOX, SMALL_BOX = range(4)
+
+
+def select_box_development(rows, view, limit):
+    """Resolve one ordered view of dev.jsonl, falling back to seeded sampling on unmarked data."""
+    if view is None or not any("dev_views" in row for row in rows):
+        return (random.Random(0).sample(rows, min(len(rows), limit)) if limit else rows), None
+
+    # One request can serve several evaluation schedules without being stored twice.
+    # 每条题目在各子集内独立编号，避免重复存储，也避免排序变化拆散中英文题对。
+    positions = {}
+    for row in rows:
+        views = row.get("dev_views", {})
+        if not isinstance(views, dict):
+            raise ValueError("dev_views must map names to one-based positions")
+        if view not in views:
+            continue
+        position = views[view]
+        if type(position) is not int or position < 1 or position in positions:
+            raise ValueError(f"invalid or duplicate dev_views position for {view!r}")
+        label = row.get("box_dev_slice")
+        if "box_dev_slice" in row and (not isinstance(label, str) or not label.strip()):
+            raise ValueError("box_dev_slice must be a nonempty string")
+        positions[position] = row
+    if not positions:
+        raise ValueError(f"no development rows for box_dev_view={view!r}")
+    if max(positions) != len(positions):
+        raise ValueError(f"missing dev_views position for {view!r}")
+    if limit and limit < len(positions):
+        raise ValueError(f"eval_limit would truncate box_dev_view={view!r}")
+    return [positions[i] for i in range(1, len(positions) + 1)], view
 
 
 def box_batch_stratum(row):

@@ -20,10 +20,17 @@
 model=models/jev-multimodal-qwen3.5-4b
 data=multimodal-data/example/native
 
+python scripts/multimodal/evaluate.py --model "$model" --dev "$data/dev.jsonl" \
+  --device cuda:0 --out multimodal-runs/eval/dev.json
+
 python scripts/multimodal/evaluate.py --model "$model" \
   --suite-manifest "$data/manifest.json" --suite test \
   --device cuda:0 --out multimodal-runs/eval/test.json
 ```
+
+`--dev` 会评测混合开发集的所有题目，按题型分别计算决策和定位指标。训练选模只评测
+[固定定位子集](finetune.md#development-sampling)，两种结果应分开报告。开发集参与选模，
+对外报告泛化表现时请使用独立测试集。
 
 上下文上限依次取命令行 `--max-len`、分片的 `max_len`、检查点配置中第一个已设置的值。
 `--micro-batch` 和 `--grounding-micro-batch` 分别限制决策与定位微批的最大条数，默认均为 1。
@@ -86,12 +93,13 @@ python scripts/multimodal/evaluate.py --model "$model" \
 
 ```bash
 python scripts/multimodal/calibrate.py --model "$model" \
-  --calibration "$data/calibration.jsonl" --validation "$data/decision_dev.jsonl" \
+  --calibration "$data/calibration.jsonl" --validation "$data/dev.jsonl" \
   --out multimodal-runs/eval/calibrated
 ```
 
-拟合未通过验证检查时，决策校准会保留原始概率。校准 Box 置信度时使用 `--kind box` 并提供
-两份互不重叠的单框文件。拟合目标是有标注框的样本达到 IoU ≥ 0.5 的概率，验证集 Brier 分数
+默认只用混合开发集中的决策题验证概率校准。若未通过检查，保留原始概率。校准定位置信度时，
+指定 `--kind box`，将 `--calibration` 指向独立的单框校准文件。此时只用开发集的定位题验证。
+拟合目标是有标注框的样本达到 IoU ≥ 0.5 的概率，验证集 Brier 分数
 改善时才保存拟合参数。GGUF 运行时读取原始定位质量分，导出时使用 Box 校准前的检查点。
 [单框置信度语义](grounding.md#prediction-contract)
 

@@ -23,8 +23,7 @@
 | --- | --- |
 | `warmup.jsonl` | 预热模型头，可从训练集抽取。 |
 | `train.jsonl` | 联合微调用的决策与单框样本。 |
-| `dev.jsonl` | 单框定位开发集，用于选取检查点。 |
-| `decision_dev.jsonl` | 决策开发集，用于选取检查点。 |
+| `dev.jsonl` | 统一开发集。每行一道决策题或定位题，按题型分别计分。[选模抽样](#development-sampling) |
 | `calibration.jsonl` | 用于拟合决策概率校准的独立标注数据。 |
 | `test.jsonl` | 最终评测的留出集，可包含决策与单框样本。 |
 
@@ -48,7 +47,7 @@
 data=multimodal-data/example/native
 python scripts/multimodal/prepare_dataset.py --training \
   --split train=path/to/train.jsonl --split warmup=path/to/warmup.jsonl \
-  --split dev=path/to/box-dev.jsonl --split decision_dev=path/to/decision-dev.jsonl \
+  --split dev=path/to/dev.jsonl \
   --split calibration=path/to/calibration.jsonl --split test=path/to/test.jsonl \
   --out "$data"
 ```
@@ -129,14 +128,14 @@ python -m json.tool "$work/native/test.jsonl"
 | --- | --- |
 | `global_batch_size` | 所有 rank 每次优化更新的总样本数，入门配方为 64。 |
 | `stratify_box_batches` | 按训练集中的比例将 Box 和小框样本分配到各步。 |
-| `micro_batch`、`max_micro_tokens` | 组合兼容样本时限制样本数和补齐 token 数，入门配置为 4 和 16,384。 |
+| `micro_batch`、`max_micro_tokens` | 组合兼容样本时限制样本数和补齐 token 数，预热为 4 条、16,384 token，LoRA 为 2 条、8,192 token。 |
 | `max_len` | 单条请求经处理后的上下文上限，包含媒体 token。入门配方为 16,384。 |
 | `length_bucketing`、`balance_ranks` | 按 token 数将决策请求分组，并在各 rank 间分配负载。如果批次中有样本缺少可靠的长度记录，则按样本顺序轮流分配给各 rank。 |
 | `rank_assignment` | 启用 `balance_ranks` 且批次有 token 数估计时，`rotating` 按步轮换分片对应的 rank。默认是 `fixed`。 |
-| `rank_metrics_every` | 设置逐 rank 性能采样的间隔步数，默认为 0（关闭）。 |
-| `video_cache_dir`、`video_cache_size`、`prefetch_video` | 分别控制磁盘缓存、每个 rank 的内存缓存和决策批训练中的后台视频解码。头部预热可以在当前步计算期间预取下一步的批次。 |
-| `activation_offload_min_tokens` | 达到 token 门槛的微批将反向传播所需的激活保存到 CPU。 |
-| `fused_adamw`、`--qwen-training-delta` | 分别启用 fused AdamW 和本地 Qwen gated-delta scan。 |
+| `rank_metrics_every` | LoRA 每 100 步记录各 rank 的耗时与负载。预热时关闭（0）。 |
+| `video_cache_dir`、`video_cache_size`、`prefetch_video` | 预热使用磁盘缓存。LoRA 开启视频预取，每个 rank 在内存中最多缓存 24 段视频，关闭磁盘缓存。 |
+| `activation_offload_min_tokens` | LoRA 微批补齐后达到 4,096 token 时，将反向传播所需的激活保存到 CPU。 |
+| `fused_adamw`、`--qwen-training-delta` | LoRA 开启融合版 AdamW。命令行选项单独控制本地 Qwen gated-delta scan。 |
 | `shuffle_options` | 重排允许换序的选择题，将目标对齐原候选键。 |
 | `distributed_decision_eval` | 在 `decision_eval_micro_batch=1` 时按 rank 分配决策评测，汇总指标前恢复原顺序。 |
 | `distributed_grounding_eval` | 先抽取同一组 Box 开发样本，再分给各 rank，汇总计数和 IoU 总和。 |
@@ -147,8 +146,8 @@ python -m json.tool "$work/native/test.jsonl"
 使用一个工作线程。头部预热在开发集评测前和使用回放时暂停跨步预取。LoRA 和全参数训练
 在当前批次内进行预取。
 
-决策与 Box 联合训练时，如果随机打乱后有些批次的 Box 样本偏少，可以设置
-`stratify_box_batches: true`。采样器在每个分层内打乱样本，每个批次的配额会取整，完整一轮中每条样本只使用一次。
+LoRA 默认启用 `stratify_box_batches`、`balance_ranks` 和两项分布式评测设置。
+采样器在每个分层内打乱样本，每个批次的配额会取整，完整一轮中每条样本只使用一次。
 小框指面积低于整张图像 2% 的正框。若同时指定回放数据集，请将 `replay_fraction` 设为 0。
 
 微批补齐后的 token 数等于其中最长输入的 token 数乘以样本数。例如，`max_micro_tokens` 设为 8,192 时，
@@ -163,12 +162,25 @@ Box 分卡评测使用相同的抽样记录，但可能改变微批组合。接�
 
 ## 学习率
 
-Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、视觉特征合并模块（visual merger）和
-两个模型头。三组峰值学习率分别由 `learning_rate`、`projector_learning_rate` 和
-`head_learning_rate` 设置。头部预热的两个模型头使用 `head_learning_rate`。每个阶段有独立的
-学习率调度。入门配置在本阶段前 5% 的优化器更新中线性升至各组峰值，再按余弦曲线衰减到峰值的
-10%。`warmup_ratio` 控制的是当前阶段内学习率上升所占的比例。
-[优化器分组与更新示例](project-readme/training-method.md#optimizer-step)
+当前 Qwen 联合训练配置采用 E 方案，冻结视觉编码器，分别指定四组峰值学习率。
+预热阶段冻结基座，两个头的峰值学习率均为 `3e-4`，关闭 EMA。
+
+| `configs/train.json` 中的可训练模块 | 配置项 | 峰值学习率 |
+| --- | --- | ---: |
+| 语言模型 LoRA 适配器 | `learning_rate` | `5e-5` |
+| 视觉特征合并模块 | `projector_learning_rate` | `2e-5` |
+| 决策头 | `head_learning_rate` | `2e-4` |
+| 单框定位头 | `box_learning_rate` | `1e-4` |
+
+每个阶段独立调度，在本阶段前 5% 的更新步内线性升至峰值，随后按余弦曲线衰减至峰值的 10%。
+省略 `box_learning_rate` 时，定位头与决策头共用学习率和参数组。
+[已发布检查点的更新算例](project-readme/training-method.md#optimizer-step)
+
+`box_ema_decay=0.99` 表示每次更新后，只对定位头做指数移动平均（EMA）。平滑副本从初始权重开始，
+每步保留上次平滑值的 99%，加入当前权重的 1%。更新 100 步后，初始权重仍占约 37%。
+训练用实时参数计算梯度。开发集评测、选模和导出 `best/`、`last/` 使用平滑后的定位头。
+续训快照同时保存实时权重和 `box_ema.safetensors`。省略 `box_ema_decay` 即关闭 EMA。
+更改参数组、EMA、开发集或选模子集后，请新建实验。
 
 <a name="small-box-targets"></a>
 
@@ -198,16 +210,43 @@ Qwen LoRA 配置冻结视觉编码器，更新语言模型的 LoRA 适配器、�
 `selection_history` 中找到第 1,000 步。若选中第 0 步，查看 `before`，它记录了本阶段起始权重的表现。
 自动基准评测会把这两个步数分别写入 `evaluation/summary.json` 的 `training_steps` 和 `selected_step`。
 
-比较两次训练的曲线时，先核对各自报告中的 `dev_sha256` 和 `decision_dev_sha256`，确认单框和决策开发集
-文件是否一致。这两个摘要基于完整文件计算。还应核对 `config.eval_limit`，它决定了单框开发集的抽样上限。
-`train_sha256` 标识本阶段使用的训练文件。
+<a name="development-sampling"></a>
+
+## 开发集抽样
+
+决策题和定位题共用一份 `dev.jsonl`。加载器将请求转换为内部格式后按标注类型分流。
+训练集与开发集的分组重叠检查覆盖完整开发集。在线评测对决策题全量计分，只对定位题抽样。
+
+需要固定抽样时，可在记录顶层添加 `dev_views`。例如，`"dev_views": {"joint": 669, "balanced": 669, "probe": 167}`
+表示同一道题在 `joint` 和 `balanced` 中排第 669，在 `probe` 中排第 167。每个子集的序号从 1 连续递增，其他题仍可参加全量评测。
+在配置中用 `box_dev_view` 选择子集。如果文件已标记子集，名称不存在、序号重复或缺号、题数超过
+`eval_limit` 都会报错。若文件完全没有标记，或配置省略子集名，则以种子 0 抽取至多 `eval_limit` 条定位题。
+
+| Qwen 数据中的固定子集 | 定位题数 | 评测内容 |
+| --- | ---: | --- |
+| `joint` | 1,536 | 512 道原分布英文题和 512 对中英文题，共 1,024 张独立图片 |
+| `balanced` | 1,024 | `joint` 中的全部配对题，指代定位与开放词汇定位各半 |
+| `probe` | 256 | 固定抽取 128 对，适合高频检查 |
+
+预热和 LoRA 都使用 `joint` 和全部 1,624 条决策题。每次选模评测相同的 3,160 条。完整开发集共 25,679 条，
+其中定位题 24,055 条。使用 `scripts/multimodal/evaluate.py --dev` 可[评测完整开发集](benchmarks.md#accuracy-and-calibration)。
+使用原先的双文件数据时，可保留 `dev.jsonl` 和 `decision_dev.jsonl`。合并后应移走单独的决策文件。
+
+每对中英文题共享 `pair_id`、图片和目标框。`box_dev_slice` 标明具体分组。`reference_en`、
+`reference_zh`、`open_en` 和 `open_zh` 各有 256 条。另 512 条为原分布英文题，其中 `anchor_tiny`
+对应面积低于原图 0.5% 的极小框，其他记为 `anchor_other`。每道正框题等权。
+比较语言表现时在同一来源域内配对统计，估计不确定性时按独立图片计数。开放词汇题也可能包含训练中见过的类别。
+
+`DEV_DATA` 日志记录实际子集和题数。比较曲线前核对 `dev_sha256`、`box_dev_view` 和 `config.eval_limit`。
+双文件数据还要核对 `decision_dev_sha256`。带分组标记的定位子集按分组、来源、框面积统计正框数、
+Acc@0.5、Acc@0.75 和 mIoU。SwanLab 的分组和面积指标分别在 `dev/box/slice/` 和 `dev/box/area/` 下。
 
 <a name="resume-and-monitor"></a>
 
 ## 续训与监控
 
-两份入门配置的 `checkpoint_every` 默认均为 0。需要续训时，在启动前将它设为正整数，指定每隔
-多少次优化器更新保存一次快照。启用后，周期性开发集评测及最后一次更新也会保存快照。训练器保留
+LoRA 默认每 250 步保存续训快照，每 500 步评测开发集。预热每 250 步评测一次，默认关闭续训快照。
+需要预热快照时，在启动前将 `checkpoint_every` 设为正整数。启用后，周期性开发集评测及最后一次更新也会保存快照。训练器保留
 最近两份快照，日志中的最新步数可能领先于快照中的可恢复步数。
 可从阶段目录恢复，也可直接选择 `optimizer-checkpoints/` 下已发布的快照。
 

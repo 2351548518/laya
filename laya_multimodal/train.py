@@ -22,7 +22,7 @@ from torch.nn import functional as F
 from .training.checkpoint import _atomic_json, load_checkpoint, save_checkpoint
 from .training.config import TrainingConfig, load_training_config
 from .training.dataset import (
-    IndexedTrainingRows, load_training_rows, load_training_split, scheduling_tokens,
+    IndexedTrainingRows, load_development_rows, load_training_rows, load_training_split, scheduling_tokens,
     validate_training_row, visual_row_validator,
     validate_visual_training as validate_visual_training,
 )
@@ -32,7 +32,7 @@ from .training.qwen_gated_delta import use_qwen_training_delta
 from .training.reporting import (
     TrainingTerminated, handle_training_termination, log_training_event, record_training_events,
 )
-from .training.sampling import box_batch_stratum, box_stratified_order
+from .training.sampling import box_batch_stratum, box_stratified_order, select_box_development
 from .decisions.questions import QTYPES
 from .evaluation.evaluator import file_fingerprint
 from .models.grounding import (
@@ -51,7 +51,7 @@ from .evaluation.native_benchmarks import (
     BenchmarkSettings, find_benchmark_manifest, load_benchmark_suites, run_benchmarks,
     validate_benchmark_outputs,
 )
-from .training.objectives import configure_training, decision_loss, learning_rate_factor, optimizer_groups
+from .training.objectives import BoxHeadEMA, configure_training, decision_loss, learning_rate_factor, optimizer_groups
 
 
 def decision_retained(current, baseline, margin):
@@ -419,19 +419,15 @@ def _set_training_mode(agent, config):
                     module.eval()
 
 
-def _grounding_development_sample(rows, limit):
-    return random.Random(0).sample(rows, min(len(rows), limit)) if limit else rows
-
-
 @torch.no_grad()
 def grounding_metrics(agent, rows, limit=256, threshold=.25, *, micro_batch=1, max_micro_tokens=4096, slices=False):
     """Held-out single-box accuracy and score-thresholded set precision/recall, not COCO AP."""
     if micro_batch < 1 or max_micro_tokens < 1:
         raise ValueError("grounding batch size and token budget must be positive")
-    chosen = _grounding_development_sample(rows, limit)
+    chosen, _ = select_box_development(rows, None, limit)
     stats = {"single_n": 0, "single_iou": 0., "single_iou50": 0, "single_iou75": 0, "set_tp": 0, "set_pred": 0,
              "set_gold": 0, "set_n": 0, "presence_n": 0, "presence_correct": 0}
-    by_area, by_source = defaultdict(list), defaultdict(list)
+    by_area, by_source, by_slice = defaultdict(list), defaultdict(list), defaultdict(list)
     agent.model.eval()
     for row in chosen:
         if "grounding" in row:
@@ -466,6 +462,8 @@ def grounding_metrics(agent, rows, limit=256, threshold=.25, *, micro_batch=1, m
                         band = "small" if area < SMALL_BOX_AREA else "medium" if area < .10 else "large"
                         by_area[band].append(iou)
                         by_source[str(row.get("source") or row.get("dataset") or "custom")].append(iou)
+                        if label := row.get("box_dev_slice"):
+                            by_slice[label].append(iou)
             continue
         for index, row in enumerate(chunk):
             spec = row["grounding"]
@@ -495,27 +493,31 @@ def grounding_metrics(agent, rows, limit=256, threshold=.25, *, micro_batch=1, m
                     "acc_iou75": sum(value >= .75 for value in ious) / count}
         result["by_area"] = {key: summarize(by_area[key]) for key in ("small", "medium", "large") if key in by_area}
         result["by_source"] = {key: summarize(values) for key, values in sorted(by_source.items())}
+        if by_slice:
+            result["by_slice"] = {key: summarize(values) for key, values in sorted(by_slice.items())}
     return result
 
 
-def _evaluate_development(agent, geometry_rows, decision_rows, config, ctx):
-    shard_grounding = config.distributed_grounding_eval and ctx.world_size > 1 and bool(geometry_rows)
+def _evaluate_development(agent, box_sample, decision_rows, config, ctx):
+    chosen, view = box_sample
+    shard_grounding = config.distributed_grounding_eval and ctx.world_size > 1 and bool(chosen)
     shard_decisions = (config.distributed_decision_eval and bool(decision_rows)
                        and ctx.world_size > 1 and config.decision_eval_micro_batch == 1)
     if not (ctx.main or shard_grounding or shard_decisions):
         return None
-    grounding_options = dict(micro_batch=config.grounding_eval_micro_batch, max_micro_tokens=config.max_micro_tokens)
+    slices = bool(chosen) and all("box_dev_slice" in row for row in chosen)
+    grounding_options = dict(micro_batch=config.grounding_eval_micro_batch, max_micro_tokens=config.max_micro_tokens,
+                             slices=slices)
     result = None
     if shard_grounding:
-        # Select the same global rows as serial evaluation before partitioning them.
-        # 先按单卡评测的相同规则确定全局样本，再将它们分给各 rank。
-        chosen = _grounding_development_sample(geometry_rows, config.eval_limit)
         local = grounding_metrics(agent, chosen[ctx.rank::ctx.world_size], limit=0, **grounding_options)
         gathered = ctx.gather(local)
         if ctx.main:
-            result = merge_grounding(gathered, slices=False)
+            result = merge_grounding(gathered, slices=slices)
     elif ctx.main:
-        result = grounding_metrics(agent, geometry_rows, config.eval_limit, **grounding_options)
+        result = grounding_metrics(agent, chosen, limit=0, **grounding_options)
+    if ctx.main and view is not None:
+        result["box_dev_view"] = view
     if decision_rows and (ctx.main or shard_decisions):
         records = _decision_development_records(agent, decision_rows, config, ctx, shard_decisions)
         if ctx.main:
@@ -536,6 +538,9 @@ def _checkpoint_identity(agent, model, cfg, ctx, total, train_records, fingerpri
     # 续训可以调整记录与保存频率。省略历史默认值以兼容较早的快照。
     config.pop("checkpoint_every")
     config.pop("rank_metrics_every")
+    for key in ("box_learning_rate", "box_ema_decay", "box_dev_view"):
+        if config[key] is None:
+            config.pop(key)
     if not cfg.balance_ranks or ctx.world_size == 1 or cfg.rank_assignment == "fixed":
         config.pop("rank_assignment")
     if not cfg.distributed_grounding_eval:
@@ -565,8 +570,8 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
                      resume_from=None, reporter=None):
     """Train typed decisions and box grounding with one backbone and optimizer.
 
-    ``dev_data`` supplies box development targets and ``decision_dev_data`` supplies
-    decision targets. These two splits govern checkpoint selection.
+    ``dev_data`` can contain both decisions and Box targets. Only Box rows are
+    sampled. Pass ``decision_dev_data`` for datasets with separate development files.
 
     An optional rank-zero reporter implements ``start(config, baseline)``,
     ``training_step(step, loss, elapsed, grad_norm, window_size, learning_rates)``,
@@ -578,12 +583,12 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
         raise ValueError("stratify_box_batches cannot replace training rows with replay data")
     ctx = distributed_context()
     reporter = reporter if ctx.main else None
-    if cfg.selection_metric in ('decision_macro', 'harmonic') and not decision_dev_data:
-        raise ValueError(cfg.selection_metric + ' selection requires decision_dev_data')
     torch.manual_seed(cfg.seed)
-    dev = load_training_rows(dev_data)
-    decision_dev = load_rows(decision_dev_data) if decision_dev_data else []
-    dev_groups = {row["group"] for row in dev if row.get("group") is not None}
+    decision_dev, box_dev = load_development_rows(dev_data, decision_dev_data)
+    if cfg.selection_metric in ('decision_macro', 'harmonic') and not decision_dev:
+        raise ValueError(cfg.selection_metric + ' selection requires decision development data')
+    box_count = len(box_dev)
+    dev_groups = {row["group"] for row in box_dev if row.get("group") is not None}
     decision_groups = set()
     local_box_strata = bytearray() if cfg.stratify_box_batches and ctx.main else None
     for row in decision_dev:
@@ -608,8 +613,16 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
         if local_box_strata is not None:
             local_box_strata.append(box_batch_stratum(row))
 
-    for row in dev:
+    for row in box_dev:
         validate_input("dev", row)
+    # Keep all groups for leakage checks, but select the same requests once before sharding.
+    # 全量保留分组用于检查数据泄漏。分卡前只选一次题，后续评测复用相同的样本和顺序。
+    box_sample = select_box_development(box_dev, cfg.box_dev_view, cfg.eval_limit)
+    del box_dev
+    selected_boxes, view = box_sample
+    if ctx.main:
+        log_training_event("DEV_DATA", f"decisions={len(decision_dev)} boxes={len(selected_boxes)}/{box_count} "
+                           f"box_view={view or 'seeded'}")
     rows = load_training_split(train_data, validate_split, ctx)
     indexed = isinstance(rows, IndexedTrainingRows)
     box_strata = None
@@ -647,11 +660,13 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
             agent.native_trainable_modules = sorted(set(getattr(agent, 'native_trainable_modules', [])) | set(mergers))
     base.grounding_head.float().requires_grad_(True)
     params = [p for p in agent.model.parameters() if p.requires_grad]
-    optimizer = torch.optim.AdamW(optimizer_groups(agent.model, cfg.learning_rate,
-        cfg.head_learning_rate, cfg.projector_learning_rate), fused=True if cfg.fused_adamw else None)
+    groups = optimizer_groups(agent.model, cfg.learning_rate, cfg.head_learning_rate,
+                              cfg.projector_learning_rate, box_lr=cfg.box_learning_rate)
+    optimizer = torch.optim.AdamW(groups, fused=True if cfg.fused_adamw else None)
     optimizer_summary = [{key: value for key, value in group.items() if key != 'params'} |
         {'parameters': sum(parameter.numel() for parameter in group['params'])} for group in optimizer.param_groups]
     ctx.synchronize_parameters(params)
+    box_ema = BoxHeadEMA(base.grounding_head, cfg.box_ema_decay) if cfg.box_ema_decay is not None else None
     replay = []
     if replay_data and cfg.replay_fraction:
         replay = [row for row in load_rows(replay_data)
@@ -687,14 +702,14 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
     if checkpointing:
         identity = _checkpoint_identity(agent, model, cfg, ctx, total, len(rows), fingerprints)
     if resume_from is None:
-        before = _evaluate_development(agent, dev, decision_dev, cfg, ctx)
+        before = _evaluate_development(agent, box_sample, decision_dev, cfg, ctx)
         if ctx.main:
             agent.save(output / 'initial')
             if cfg.include_initial_selection:
                 best = checkpoint_score(before, cfg.selection_metric)
                 agent.save(output / 'best')
     else:
-        progress, order = load_checkpoint(resume_from, output, agent, ctx, optimizer, identity, rng, option_rng)
+        progress, order = load_checkpoint(resume_from, output, agent, ctx, optimizer, identity, rng, option_rng, box_ema)
         steps, first_epoch, first_offset = progress["steps"], progress["epoch"], progress["next_offset"]
         best, history, before = progress["best"], progress["history"], progress["before"]
         forward_counts, execution = progress["forward_counts"], progress["execution"]
@@ -705,7 +720,7 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
         (output / "before.json").write_text(json.dumps(before, indent=2) + "\n")
     if reporter is not None:
         reporter.start(dict(asdict(cfg), starting_step=steps, planned_steps=total, world_size=ctx.world_size,
-                            backbone=agent.model_type, train_records=len(rows), box_dev_records=len(dev),
+                            backbone=agent.model_type, train_records=len(rows), box_dev_records=box_count,
                             decision_dev_records=len(decision_dev), optimizer_groups=optimizer_summary), before)
     ctx.barrier()
     start = time.perf_counter()
@@ -817,6 +832,8 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
             for group in optimizer.param_groups:
                 group['lr'] = group['base_lr'] * factor
             optimizer.step()
+            if box_ema is not None:
+                box_ema.update()
             steps += 1
             if profile is not None:
                 rank_metrics = profile.finish()
@@ -853,17 +870,18 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
                     reporter.training_step(steps, loss, elapsed, float(grad_norm.detach()), window_size, rates)
             evaluated = cfg.eval_every and steps < total and steps % cfg.eval_every == 0
             if evaluated:
-                metrics = _evaluate_development(agent, dev, decision_dev, cfg, ctx)
-                if ctx.main:
-                    record = _development_record(metrics, before, cfg, steps, "periodic", best)
-                    history.append(record)
-                    log_training_event("DEV", json.dumps(record))
-                    if record["checkpoint_selected"]:
-                        best = record["selection_score"]
-                        agent.save(output / 'best')
-                    if reporter is not None:
-                        reporter.evaluation(steps, record, score=record["selection_score"],
-                                            selected=record["checkpoint_selected"])
+                with box_ema.average_parameters() if box_ema else nullcontext():
+                    metrics = _evaluate_development(agent, box_sample, decision_dev, cfg, ctx)
+                    if ctx.main:
+                        record = _development_record(metrics, before, cfg, steps, "periodic", best)
+                        history.append(record)
+                        log_training_event("DEV", json.dumps(record))
+                        if record["checkpoint_selected"]:
+                            best = record["selection_score"]
+                            agent.save(output / 'best')
+                if reporter is not None:
+                    reporter.evaluation(steps, record, score=record["selection_score"],
+                                        selected=record["checkpoint_selected"])
                 ctx.barrier()
             if cfg.checkpoint_every and (steps % cfg.checkpoint_every == 0 or steps == total or evaluated):
                 if indexed:
@@ -872,22 +890,24 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
                             "best": best, "history": history, "before": before, "forward_counts": forward_counts,
                             "execution": execution, "grounding_trained": agent.grounding_trained,
                             "detection_trained": agent.detection_trained}
-                save_checkpoint(output, agent, ctx, optimizer, progress, order, rng, option_rng)
+                save_checkpoint(output, agent, ctx, optimizer, progress, order, rng, option_rng, box_ema)
         if steps >= total:
             break
     if ctx.main:
         # The last optimizer snapshot is already published when checkpointing is enabled.
         # 启用续训快照时，最后一步的优化器状态在最终开发集评测前已保存。
         log_training_event("DEV_START", f"step={steps} phase=final")
-    after = _evaluate_development(agent, dev, decision_dev, cfg, ctx)
+    with box_ema.average_parameters() if box_ema else nullcontext():
+        after = _evaluate_development(agent, box_sample, decision_dev, cfg, ctx)
+        if ctx.main:
+            final_record = _development_record(after, before, cfg, steps, "final", best)
+            log_training_event("DEV", json.dumps(final_record))
+            agent.save(output / 'last')
+            final_score, selected = final_record["selection_score"], final_record["checkpoint_selected"]
+            if selected:
+                best = final_score
+                agent.save(output / 'best')
     if ctx.main:
-        final_record = _development_record(after, before, cfg, steps, "final", best)
-        log_training_event("DEV", json.dumps(final_record))
-        agent.save(output / 'last')
-        final_score, selected = final_record["selection_score"], final_record["checkpoint_selected"]
-        if selected:
-            best = final_score
-            agent.save(output / 'best')
         if history and history[-1]["step"] == steps:
             history[-1] = final_record
         else:
@@ -898,7 +918,9 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
         # 续训历史包含恢复前的选模结果，步数 0 表示本阶段的初始模型。
         selected_step = next((item["step"] for item in reversed(history) if item["checkpoint_selected"]), 0)
         report = {'status': 'complete', 'steps': steps, 'config': asdict(cfg), 'train_records': len(rows),
-            'dev_records': len(dev), 'before': before, 'after': after, 'selection_history': history,
+            'dev_records': box_count + len(decision_dev), 'box_dev_records': box_count,
+            'decision_dev_records': len(decision_dev), 'box_dev_view': view,
+            'before': before, 'after': after, 'selection_history': history,
             'world_size': ctx.world_size, 'train_sha256': fingerprints['train'], 'dev_sha256': fingerprints['dev'],
             'decision_dev_sha256': fingerprints['decision_dev'], 'selected_step': selected_step,
             'training_data_access': 'indexed_jsonl' if indexed else 'in_memory',
@@ -994,6 +1016,7 @@ def main(argv=None):
     if args.qwen_training_delta and model_type != 'qwen3_5':
         raise ValueError('--qwen-training-delta requires Qwen3.5')
     root = Path(args.data)
+    decision_dev = root / 'decision_dev.jsonl'
     manifest = args.evaluation_manifest
     if manifest is None and args.train_split == 'train' and not args.skip_evaluation:
         manifest = find_benchmark_manifest(root)
@@ -1058,7 +1081,7 @@ def main(argv=None):
             try:
                 train_multimodal(
                     root / (args.train_split + '.jsonl'), root / 'dev.jsonl', args.out, model=args.model,
-                    decision_dev_data=root / 'decision_dev.jsonl', config=config, agent=agent,
+                    decision_dev_data=decision_dev if decision_dev.is_file() else None, config=config, agent=agent,
                     row_validator=row_validator, resume_from=args.resume, reporter=reporter,
                 )
             except (KeyboardInterrupt, TrainingTerminated) as error:

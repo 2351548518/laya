@@ -20,10 +20,17 @@ If an input JSONL changes during evaluation, the evaluator fails before publishi
 model=models/jev-multimodal-qwen3.5-4b
 data=multimodal-data/example/native
 
+python scripts/multimodal/evaluate.py --model "$model" --dev "$data/dev.jsonl" \
+  --device cuda:0 --out multimodal-runs/eval/dev.json
+
 python scripts/multimodal/evaluate.py --model "$model" \
   --suite-manifest "$data/manifest.json" --suite test \
   --device cuda:0 --out multimodal-runs/eval/test.json
 ```
+
+`--dev` scores the entire mixed development file and reports decision and Box metrics separately.
+Training uses a [fixed Box sample](finetune.md#development-sampling) for selection, so label those results
+separately. Use an independent test set to report generalization.
 
 The context limit comes from `--max-len` when passed, then the suite's `max_len` if set,
 then the checkpoint. `--micro-batch` and `--grounding-micro-batch` set the maximum group
@@ -90,12 +97,13 @@ for the acceptance decision and metrics.
 
 ```bash
 python scripts/multimodal/calibrate.py --model "$model" \
-  --calibration "$data/calibration.jsonl" --validation "$data/decision_dev.jsonl" \
+  --calibration "$data/calibration.jsonl" --validation "$data/dev.jsonl" \
   --out multimodal-runs/eval/calibrated
 ```
 
-Decision calibration retains the original probabilities if the validation checks reject the fit.
-For Box confidence, use `--kind box` and two disjoint single-box files. The fit estimates the
+By default only decisions in the mixed development file validate the fit. A failed validation
+keeps the original probabilities. For Box confidence, use `--kind box` with an independent
+single-box calibration file. The validator then uses the Box rows in the same development file. The fit estimates the
 probability of IoU ≥ 0.5 on positive targets and is kept when the validation Brier score improves.
 Export GGUF from the checkpoint before Box calibration, since the GGUF runtime reads the raw
 quality score. [Box confidence semantics](grounding.md#prediction-contract)

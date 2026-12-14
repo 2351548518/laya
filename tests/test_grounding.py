@@ -188,6 +188,30 @@ def test_box_contract_requires_no_criteria():
     with pytest.raises(ValueError):MultimodalAgent._check_question('mug', dict(q, instructions={'find':'mug'}))
 
 
+def test_single_dev_file_preserves_view_order_and_seeded_fallback():
+    from laya_multimodal.training.sampling import select_box_development
+
+    rows = [{"id": "a", "dev_views": {"warmup": 1, "joint": 2}, "box_dev_slice": "open_zh"},
+            {"id": "b"}, {"id": "c", "dev_views": {"joint": 1}, "box_dev_slice": "open_en"}]
+    assert select_box_development(rows, "joint", 2) == ([rows[2], rows[0]], "joint")
+    assert select_box_development(rows, "warmup", 1) == ([rows[0]], "warmup")
+    assert select_box_development(rows, None, 0) == (rows, None)
+    plain = [{"id": i} for i in range(5)]
+    assert select_box_development(plain, "joint", 2) == ([plain[3], plain[4]], None)
+    with pytest.raises(ValueError, match="box_dev_view"):
+        select_box_development(rows, "unknown", 4)
+    with pytest.raises(ValueError, match="eval_limit"):
+        select_box_development(rows, "joint", 1)
+    with pytest.raises(ValueError, match="missing"):
+        select_box_development(rows[:1], "joint", 2)
+    for invalid in ([], {"joint": True}, {"joint": 0}, {"joint": 1}):
+        with pytest.raises(ValueError, match="dev_views"):
+            select_box_development([*rows, {"dev_views": invalid}], "joint", 4)
+    for label in (None, " ", 1):
+        with pytest.raises(ValueError, match="box_dev_slice"):
+            select_box_development([dict(rows[2], box_dev_slice=label)], "joint", 1)
+
+
 def test_grounding_metrics_report_iou_thresholds_and_positive_size_slices():
     from laya_multimodal.train import grounding_metrics
     from test_multimodal import tiny_agent
@@ -255,6 +279,33 @@ def test_grounding_training_configuration_rejects_invalid_modes():
     with pytest.raises(ValueError):TrainingConfig(lora_targets='vision').validate()
     with pytest.raises(ValueError):TrainingConfig(micro_batch=0).validate()
     with pytest.raises(ValueError):TrainingConfig(max_micro_tokens=True).validate()
+    for value in (True, 0, -1, float('inf'), float('nan')):
+        with pytest.raises(ValueError, match="box_learning_rate"):
+            TrainingConfig(box_learning_rate=value).validate()
+        with pytest.raises(ValueError, match="box_ema_decay"):
+            TrainingConfig(box_ema_decay=value).validate()
+    with pytest.raises(ValueError, match="box_ema_decay"):
+        TrainingConfig(box_ema_decay=1).validate()
+    with pytest.raises(ValueError, match="box_dev_view"):
+        TrainingConfig(box_dev_view=True).validate()
+
+
+def test_box_ema_preserves_optimizer_parameters_on_failed_evaluation():
+    from laya_multimodal.training.objectives import BoxHeadEMA
+
+    head = torch.nn.Linear(2, 1, bias=False)
+    weight = head.weight
+    with torch.no_grad():
+        weight.fill_(1.)
+        ema = BoxHeadEMA(head, .75)
+        weight.fill_(5.)
+    ema.update()
+    with pytest.raises(RuntimeError, match="evaluation failed"):
+        with ema.average_parameters():
+            assert head.weight is weight and torch.all(weight == 2.)
+            raise RuntimeError("evaluation failed")
+    assert head.weight is weight and torch.all(weight == 5.)
+    assert not ema.shadow["weight"].requires_grad
 
 
 @pytest.mark.parametrize('multiple',[False,True])

@@ -19,6 +19,7 @@ pytestmark = pytest.mark.skipif(not dist.is_available() or not dist.is_gloo_avai
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from laya_multimodal.training.distributed import DistributedContext, _atomic_torch_save, distributed_context  # noqa: E402
 from laya_multimodal.training.dataset import load_indexed_training_rows  # noqa: E402
+from laya_multimodal.training.sampling import select_box_development  # noqa: E402
 from laya_multimodal.train import (  # noqa: E402
     TrainingConfig, _evaluate_development, train_multimodal,
 )
@@ -33,6 +34,7 @@ def _save_head(agent, directory):
     directory.mkdir(parents=True, exist_ok=True)
     save_file({k: v.detach().clone() for k, v in agent.model.lm_head.state_dict().items()},
               str(directory / "decision_head.safetensors"))
+    save_file(agent.model.grounding_head.state_dict(), str(directory / "box_head.safetensors"))
 
 
 def _joint_agent():
@@ -178,9 +180,9 @@ def _joint_development_worker(rank, world, directory):
                          if i < 2 else row for i, row in enumerate(expected)]
         cfg = TrainingConfig(distributed_decision_eval=True, retention_tagged_only=True)
         decision_rows[-1]["retention_reference"] = True
-        actual = _evaluate_development(agent, [], decision_rows, cfg, ctx)
+        actual = _evaluate_development(agent, ([], None), decision_rows, cfg, ctx)
         if ctx.main:
-            original = _evaluate_development(agent, [], decision_rows, cfg, DistributedContext())
+            original = _evaluate_development(agent, ([], None), decision_rows, cfg, DistributedContext())
             assert actual == original and actual["decisions"]["overall"]["n"] == len(decision_rows)
         else:
             assert actual is None
@@ -202,11 +204,12 @@ def _joint_development_worker(rank, world, directory):
             seen.clear()
             sharded = replace(cfg, distributed_grounding_eval=True, eval_limit=4,
                               grounding_eval_micro_batch=2, decision_eval_micro_batch=micro_batch)
-            actual = _evaluate_development(agent, box_rows, decisions, sharded, ctx)
+            sample = select_box_development(box_rows, sharded.box_dev_view, sharded.eval_limit)
+            actual = _evaluate_development(agent, sample, decisions, sharded, ctx)
             # The global sample is [3, 4, 0, 1]. Rank zero has no positive targets.
             assert seen == [[3, 0], [4, 1]][rank]
             if ctx.main:
-                original = _evaluate_development(agent, box_rows, decisions, sharded, DistributedContext())
+                original = _evaluate_development(agent, sample, decisions, sharded, DistributedContext())
                 assert actual == original
                 assert actual["evaluated"] == 4 and actual["single_n"] == 2
                 assert actual["miou"] == .625 and actual["acc_iou50"] == .5
@@ -216,18 +219,42 @@ def _joint_development_worker(rank, world, directory):
 
         seen.clear()
         legacy = replace(cfg, eval_limit=4)
-        result = _evaluate_development(agent, box_rows, [], legacy, ctx)
+        sample = select_box_development(box_rows, legacy.box_dev_view, legacy.eval_limit)
+        result = _evaluate_development(agent, sample, [], legacy, ctx)
         assert seen == ([3, 4, 0, 1] if ctx.main else [])
         assert (result is not None) == ctx.main
 
         seen.clear()
         single_row = replace(sharded, eval_limit=1)
-        result = _evaluate_development(agent, box_rows, [], single_row, ctx)
+        sample = select_box_development(box_rows, single_row.box_dev_view, single_row.eval_limit)
+        result = _evaluate_development(agent, sample, [], single_row, ctx)
         assert len(seen) == int(ctx.main)
         if ctx.main:
             assert result["evaluated"] == 1
         else:
             assert result is None
+
+        from laya_multimodal.training.reporting import development_metrics
+        paired = [dict(box_rows[index], box_dev_slice=f"open_{language}", pair_id=str(index))
+                  for index in (1, 4) for language in ("en", "zh")]
+        for position, row in enumerate(paired, 1):
+            row["dev_views"] = {"joint": position}
+        combined = [box_rows[0], *reversed(paired)]
+        joint = replace(sharded, box_dev_view="joint")
+        with pytest.raises(ValueError, match="eval_limit"):
+            select_box_development(combined, joint.box_dev_view, 1)
+        seen.clear()
+        sample = select_box_development(combined, joint.box_dev_view, joint.eval_limit)
+        actual = _evaluate_development(agent, sample, [], joint, ctx)
+        assert seen == [1, 4]
+        if ctx.main:
+            assert actual == _evaluate_development(agent, sample, [], joint, DistributedContext())
+            assert actual["box_dev_view"] == "joint" and actual["evaluated"] == 4
+            assert actual["by_slice"]["open_zh"]["n"] == 2
+            metrics = development_metrics(actual)
+            assert metrics["dev/box/slice/open_zh/acc_iou50"] == .5
+            assert metrics["dev/box/slice/open_en/miou"] == .625
+            assert metrics["dev/box/area/large/n"] == 4
     finally:
         dist.destroy_process_group()
 
@@ -270,6 +297,8 @@ def _joint_restart_worker(rank, world, directory, stratified):
             rank_assignment = "rotating" if stratified else "fixed"
         cfg = TrainingConfig(epochs=2, global_batch_size=2, micro_batch=1, eval_every=2,
             learning_rate=.01, head_learning_rate=.01, train_readout_in_warmup=True,
+            box_learning_rate=.005 if stratified else None, box_ema_decay=.9 if stratified else None,
+            box_dev_view="joint" if stratified else None, distributed_grounding_eval=stratified,
             batch_decisions=True, shuffle_options=True, checkpoint_every=1, replay_fraction=.5,
             stratify_box_batches=stratified, balance_ranks=stratified, prefetch_video=stratified,
             rank_metrics_every=3 if stratified and resume_from is not None else 0, rank_assignment=rank_assignment)
@@ -296,6 +325,8 @@ def _joint_restart_worker(rank, world, directory, stratified):
         assert progress["identity"]["config"].get("stratify_box_batches") is (True if stratified else None)
         assert progress["identity"]["config"].get("rank_assignment") == ("rotating" if stratified else None)
         assert "rank_metrics_every" not in progress["identity"]["config"]
+        assert (saved / "box_ema.safetensors").is_file() == stratified
+        assert ("box_ema_decay" in progress["identity"]["config"]) == stratified
         assert (saved / ("option_rng_rank%d.pt" % rank)).is_file()
         reporter = Recorder()
         log = StringIO()
@@ -304,7 +335,10 @@ def _joint_restart_worker(rank, world, directory, stratified):
         torch.testing.assert_close(actual, expected, atol=0, rtol=0)
         if ctx.main:
             entries = [line.split(" ", 2) for line in log.getvalue().splitlines()]
-            events = [entry for entry in entries if entry[1] != "RANK_UPDATE"]
+            assert entries[0][1] == "DEV_DATA"
+            assert entries[0][2] == ("decisions=5 boxes=1/2 box_view=joint" if stratified else
+                                     "decisions=5 boxes=0/0 box_view=seeded")
+            events = [entry for entry in entries[1:] if entry[1] != "RANK_UPDATE"]
             profiles = [json.loads(payload) for _, kind, payload in entries if kind == "RANK_UPDATE"]
             assert [profile["step"] for profile in profiles] == ([3, 6] if stratified else [])
             for profile in profiles:
@@ -323,6 +357,16 @@ def _joint_restart_worker(rank, world, directory, stratified):
             assert resumed["resume"]["starting_step"] == 2
             assert resumed["forward_passes"]["geometry"] == (6 if stratified else 0)
             assert resumed["selection_history"] == reference["selection_history"]
+            if stratified:
+                from safetensors.torch import load_file
+                assert resumed["dev_records"] == 7 and resumed["after"]["evaluated"] == 1
+                assert resumed["after"]["decisions"]["overall"]["n"] == 5
+                assert resumed["box_dev_view"] == "joint"
+                ema = load_file(resolve_checkpoint(path / "continued") / "box_ema.safetensors")
+                for run in ("full", "continued"):
+                    exported = load_file(path / run / "last/box_head.safetensors")
+                    torch.testing.assert_close(exported, ema, atol=0, rtol=0)
+                assert any(not torch.equal(value, actual["grounding_head." + key]) for key, value in ema.items())
             assert resumed["selected_step"] == reference["selected_step"]
             assert json.loads(events[-1][2])["selected_step"] == resumed["selected_step"]
             assert [json.loads(payload) for _, kind, payload in events if kind == "DEV"] == resumed["selection_history"][-2:]
@@ -363,6 +407,11 @@ def test_joint_training_restores_optimizer_and_order_across_ranks(tmp_path, stra
             row.update(state={"image": "sample.png"}, questions={"target": {"type": "box", "instructions": "a target"}},
                        grounding={"task": "single", "boxes": boxes}, training_admission={"tokens": length})
         train_path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        Image.new("RGB", (8, 8), "green").save(tmp_path / "dev.png")
+        with (tmp_path / "dev.jsonl").open("a") as stream:
+            for i, view in enumerate(("other", "joint")):
+                row = dict(rows[i], id=f"box-{i}", state={"image": "dev.png"}, dev_views={view: 1}, box_dev_slice="open_en")
+                stream.write(json.dumps(row) + "\n")
     mp.spawn(_joint_restart_worker, args=(2, str(tmp_path), stratified), nprocs=2, join=True)
 
 

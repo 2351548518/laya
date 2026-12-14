@@ -139,22 +139,25 @@ Git 忽略这四个本地目录。
 ### 准备 JSONL 数据划分
 
 每条训练记录包含一道题。输入和题目写入请求，标签写入 `expected` 或 `gold`。
-训练器读取 `warmup.jsonl` 和 `train.jsonl`，用 `dev.jsonl` 评估单框定位，用
-`decision_dev.jsonl` 评估决策。校准集和留出测试集独立准备。训练指南提供转换命令以及
+两个阶段分别读取 `warmup.jsonl` 和 `train.jsonl`。决策题与定位题统一写入 `dev.jsonl`。
+预热和 LoRA 每次选模都评测全部决策题和同一组固定定位题。校准集和留出测试集独立准备。训练指南提供转换命令以及
 带标注的文本、图片和 Box 示例。[训练数据格式与准备](docs_zh/finetune.md#prepare-jsonl)
 
 ### 头部预热与 LoRA 微调
 
 第一阶段冻结原始基座，训练候选打分头和单框定位头。第二阶段从选中的预热检查点出发，
-重新建立优化器和 LoRA 适配器。Qwen 的示例配置更新语言适配器、视觉 merger 和两个头部，
-视觉编码器保持冻结。联合目标包括决策监督损失、框坐标 L1 损失、GIoU 损失和质量损失。
+重新建立优化器和 LoRA 适配器。Qwen 联合训练采用 E 方案，视觉编码器保持冻结。
+语言适配器、视觉特征合并模块、决策头和定位头的峰值学习率分别为 `5e-5`、`2e-5`、`2e-4` 和 `1e-4`。
+开发集评测和导出使用定位头的指数移动平均权重，衰减系数为 `0.99`。[学习率与 EMA](docs_zh/finetune.md#learning-rates)
+联合目标包括决策监督损失、框坐标 L1 损失、GIoU 损失和质量损失。
 [训练权重、批次维度和损失算例](docs_zh/project-readme/training-method.md) ·
 [原始 JSONL 样例与媒体](docs_zh/project-readme/multimodal-current-examples.md) ·
 [训练代码与 Python API](docs_zh/reference/train.md)
 
 以下示例使用四张空闲 NVIDIA 显卡和上一步的数据。通过 `CUDA_VISIBLE_DEVICES`
 选择四张卡，首次使用时下载原始 Qwen 基座。示例配置每次优化器更新在所有 rank 上合计处理最多 64 条记录。
-单条输入的上下文上限与补齐后的微批预算独立配置，这两份配方均将两项设为 16,384 token。
+单条请求的上限均为 16,384 token。预热微批最多合并 4 条，补齐预算为 16,384 token。
+LoRA 微批最多合并 2 条，预算为 8,192 token。超过微批预算但符合单条上限的样本单独运行。
 每个阶段把选中的检查点路径写入 `training_report.json`。
 
 ```bash
@@ -179,8 +182,8 @@ torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
 核验的训练行。训练包含音频的模型时，可使用具备音频能力的 Gemma 4 基座和对应数据集，
 省略 `--visual-only`。[训练流程图](docs/project-readme/assets/training.svg) · [复现训练与续训](docs_zh/project-readme/multimodal.md)
 
-用 `laya-multimodal train --help` 查看配置参数。将 `checkpoint_every` 设为正整数，按优化器更新步数保存恢复快照。
-续训时沿用原有设置并传入 `--resume`。在阶段目录的 `train.log` 中查找含 `"phase": "final"` 的
+用 `laya-multimodal train --help` 查看配置参数。LoRA 默认每 250 步保存续训快照，预热默认关闭快照。
+续训时沿用原数据和配置并传入 `--resume`。更改优化器分组、EMA 或开发集后需新建实验。在阶段目录的 `train.log` 中查找含 `"phase": "final"` 的
 `DEV` 事件，查看末步权重的开发集指标。`training_report.json` 中的 `steps` 是优化器更新总步数，
 `selected_step` 是选中检查点对应的步数。
 

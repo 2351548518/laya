@@ -145,8 +145,9 @@ Git ignores these top-level directories.
 ### Prepare separate JSONL splits
 
 Use one question per training row. Store the input and questions in the request and the labels
-in `expected` or `gold`. The trainer reads `warmup.jsonl` and `train.jsonl`, with Box and
-decision development data in `dev.jsonl` and `decision_dev.jsonl`. Prepare separate calibration
+in `expected` or `gold`. Use `warmup.jsonl` and `train.jsonl` for the two stages. Put decisions and Box
+requests together in `dev.jsonl`, one question per row. Both recipes evaluate every decision and
+the same fixed sample of Box rows at each checkpoint. Prepare separate calibration
 and held-out test files. The data guide includes runnable conversion commands and labeled text,
 image and Box examples. [Training data format and preparation](docs/finetune.md#prepare-jsonl)
 
@@ -154,8 +155,10 @@ image and Box examples. [Training data format and preparation](docs/finetune.md#
 
 The first stage freezes the original backbone and trains the decision and single-box heads.
 The second stage starts from the selected warmup checkpoint with a new optimizer and LoRA adapters.
-For Qwen, the starter LoRA recipe updates language adapters, the visual merger and both readouts
-while the visual encoder stays frozen. The joint objective combines supervised decision losses
+The Qwen LoRA recipe (E) freezes the vision encoder. Peak learning rates are `5e-5` for language
+adapters, `2e-5` for the visual merger, `2e-4` for the decision head and `1e-4` for the Box head.
+Development evaluation and exported checkpoints use an exponential moving average (EMA) of
+the Box head with decay `0.99`. [Learning rates and EMA](docs/finetune.md#learning-rates) The joint objective combines supervised decision losses
 with coordinate L1, GIoU and box quality losses.
 [Trainable weights, batch shapes and worked losses](docs/project-readme/training-method.md) ·
 [Original JSONL rows and media](docs/project-readme/multimodal-current-examples.md) ·
@@ -163,8 +166,9 @@ with coordinate L1, GIoU and box quality losses.
 
 The following example uses four available NVIDIA GPUs and the splits prepared above. Select the
 four GPUs with `CUDA_VISIBLE_DEVICES`. Download the original Qwen backbone once. The starter recipes
-use up to 64 records per optimizer update across all ranks. The processor context limit and the
-padded microbatch budget are separate settings, each set to 16,384 tokens in these recipes.
+use up to 64 records per optimizer update across all ranks. Both stages accept individual inputs up to
+16,384 tokens. Warmup packs up to four records within 16,384 padded tokens. LoRA packs up to two
+within 8,192. Longer valid inputs run alone.
 Each stage writes the selected checkpoint path to `training_report.json`.
 
 ```bash
@@ -190,9 +194,9 @@ recipe uses admitted rows checked against the original Qwen processor. For audio
 use a Gemma 4 backbone and an audio-capable dataset without the `--visual-only` flag.
 [Training diagram](docs/project-readme/assets/training.en.svg) · [Reproduce training or resume a run](docs/project-readme/multimodal.md)
 
-Run `laya-multimodal train --help` for settings. Set `checkpoint_every` to a positive number
-of optimizer updates to save recoverable snapshots. Resume with the original settings and
-`--resume`. In the stage's `train.log`, look for the `DEV` event with `"phase": "final"` to
+Run `laya-multimodal train --help` for settings. LoRA saves a recovery snapshot every 250 updates.
+Warmup leaves recovery snapshots disabled. Use `--resume` with the original data and settings.
+Start a new run when changing the optimizer groups, EMA or development split. In the stage's `train.log`, look for the `DEV` event with `"phase": "final"` to
 see how the final weights performed. In `training_report.json`, `steps` counts all optimizer
 updates and `selected_step` identifies the weights chosen for evaluation.
 

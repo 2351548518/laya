@@ -10,7 +10,7 @@ from time import perf_counter
 from .decision_diagnostics import DECISION_PROTOCOLS
 from .evaluator import file_fingerprint
 from .native_metrics import collect_records, harmonic_accuracy, merge_grounding, metrics
-from ..data import read_records
+from ..data import partition_records, read_records
 from ..training.checkpoint import _atomic_json
 from ..training.reporting import log_training_event, record_training_events
 
@@ -173,9 +173,7 @@ def validate_benchmark_outputs(suites, manifest, output):
 
 def collect_benchmark_shard(agent, suite, settings, box_metrics, *, rank=0, world_size=1):
     """Decode and collect the records assigned to one evaluation rank."""
-    decisions, boxes = [], []
-    for row in read_records(suite.path, shard=(rank, world_size)):
-        (boxes if "grounding" in row else decisions).append(row)
+    decisions, boxes = partition_records(read_records(suite.path, shard=(rank, world_size)))
     return len(decisions) + len(boxes), collect_native_predictions(agent, decisions, boxes, box_metrics, settings)
 
 

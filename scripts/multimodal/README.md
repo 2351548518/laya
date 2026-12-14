@@ -47,12 +47,17 @@ evaluator. [Image request contract](../../docs/http-api.md#image-assets-and-sing
 ```sh
 python scripts/multimodal/prepare_dataset.py --training \
   --split train=path/to/train.jsonl --split warmup=path/to/warmup.jsonl \
-  --split dev=path/to/grounding-dev.jsonl --split decision_dev=path/to/decision-dev.jsonl \
+  --split dev=path/to/dev.jsonl \
   --out multimodal-data/example/native
 python scripts/multimodal/evaluate.py --model path/to/checkpoint --device cuda:0 \
-  --suite-manifest multimodal-data/example/native/manifest.json --suite decision_dev \
-  --out multimodal-runs/example/decision-dev.json
+  --suite-manifest multimodal-data/example/native/manifest.json --suite dev \
+  --out multimodal-runs/example/dev.json
 ```
+
+Use one `dev.jsonl` with one decision or Box question per row. For a direct full-file
+evaluation, pass `--dev multimodal-data/example/native/dev.jsonl` in place of the manifest
+and suite flags. Head warmup and LoRA use the same fixed Box sample and all development decisions.
+[Development sampling](../../docs/finetune.md#development-sampling)
 
 The output manifest records hashes, counts, modalities, supervision types, and content usable
 under the System One wire schema. Media paths are relative to the generated JSONL. The HTTP

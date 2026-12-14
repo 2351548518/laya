@@ -2,6 +2,10 @@
 
 **English** · [简体中文](../../docs_zh/project-readme/training-method.md)
 
+The settings and diagram below describe the published checkpoint. For new runs, see the
+[current learning rates and Box EMA](../finetune.md#learning-rates) and
+[combined development file](../finetune.md#development-sampling).
+
 Training uses two supervised stages through `python -m laya_multimodal.train`. Head warmup starts
 from the original Qwen3.5-4B weights. Joint LoRA supervised fine-tuning (SFT) starts from the
 selected warmup checkpoint. In both stages, each JSONL row contributes its own decision or Box

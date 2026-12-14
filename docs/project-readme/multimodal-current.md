@@ -99,6 +99,9 @@ joint LoRA SFT. [Training method](training-method.md) · [Worked losses](trainin
 
 ## Selection, evaluation and resume
 
+The counts below describe the published run. New runs read both tasks from `dev.jsonl`.
+See [development sampling](../finetune.md#development-sampling).
+
 `decision_dev.jsonl` has 1,624 decisions. The box split holds 23,269 records, and the
 online development subset fixes 512 rows with 449 positive boxes. Report both counts with
 IoU metrics. Warmup selects by a joint metric. The SFT selector takes the harmonic mean

@@ -66,6 +66,9 @@ def test_train_command_dispatches_to_joint_trainer(tmp_path, monkeypatch, merged
     config = tmp_path / "config.json"
     config.write_text('{"mode": "head", "train_readout_in_warmup": true}')
     data, out = tmp_path / "data", tmp_path / "head"
+    if resume:
+        data.mkdir()
+        (data / "decision_dev.jsonl").touch()
     agent = SimpleNamespace(
         model=SimpleNamespace(grounding_head=SimpleNamespace(architecture="single-v1")),
         readout="candidate", prompt_version="v2",
@@ -96,7 +99,7 @@ def test_train_command_dispatches_to_joint_trainer(tmp_path, monkeypatch, merged
 
     run.assert_called_once()
     assert run.call_args.args == (data / "warmup.jsonl", data / "dev.jsonl", str(out))
-    assert run.call_args.kwargs["decision_dev_data"] == data / "decision_dev.jsonl"
+    assert run.call_args.kwargs["decision_dev_data"] == (data / "decision_dev.jsonl" if resume else None)
     assert run.call_args.kwargs["config"].train_readout_in_warmup
     assert run.call_args.kwargs["agent"] is agent
     assert initialization.is_file()
@@ -299,6 +302,7 @@ def test_example_verifier_and_benchmark_execute_the_native_contract(tmp_path, mo
                                      "expected": {"present": True}}) + "\n", encoding="utf-8")
     boxes.write_text(json.dumps({
         "state": {"image": str(image)}, "questions": {"target": {"type": "box", "instructions": "the square"}},
+        "dev_views": {"joint": 1}, "box_dev_slice": "open_en",
         "grounding": {"task": "single", "boxes": [[0.2, 0.2, 0.8, 0.8]]},
     }) + "\n", encoding="utf-8")
     evaluation_output = tmp_path / "reports/accuracy.json"
@@ -312,9 +316,16 @@ def test_example_verifier_and_benchmark_execute_the_native_contract(tmp_path, mo
     from scripts.multimodal.prepare_dataset import main as prepare_dataset
     mixed = tmp_path / "mixed.jsonl"
     mixed.write_bytes(decisions.read_bytes() + boxes.read_bytes())
+    evaluate.main(["--model", str(checkpoint), "--dev", str(mixed), "--out", str(evaluation_output)])
+    unified = json.loads(evaluation_output.read_text(encoding="utf-8"))
+    assert unified["decisions"] == report["decisions"] and unified["grounding"] == report["grounding"]
+    assert unified["harmonic_accuracy"] == report["harmonic_accuracy"]
+    assert set(unified["datasets"]) == {"dev"}
     suite = tmp_path / "suite"
     prepare_dataset(["--split", "mixed=" + str(mixed), "--out", str(suite)])
     manifest = suite / "manifest.json"
+    exported = json.loads((suite / "mixed.jsonl").read_text(encoding="utf-8").splitlines()[1])
+    assert exported["dev_views"] == {"joint": 1} and exported["box_dev_slice"] == "open_en"
     args = ["--model", str(checkpoint), "--suite-manifest", str(manifest), "--suite", "mixed",
             "--out", str(evaluation_output)]
     evaluate.main(args)
@@ -358,7 +369,7 @@ def test_harmonic_accuracy_requires_both_metrics_with_samples():
                                       {"single_n": 1, "acc_iou50": 0}) == 0.0
 
 
-@pytest.mark.parametrize("dataset_flag", ["--decisions", "--grounding"])
+@pytest.mark.parametrize("dataset_flag", ["--dev", "--decisions", "--grounding"])
 def test_evaluation_output_cannot_replace_an_input_dataset(tmp_path, capsys, dataset_flag):
     dataset = tmp_path / "input.jsonl"
     dataset.write_bytes(b'{"state":"sample"}\n')
@@ -409,11 +420,40 @@ def test_portable_recipes_preserve_the_measured_optimizer_settings():
     fit = json.loads((ROOT / 'configs/train.json').read_text(encoding='utf-8'))
     for values in [head, fit]:
         TrainingConfig(**values).validate()
-        assert values['global_batch_size'] == 64 and values['micro_batch'] == 4
+        assert values['global_batch_size'] == 64
         assert values['slots'] == 1 and values['max_len'] == 16384
-        assert not Path(values['video_cache_dir']).is_absolute()
+        assert values['box_dev_view'] == 'joint' and values['eval_limit'] == 1536
+        assert not values['video_cache_dir'] or not Path(values['video_cache_dir']).is_absolute()
+    assert (head['micro_batch'], head['max_micro_tokens']) == (4, 16384)
+    assert head.get('box_learning_rate') is None and head.get('box_ema_decay') is None
+    assert (fit['micro_batch'], fit['max_micro_tokens']) == (2, 8192)
     assert fit['learning_rate'] == 5e-5 and fit['head_learning_rate'] == 2e-4
+    assert fit['box_learning_rate'] == 1e-4 and fit['box_ema_decay'] == .99
+    assert fit['projector_learning_rate'] == 2e-5 and fit['checkpoint_every'] == 250
+    assert fit['distributed_grounding_eval'] and fit['stratify_box_batches']
     assert fit['decision_brier_weight'] == fit['decision_ordinal_weight'] == 0
+
+
+def test_mixed_dev_separates_decisions_from_positive_and_empty_boxes(tmp_path):
+    from laya_multimodal.training.dataset import load_development_rows
+    from scripts.multimodal.calibrate import validation_rows
+
+    decision = {"state": "scene", "questions": {"q": {"type": "noul", "instructions": "Visible?"}},
+                "expected": {"q": True}}
+    box = {"state": "scene", "questions": {"q": {"type": "box", "instructions": "cup"}},
+           "grounding": {"task": "single", "boxes": [[0., 0., .3, .5]]}}
+    empty = dict(box, grounding={"task": "single", "boxes": []})
+    path = tmp_path / "dev.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in (empty, decision, box)))
+    decisions, boxes = load_development_rows(path)
+    assert len(decisions) == 1 and len(boxes) == 2 and not boxes[0]["grounding"]["boxes"]
+    assert validation_rows(path, "decision") == decisions
+    assert validation_rows(path, "box") == boxes
+    assert load_development_rows(path, path) == (decisions, boxes)
+    with pytest.raises(ValueError, match="already contains decisions"):
+        load_development_rows(path, tmp_path / "decision_dev.jsonl")
+    (tmp_path / "train.jsonl").write_text(json.dumps(decision) + "\n")
+    validate_visual_training(tmp_path, tmp_path / "model", 16384, require_admission=False)
 
 
 def test_allowing_unadmitted_inputs_never_discards_audio_or_wrong_processor(tmp_path):

@@ -212,6 +212,14 @@ def read_records(path, *, verify_media=True, shard=None):
                 raise ValueError("%s:%d: %s" % (path, line_number, error)) from error
 
 
+def partition_records(rows):
+    """Separate normalized decisions and Box rows while preserving order within each task."""
+    decisions, boxes = [], []
+    for row in rows:
+        (boxes if "grounding" in row else decisions).append(row)
+    return decisions, boxes
+
+
 def load_rows(path):
     """Read native decision JSONL or labelled System One and Kev records."""
     rows = list(read_records(path))

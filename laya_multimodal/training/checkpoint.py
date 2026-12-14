@@ -60,7 +60,7 @@ def _publish_checkpoint(output, staged, progress):
         shutil.rmtree(expired)
 
 
-def save_checkpoint(output, agent, ctx, optimizer, progress, order, rng, option_rng):
+def save_checkpoint(output, agent, ctx, optimizer, progress, order, rng, option_rng, box_ema=None):
     """Collect rank-local state before publishing a shared recovery point."""
     root = output / "optimizer-checkpoints"
     directory = None
@@ -76,6 +76,11 @@ def save_checkpoint(output, agent, ctx, optimizer, progress, order, rng, option_
                    for name, p in agent.model.named_parameters() if p.requires_grad}
         save_file(weights, str(staged / "trainable.safetensors"))
         del weights
+        if box_ema is not None:
+            # Keep the smoothed weights separate from the parameters tied to Adam moments.
+            # 平滑副本与 Adam 动量对应的训练权重分开存储，续训时同时恢复。
+            save_file({name: p.cpu().contiguous() for name, p in box_ema.shadow.items()},
+                      str(staged / "box_ema.safetensors"))
         _atomic_torch_save({"order": torch.tensor(order, dtype=torch.int64), "rng": rng.getstate()},
                            staged / "sampler.pt")
         # Capture the selection at this step, since best/ can change in later evaluations.
@@ -88,7 +93,7 @@ def save_checkpoint(output, agent, ctx, optimizer, progress, order, rng, option_
     ctx.barrier()
 
 
-def load_checkpoint(path, output, agent, ctx, optimizer, identity, rng, option_rng):
+def load_checkpoint(path, output, agent, ctx, optimizer, identity, rng, option_rng, box_ema=None):
     """Validate snapshot compatibility before restoring the optimizer and data cursor."""
     from safetensors.torch import load_file
 
@@ -130,6 +135,15 @@ def load_checkpoint(path, output, agent, ctx, optimizer, identity, rng, option_r
             tensor.shape != params[name].shape or tensor.dtype != params[name].dtype
             for name, tensor in weights.items()):
         raise ValueError("resume checkpoint does not match the trainable parameters")
+    if box_ema is not None:
+        ema_path = directory / "box_ema.safetensors"
+        if not ema_path.is_file():
+            raise ValueError("resume checkpoint is missing Box EMA parameters")
+        averages = load_file(str(ema_path))
+        if averages.keys() != box_ema.shadow.keys() or any(
+                tensor.shape != box_ema.shadow[name].shape or tensor.dtype != box_ema.shadow[name].dtype
+                for name, tensor in averages.items()):
+            raise ValueError("resume checkpoint does not match Box EMA parameters")
     options = torch.load(directory / ("option_rng_rank%d.pt" % ctx.rank), map_location="cpu", weights_only=True)
     if (options is None) != (option_rng is None):
         raise ValueError("resume checkpoint has different option shuffling")
@@ -138,6 +152,9 @@ def load_checkpoint(path, output, agent, ctx, optimizer, identity, rng, option_r
     with torch.no_grad():
         for name, param in params.items():
             param.copy_(weights[name])
+        if box_ema is not None:
+            for name, param in box_ema.shadow.items():
+                param.copy_(averages[name])
     rng.setstate(sampler["rng"])
     if option_rng is not None:
         option_rng.setstate(options)

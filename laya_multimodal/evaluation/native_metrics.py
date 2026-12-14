@@ -37,11 +37,13 @@ def merge_grounding(parts, *, slices=True):
     result = summarize_grounding({key: sum(part[key] for part in parts) for key in GROUNDING_TOTALS})
     if not slices:
         return result
-    for dimension in ("by_area", "by_source"):
+    for dimension in ("by_area", "by_source", "by_slice"):
         groups = {}
         for part in parts:
-            for name, stats in part[dimension].items():
+            for name, stats in part.get(dimension, {}).items():
                 groups.setdefault(name, []).append(stats)
+        if dimension == "by_slice" and not groups:
+            continue
         result[dimension] = {}
         for name, shards in sorted(groups.items()):
             n = sum(shard["n"] for shard in shards)
