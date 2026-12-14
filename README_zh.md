@@ -136,12 +136,18 @@ Git 忽略这四个本地目录。
 
 ## 训练
 
-### 准备 JSONL 数据划分
+### 数据集目录
 
-每条训练记录包含一道题。输入和题目写入请求，标签写入 `expected` 或 `gold`。
-两个阶段分别读取 `warmup.jsonl` 和 `train.jsonl`。决策题与定位题统一写入 `dev.jsonl`。
-预热和 LoRA 每次选模都评测全部决策题和同一组固定定位题。校准集和留出测试集独立准备。训练指南提供转换命令以及
-带标注的文本、图片和 Box 示例。[训练数据格式与准备](docs_zh/finetune.md#prepare-jsonl)
+将 `dataset` 设为包含 `native/` 和 `evaluation/` 的数据集根目录。示例使用 `multimodal-data/qwen`，
+可以是实际目录，也可以是指向本地数据集的符号链接。[准备自己的数据集](docs_zh/finetune.md#prepare-jsonl)
+
+| 相对路径 | 内容 |
+| --- | --- |
+| `native/train.jsonl`、`native/warmup.jsonl` | 1,820,000 条训练记录，含 30,718 条预热样本 |
+| `native/dev.jsonl` | 1,624 条决策题和 24,055 条定位题。两个阶段都用全部决策题和固定的 1,536 条定位题选模 |
+| `native/calibration.jsonl` | 独立的 2,971 条决策校准记录 |
+| `evaluation/manifest.json` | 按名称选择评测分片，默认 31 个，可选 1 个 |
+| `media/`、`statistics/`、`provenance/` | 随包媒体、统计与核验记录。部分媒体位于共享的 `../media/` |
 
 ### 头部预热与 LoRA 微调
 
@@ -162,32 +168,34 @@ LoRA 微批最多合并 2 条，预算为 8,192 token。超过微批预算但符
 
 ```bash
 base=models/pretrained/Qwen3.5-4B
-data=multimodal-data/example/native
+dataset=multimodal-data/qwen
+data="$dataset/native"
 run=multimodal-runs/example
 
 hf download Qwen/Qwen3.5-4B --local-dir "$base"
 
 torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
   --model "$base" --data "$data" --train-split warmup --out "$run/head" \
-  --config configs/head.json --visual-only --require-original-base --allow-unadmitted
+  --config configs/head.json --visual-only --require-original-base
 
 warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
   < "$run/head/training_report.json")
 torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
   --model "$warmup_checkpoint" --data "$data" --out "$run/sft" \
-  --config configs/train.json --visual-only --allow-unadmitted
+  --config configs/train.json --visual-only
 ```
 
 没有处理器准入记录的本地示例可使用 `--allow-unadmitted`。正式模型的训练配方使用经原始 Qwen 处理器
 核验的训练行。训练包含音频的模型时，可使用具备音频能力的 Gemma 4 基座和对应数据集，
-省略 `--visual-only`。[训练流程图](docs/project-readme/assets/training.svg) · [复现训练与续训](docs_zh/project-readme/multimodal.md)
+省略 `--visual-only`。[训练与续训](docs_zh/project-readme/multimodal.md)
 
 用 `laya-multimodal train --help` 查看配置参数。LoRA 默认每 250 步保存续训快照，预热默认关闭快照。
 续训时沿用原数据和配置并传入 `--resume`。更改优化器分组、EMA 或开发集后需新建实验。在阶段目录的 `train.log` 中查找含 `"phase": "final"` 的
 `DEV` 事件，查看末步权重的开发集指标。`training_report.json` 中的 `steps` 是优化器更新总步数，
 `selected_step` 是选中检查点对应的步数。
 
-训练 `train` 分片时，若数据集提供 `evaluation/manifest.json`，训练器会用选中的检查点自动评测清单中的各项任务。
+训练 `train` 分片时，训练器会读取数据集提供的 `evaluation/manifest.json`，用选中的检查点运行默认分片。
+可用 `evaluate.py --suite 分片名` 单独运行[可选诊断](docs_zh/benchmarks.md#suite-selection)。
 用 `--evaluation-manifest` 指定其他清单，或用 `--skip-evaluation` 在最后一次开发集评测后结束运行。基准日志与 JSON
 报告保存在运行目录的 `evaluation/` 下。 [全量评测与单独重跑](scripts/multimodal/README.md#prepare-and-evaluate-local-splits)
 
@@ -198,14 +206,14 @@ torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
 
 ## 评测和测试
 
-在独立测试分片上评估选中的检查点。评测器会核对清单中的数据校验值，并输出独立的 JSON 报告。
+沿用上面的 `dataset` 和 `run`，在 RefCOCO 验证集上复测选中的检查点。评测器先校验分片摘要，再输出单独的 JSON 报告。
 
 ```bash
 checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
-  < multimodal-runs/example/sft/training_report.json)
+  < "$run/sft/training_report.json")
 python scripts/multimodal/evaluate.py --model "$checkpoint" \
-  --suite-manifest multimodal-data/example/native/manifest.json --suite test \
-  --device cuda:0 --out multimodal-runs/example/test.json
+  --suite-manifest "$dataset/evaluation/manifest.json" --suite refcoco_val \
+  --device cuda:0 --out "$run/refcoco_val.json"
 ```
 
 决策报告包括按输入模态和题型的准确率、NLL、Brier 和 ECE，评分题还报告等级误差。

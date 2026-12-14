@@ -260,7 +260,7 @@ def test_joint_schedule_rejects_invalid_parameters(values):
 def test_visual_only_training_rejects_lost_audio_and_wrong_native_processor(tmp_path):
     from scripts.multimodal.train import validate_visual_training
     questions = {'q': {'type': 'noul', 'instructions': 'Continue?'}}
-    for name in ('train', 'dev', 'decision_dev'):
+    for name in ('train', 'dev'):
         (tmp_path / (name + '.jsonl')).write_text(json.dumps({'id': name, 'state': 'text', 'questions': questions,
             'training_admission': {'processor': 'models/Qwen3.5-4B', 'max_len': 16384}}) + '\n')
     validate_visual_training(tmp_path, 'models/Qwen3.5-4B')

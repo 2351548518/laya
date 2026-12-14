@@ -840,24 +840,25 @@ def test_joint_training_updates_weights_and_evaluates_development(tmp_path, mode
     train = tmp_path / "train.jsonl"
     train.write_text(json.dumps({"state": "training text", "questions": question, "expected": {"x": "bright"}}) + "\n")
     dev = tmp_path / "dev.jsonl"
-    dev.write_text(json.dumps({"state": "held-out presence", "questions": {"x": Q["present"]},
-                               "expected": {"x": True}}) + "\n")
-    decision_dev = tmp_path / "decision_dev.jsonl"
-    decision_dev.write_text(json.dumps({"state": "held-out decision", "questions": question,
-                                        "expected": {"x": "dark"}}) + "\n")
+    held_out = [
+        {"state": "held-out presence", "questions": {"x": Q["present"]}, "expected": {"x": True}},
+        {"state": "held-out decision", "questions": question, "expected": {"x": "dark"}},
+    ]
+    dev.write_text("".join(json.dumps(row) + "\n" for row in held_out))
     saved = []
     agent.save = lambda path: saved.append(path.name)
 
     output = tmp_path / "out"
     config = TrainingConfig(mode=mode, epochs=2, learning_rate=.01, head_learning_rate=.01,
                                   train_readout_in_warmup=True)
-    train_multimodal(train, dev, output, decision_dev_data=decision_dev, agent=agent, config=config)
+    train_multimodal(train, dev, output, agent=agent, config=config)
     report = json.loads((output / "training_report.json").read_text())
 
     assert not torch.equal(original, agent.model.get_output_embeddings().weight)
     assert report["steps"] == 2 and report["train_records"] == 1
     assert report["forward_passes"] == {"geometry": 0, "decisions": 2}
-    assert report["before"]["decisions"]["overall"]["n"] == report["after"]["decisions"]["overall"]["n"] == 1
+    assert report["before"]["decisions"]["overall"]["n"] == report["after"]["decisions"]["overall"]["n"] == 2
+    assert report["dev_records"] == report["decision_dev_records"] == 2 and not report["box_dev_records"]
     assert "initial" in saved and "last" in saved
 
 
@@ -882,8 +883,7 @@ def test_joint_training_excludes_decision_development_groups_from_replay(tmp_pat
     selection = {**decision, "state": "development decision", "group": "case-1", "source": "fixtures"}
     rows = {
         "train": [{**decision, "state": "train 1"}, {**decision, "state": "train 2"}],
-        "dev": [{**decision, "state": "development context"}],
-        "decision_dev": [selection],
+        "dev": [{**decision, "state": "development context"}, selection],
         "replay": [{**selection, "state": "same development group"},
                    {**selection, "state": "other source", "source": "other fixtures"}],
     }
@@ -891,7 +891,7 @@ def test_joint_training_excludes_decision_development_groups_from_replay(tmp_pat
         (tmp_path / (name + ".jsonl")).write_text("\n".join(map(json.dumps, records)) + "\n", encoding="utf-8")
     config = TrainingConfig(global_batch_size=2, train_readout_in_warmup=True, replay_fraction=.5, eval_every=0)
     train_multimodal(tmp_path / "train.jsonl", tmp_path / "dev.jsonl", tmp_path / "run", agent=agent,
-                       config=config, decision_dev_data=tmp_path / "decision_dev.jsonl", replay_data=tmp_path / "replay.jsonl")
+                     config=config, replay_data=tmp_path / "replay.jsonl")
     assert len(updated_states) == 2
     assert updated_states[-1] == "other source"
 
@@ -993,13 +993,13 @@ def test_joint_training_preserves_best_development_checkpoint(
                                         train_readout_in_warmup=True, max_micro_tokens=32,
                                         selection_metric="decision_macro", include_initial_selection=include_initial)
     output = tmp_path / "out"
-    train.train_multimodal(train_rows, development, output, decision_dev_data=development, agent=agent, config=config)
+    train.train_multimodal(train_rows, development, output, agent=agent, config=config)
     report = json.loads((output / "training_report.json").read_text())
     assert [record["decisions"]["overall"]["accuracy"] for record in report["selection_history"]] == accuracies[1:]
     assert [(r["step"], r["phase"]) for r in report["selection_history"]] == [(1, "periodic"), (2, "final")]
     assert calls == [32, 32, 32] and report["checkpoint"] == str(output / checkpoint)
     assert report["steps"] == 2 and report["selected_step"] == selected_step
-    assert report["dev_sha256"] == report["decision_dev_sha256"] == sha256(development.read_bytes()).hexdigest()
+    assert report["dev_sha256"] == sha256(development.read_bytes()).hexdigest()
     assert torch.equal(saved[checkpoint], saved["initial"]) == (selected_step == 0)
     assert torch.equal(saved[checkpoint], saved["last"]) == (selected_step == 2)
 

@@ -7,10 +7,7 @@
 下文的命令使用仓库的入门配置。[训练原理](project-readme/training-method.md)给出张量形状、
 损失计算示例以及正式发布模型的实验配置。
 
-![正式模型训练时 先预热两个读出头，再用 LoRA 联合微调，最后用分开的决策与单框开发集选模。](../docs/project-readme/assets/training.png)
-
-图中参数来自已归档的训练运行。下文的批次大小、评测间隔和学习率由 `configs/head.json` 和
-`configs/train.json` 决定。
+训练命令使用仓库内的 `configs/head.json` 和 `configs/train.json`。
 
 <a name="prepare-jsonl"></a>
 
@@ -19,43 +16,53 @@
 联合训练要求每行一道题。按分组和媒体标识划分数据，把相互关联的记录放在同一数据划分中。
 相对媒体路径从 JSONL 文件所在目录解析。
 
-| 文件 | 用途 |
+| 相对数据集根目录的路径 | 用途 |
 | --- | --- |
-| `warmup.jsonl` | 预热模型头，可从训练集抽取。 |
-| `train.jsonl` | 联合微调用的决策与单框样本。 |
-| `dev.jsonl` | 统一开发集。每行一道决策题或定位题，按题型分别计分。[选模抽样](#development-sampling) |
-| `calibration.jsonl` | 用于拟合决策概率校准的独立标注数据。 |
-| `test.jsonl` | 最终评测的留出集，可包含决策与单框样本。 |
+| `native/train.jsonl` | 决策与单框联合训练，共 1,820,000 条 |
+| `native/warmup.jsonl` | 预热两个模型头，30,718 条记录已计入训练集 |
+| `native/dev.jsonl` | 决策与定位共用的开发集，训练时按[固定子集](#development-sampling)选模 |
+| `native/calibration.jsonl` | 单独用于决策概率校准，共 2,971 条 |
+| `evaluation/manifest.json` | [默认与可选分片](benchmarks.md#suite-selection)，直接引用开发集和校准集，无需复制 |
+| `manifest.json` | `native_splits` 中的文件名相对 `native/` 解析。`evaluation.file` 相对数据集根目录解析 |
+
+数据集在 `media/` 下按 `images/`、`videos/`、`development/` 和 `evaluation/` 组织媒体，
+部分文件位于数据集上一级的共享 `media/`。移动数据时应一并检查共享文件。
+`statistics/` 存放分布和长度统计，`provenance/` 存放核验与修订记录。
+根清单的 `training_configs` 记录两份训练配置的仓库路径、提交号和 SHA-256。
 
 处理后的文本或图片记录包含 System One 格式的 `request` 和同一行外层的监督标签。示例中的
 `request.state` 引用 `scene` 资产，通过 `picture` part 对应到本地图片。问题和标注使用相同 ID `action`。
 
 ```json
-{"id":"scene-1","group":"episode-1","request":{"model":"multimodal","state":["scene","Current scene"],"assets":{"scene":{"type":"image","part":"picture"}},"questions":{"action":{"type":"choice","instructions":"Choose the next action.","criteria":{"continue":"continue normally","inspect":"inspect the situation"}}}},"media_files":{"picture":"images/scene.jpg"},"expected":{"action":"inspect"}}
+{"id":"scene-1","group":"episode-1","request":{"model":"multimodal","state":["scene","Current scene"],"assets":{"scene":{"type":"image","part":"picture"}},"questions":{"action":{"type":"choice","instructions":"Choose the next action.","criteria":{"continue":"continue normally","inspect":"inspect the situation"}}}},"media_files":{"picture":"../media/images/scene.jpg"},"expected":{"action":"inspect"}}
 ```
 
 `multimodal` 是本地数据记录中的模型标记。发起 HTTP 请求时使用服务配置中的模型别名。
 `expected` 接受 Choice 候选键、Noul 布尔标签、Score 的零基等级索引或 Box 标注。标注者提供的
 概率分布写入 `gold[question_id].probabilities`。Box 标注使用归一化边界坐标，并将 `confidence`
-设为 `null`。加载器也支持平铺字段的原生记录和问题内有 `label` 的 Kev 文本记录。音频和视频
-在 `state` 中使用本地媒体字段。[带标注的样例](project-readme/multimodal-current-io-examples.md) ·
+设为 `null`。加载器也支持平铺字段的原生记录和问题内有 `label` 的 Kev 文本记录。转换脚本将 `state`
+中的本地音视频路径映射为 `request.audio` 和 `request.video` 中的文件引用。再次导出已有
+`request` 的记录时，脚本会按新目录重算相对媒体路径，保留资源标识、候选顺序和模型名。
+可用 `--model` 覆盖模型名。[带标注的样例](project-readme/multimodal-current-io-examples.md) ·
 [单框标注格式](grounding.md#training-records)
 
 安装 `.[multimodal]` 后，在仓库根目录运行转换脚本。将各输入路径替换为准备好的文件，输出到新目录。
 
 ```bash
-data=multimodal-data/example/native
-python scripts/multimodal/prepare_dataset.py --training \
+dataset=multimodal-data/example
+python scripts/multimodal/prepare_dataset.py \
   --split train=path/to/train.jsonl --split warmup=path/to/warmup.jsonl \
   --split dev=path/to/dev.jsonl \
-  --split calibration=path/to/calibration.jsonl --split test=path/to/test.jsonl \
-  --out "$data"
+  --split calibration=path/to/calibration.jsonl \
+  --suite decision/test=path/to/test.jsonl --out "$dataset"
 ```
 
-转换后的记录可用 `option_orders` 保存选项的呈现次序。Qwen 训练会核对 `training_admission`
-记录中的处理器和 `max_len`。音频、视频以及超过 10 个等级的 Score 使用原生记录格式。用
-`prepare_systemone.py` 导出文本和图片请求，可通过 System One HTTP 评测。转换脚本输出各数据划分
-以及评测用的清单。
+`--out` 指向新的数据集根目录。`--split` 自动校验每行一道题。`--suite 组名/分片名=文件`
+允许一行多道决策题，示例生成 `evaluation/decision/test.jsonl`，评测时用 `--suite test`。
+`--optional-suite` 添加默认跳过的分片。转换器生成数据文件及相应清单，沿用已有媒体文件。
+统计、来源审计和处理器准入记录由数据准备方提供。已有数据集可跳过转换，将 `dataset` 设为数据集根目录，
+例如 `dataset=multimodal-data/qwen`。若训练样本已有处理器准入记录，请在下面的两条命令中
+去掉 `--allow-unadmitted`，让训练器检查每条样本的准入记录。
 [数据处理命令](https://github.com/2351548518/laya/tree/main/scripts/multimodal) ·
 [公开数据集及来源记录](https://huggingface.co/datasets/ZeeoRe/open-jev-omni-public)
 
@@ -68,7 +75,7 @@ python scripts/multimodal/prepare_dataset.py --training \
 
 ```bash
 base=models/pretrained/Qwen3.5-4B
-data=multimodal-data/example/native
+data="$dataset/native"
 run=multimodal-runs/example
 
 hf download Qwen/Qwen3.5-4B --local-dir "$base"
@@ -85,7 +92,7 @@ laya-multimodal train --model "$warmup_checkpoint" --data "$data" \
 
 `--allow-unadmitted` 允许训练样本缺少处理器检查记录。若样本带有该记录，训练器仍会核对它，
 处理器也会检查每条输入的上下文长度。Qwen 需要 `--visual-only` 和相应的数据，视频记录须将
-`state.video_audio` 显式设为 `false`。波形音频使用 Gemma 4。通过 `CUDA_VISIBLE_DEVICES`
+`request.video_audio` 显式设为 `false`。波形音频使用 Gemma 4。通过 `CUDA_VISIBLE_DEVICES`
 选择显卡。四卡训练可把两条命令中的 `laya-multimodal train`
 替换成 `torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train`，
 也可按训练教程的启动示例执行。 [两阶段训练示例](project-readme/multimodal.md#reproduce)
@@ -105,9 +112,9 @@ laya-multimodal train --model "$warmup_checkpoint" --data "$data" \
 samples=docs/project-readme/assets/recorded-examples
 mkdir -p build
 work=$(mktemp -d build/coffee-label.XXXXXX)
-python scripts/multimodal/prepare_dataset.py --training \
-  --split test="$samples/coffee-label.jsonl" --out "$work/native"
-python -m json.tool "$work/native/test.jsonl"
+python scripts/multimodal/prepare_dataset.py \
+  --split dev="$samples/coffee-label.jsonl" --out "$work/coffee"
+python -m json.tool "$work/coffee/native/dev.jsonl"
 ```
 
 转换结果通过 `media_files` 把 `request.assets` 的引用连接到本地图片。标注里的
@@ -230,7 +237,6 @@ Box 分卡评测使用相同的抽样记录，但可能改变微批组合。接�
 
 预热和 LoRA 都使用 `joint` 和全部 1,624 条决策题。每次选模评测相同的 3,160 条。完整开发集共 25,679 条，
 其中定位题 24,055 条。使用 `scripts/multimodal/evaluate.py --dev` 可[评测完整开发集](benchmarks.md#accuracy-and-calibration)。
-使用原先的双文件数据时，可保留 `dev.jsonl` 和 `decision_dev.jsonl`。合并后应移走单独的决策文件。
 
 每对中英文题共享 `pair_id`、图片和目标框。`box_dev_slice` 标明具体分组。`reference_en`、
 `reference_zh`、`open_en` 和 `open_zh` 各有 256 条。另 512 条为原分布英文题，其中 `anchor_tiny`
@@ -238,7 +244,7 @@ Box 分卡评测使用相同的抽样记录，但可能改变微批组合。接�
 比较语言表现时在同一来源域内配对统计，估计不确定性时按独立图片计数。开放词汇题也可能包含训练中见过的类别。
 
 `DEV_DATA` 日志记录实际子集和题数。比较曲线前核对 `dev_sha256`、`box_dev_view` 和 `config.eval_limit`。
-双文件数据还要核对 `decision_dev_sha256`。带分组标记的定位子集按分组、来源、框面积统计正框数、
+带分组标记的定位子集按分组、来源、框面积统计正框数、
 Acc@0.5、Acc@0.75 和 mIoU。SwanLab 的分组和面积指标分别在 `dev/box/slice/` 和 `dev/box/area/` 下。
 
 <a name="resume-and-monitor"></a>
@@ -276,7 +282,8 @@ LoRA 默认每 250 步保存续训快照，每 500 步评测开发集。预热�
 
 传入 `--evaluation-manifest PATH` 后，命令行会在最终开发集评测结束后，加载选中的检查点进行
 基准评测。使用 `--train-split train` 时，也可自动发现数据集目录下与 `native/` 同级的
-`evaluation/manifest.json`。`--skip-evaluation` 跳过这一轮基准评测，开发集评测结果仍会写入。
+`evaluation/manifest.json`。训练器只运行[默认分片](benchmarks.md#suite-selection)，可选诊断按需单独运行。
+`--skip-evaluation` 跳过这一轮基准评测，开发集评测结果仍会写入。
 
 配置了基准评测时，查看 `training_report.json` 的 `evaluation.status` 确认评测状态。该文件
 顶层的 `status` 表示训练和最终开发集评测是否完成。`evaluation/summary.json` 提供各分片报告的
@@ -287,5 +294,5 @@ LoRA 默认每 250 步保存续训快照，每 500 步评测开发集。预热�
 ## 使用 Python 训练接口
 
 Python 调用使用 `laya_multimodal.train` 中的 `TrainingConfig` 和 `train_multimodal`。
-回放会排除与任一开发集分组重叠的记录。其余回放记录每条只能包含一个有标注的问题，并须通过与训练集相同的输入校验。
+回放会排除与开发集决策题或定位题同组的记录。其余回放记录每条只能包含一个有标注的问题，并须通过与训练集相同的输入校验。
 命令行和 Python API 使用同一训练器。使用保存的检查点进行独立评测和校准。 [训练 API](reference/train.md)

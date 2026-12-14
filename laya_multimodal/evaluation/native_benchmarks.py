@@ -16,7 +16,7 @@ from ..training.reporting import log_training_event, record_training_events
 
 
 _EVALUATION_LOG = "evaluation.log"
-_NATIVE_EVALUATION_SPLITS = {"native/dev.jsonl", "native/decision_dev.jsonl", "native/calibration.jsonl"}
+NATIVE_EVALUATION_ROLES = {"dev": "development", "calibration": "calibration"}
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,7 @@ class BenchmarkSuite:
     max_len: int | None
     role: str
     protocol: str | None = None
+    enabled_by_default: bool = True
 
 
 @dataclass(frozen=True)
@@ -42,17 +43,29 @@ class BenchmarkSettings:
 
 
 def find_benchmark_manifest(data):
-    data = data.resolve()
-    root = data.parent if data.name == "native" else data
-    path = root / "evaluation/manifest.json"
+    """Find the evaluation manifest next to the native training directory."""
+    native = Path(data).resolve()
+    if native.name != "native":
+        return None
+    path = native.parent / "evaluation/manifest.json"
     return path if path.is_file() else None
 
 
-def _parse_suite_entry(name, path, entry):
+def _parse_suite_entry(name, folder, entry):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
         raise ValueError(f"Invalid evaluation suite name: {name!r}")
     if not isinstance(entry, dict):
         raise ValueError(f"Evaluation suite {name} needs an object entry")
+    filename = entry.get("file")
+    if not isinstance(filename, str) or not filename.strip() or Path(filename).is_absolute():
+        raise ValueError(f"Evaluation suite {name} needs a relative file path")
+    path = (folder / filename).resolve()
+    # Only dev and calibration can be shared with the native training package.
+    # 评测清单只能引用原生目录中的开发集和校准集，不能引入训练数据。
+    native = folder.parent / "native"
+    native_role = NATIVE_EVALUATION_ROLES.get(path.stem) if path.parent == native else None
+    if path.suffix != ".jsonl" or name in {"train", "warmup"} or not (path.is_relative_to(folder) or native_role):
+        raise ValueError(f"Invalid evaluation split for {name}: {filename}")
     limit = entry.get("max_len")
     if limit is not None and (type(limit) is not int or limit < 1):
         raise ValueError("Suite max_len must be a positive integer")
@@ -65,69 +78,29 @@ def _parse_suite_entry(name, path, entry):
     protocol = entry.get("protocol")
     if protocol is not None and (not isinstance(protocol, str) or protocol not in DECISION_PROTOCOLS):
         raise ValueError(f"Unknown decision protocol for {name}: {protocol!r}")
-    roles = {"calibration": "calibration", "decision_dev": "development", "dev": "development"}
-    return BenchmarkSuite(name, path.resolve(), digest, records, questions, limit,
-                          roles.get(path.stem, "benchmark"), protocol)
+    role = entry.get("role", native_role or "benchmark")
+    if role not in ("benchmark", "diagnostic", "development", "calibration") or (native_role and role != native_role):
+        raise ValueError(f"Invalid evaluation role for {name}: {role!r}")
+    enabled = entry.get("enabled_by_default", True)
+    if not isinstance(enabled, bool):
+        raise ValueError(f"enabled_by_default must be a boolean for {name}")
+    return BenchmarkSuite(name, path, digest, records, questions, limit, role, protocol, enabled)
 
 
-def _read_evaluation_receipts(release):
-    metadata = json.loads(release.read_text(encoding="utf-8"))
-    if not isinstance(metadata, dict):
-        raise ValueError(f"Dataset release manifest must be a JSON object: {release}")
-    receipts_path = metadata.get("evaluation_receipts")
-    if receipts_path in (None, ""):
-        receipts_path = metadata.get("v8_evaluation_receipts")
-    if receipts_path in (None, ""):
-        return {}
-    if not isinstance(receipts_path, str) or not receipts_path.strip():
-        raise ValueError(f"Evaluation receipts must name a file in {release}")
-    path = release.parent / receipts_path
-    receipts = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(receipts, dict):
-        raise ValueError(f"Evaluation receipts must be a JSON object: {path}")
-    return receipts
-
-
-def load_benchmark_suites(manifest_path):
-    """Read declared suites and any evaluation receipts from their dataset release."""
+def load_benchmark_suites(manifest_path, *, include_optional=False):
+    """Read default suites, including opt-in suites only when explicitly requested."""
     manifest_path = Path(manifest_path).resolve()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     splits = manifest.get("splits") if isinstance(manifest, dict) else None
     if not isinstance(splits, dict) or not splits or manifest.get("status") != "complete":
         raise ValueError(f"Evaluation manifest is incomplete: {manifest_path}")
-    folder = manifest_path.parent
     suites = {}
     for name, entry in splits.items():
-        if name in {"train", "warmup"}:
-            continue
-        filename = entry.get("file") if isinstance(entry, dict) else None
-        if not isinstance(filename, str) or not filename.strip():
-            raise ValueError(f"Evaluation suite {name} needs a file path")
-        suites[name] = _parse_suite_entry(name, folder / filename, entry)
+        suite = _parse_suite_entry(name, manifest_path.parent, entry)
+        if suite.enabled_by_default or include_optional:
+            suites[name] = suite
     if not suites:
-        raise ValueError(f"Evaluation manifest has no evaluation splits: {manifest_path}")
-    release = folder.parent / "manifest.json"
-    if folder.name != "evaluation" or not release.is_file():
-        return suites
-    receipts = _read_evaluation_receipts(release)
-    suites_by_path = {suite.path: suite for suite in suites.values()}
-    for relative, receipt in receipts.items():
-        if not relative.endswith(".jsonl") or not (
-                relative.startswith("evaluation/") or relative in _NATIVE_EVALUATION_SPLITS):
-            continue
-        path = (release.parent / relative).resolve()
-        existing = suites_by_path.get(path)
-        if existing is not None:
-            # The explicit suite entry controls counts, protocol and context limits.
-            # 以显式分片配置为准，发布回执仍须确认相同的文件摘要。
-            if not isinstance(receipt, dict) or receipt.get("sha256") != existing.sha256:
-                raise ValueError(f"Evaluation manifest and release receipt disagree for {existing.name}")
-            continue
-        name = path.stem if Path(relative).parent.name == "evaluation" else f"{Path(relative).parent.name}_{path.stem}"
-        if name in suites:
-            raise ValueError(f"Duplicate evaluation suite name: {name}")
-        suites[name] = _parse_suite_entry(name, path, receipt)
-        suites_by_path[path] = suites[name]
+        raise ValueError(f"Manifest has no default suites: {manifest_path}")
     return suites
 
 
@@ -312,7 +285,7 @@ def _run_benchmarks(checkpoint, manifest, suites, output, ctx, agent_factory, bo
                     report.update(_score_suite_shards(agent, suite, identity, shards, error))
                     relative = f"reports/{suite.name}.json"
                     _atomic_json(output / relative, report)
-                    entry = {"suite": suite.name, "status": report["status"], "report": relative,
+                    entry = {"suite": suite.name, "role": suite.role, "status": report["status"], "report": relative,
                              "seconds": round(perf_counter() - start, 3), **_suite_metric_summary(report)}
                     if report["status"] == "complete":
                         entry["records"] = report["records"]

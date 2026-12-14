@@ -112,7 +112,9 @@ with patch("laya_multimodal.models.multimodal.MultimodalAgent") as load_native:
 check("Qwen3.5 4B alias", MULTIMODAL_MODELS["qwen3.5-4b"], "Qwen/Qwen3.5-4B")
 check("Qwen3.5 9B alias", MULTIMODAL_MODELS["qwen3.5-9b"], "Qwen/Qwen3.5-9B")
 from laya_multimodal.models.modality_calibration import calibrate_multimodal  # noqa: E402
+from laya_multimodal.evaluation.native_benchmarks import load_benchmark_suites  # noqa: E402
 from laya_multimodal.evaluation.native_metrics import collect_records, metrics as multimodal_metrics  # noqa: E402
+check_param("load_benchmark_suites", load_benchmark_suites, "include_optional", False, inspect.Parameter.KEYWORD_ONLY)
 check_param("calibrate_multimodal", calibrate_multimodal, "ordinal_channels", False, inspect.Parameter.KEYWORD_ONLY)
 check_param("multimodal metrics", multimodal_metrics, "ordinal_calibration", None)
 check_param("multimodal evaluation", collect_records, "max_micro_tokens", None, inspect.Parameter.KEYWORD_ONLY)
@@ -180,7 +182,9 @@ check_param("TrainingConfig", TrainingConfig, "lora_targets", "attention")
 check_param("TrainingConfig", TrainingConfig, "replay_fraction", .2)
 check_param("TrainingConfig", TrainingConfig, "train_readout_in_warmup", False)
 check_param("TrainingConfig", TrainingConfig, "max_decision_regression", .05)
-check_param("train_multimodal", train_multimodal, "decision_dev_data", None)
+check("joint training data arguments",
+      [name for name in inspect.signature(train_multimodal).parameters if name.endswith("_data")],
+      ["train_data", "dev_data", "replay_data"])
 check_param("train_multimodal", train_multimodal, "row_validator", None)
 check_param("train_multimodal", train_multimodal, "resume_from", None)
 check_param("train_multimodal", train_multimodal, "reporter", None)

@@ -9,28 +9,26 @@ each result. [Training data splits](finetune.md#prepare-jsonl)
 
 ## Accuracy and calibration
 
-Use `scripts/multimodal/evaluate.py` to score a prepared test suite. `--suite-manifest` takes
-the manifest from `prepare_dataset.py`. The evaluator checks the selected JSONL's SHA-256
-and any declared counts. `records` counts JSONL records, while `decisions` counts all scored
-questions, including Box. For existing split files, pass `--decisions` for decision records
-and `--grounding` for single-box records. The report records their SHA-256 digests.
-If an input JSONL changes during evaluation, the evaluator fails before publishing its result.
+Use `--dev` for the entire development file or select a named suite in `evaluation/manifest.json`.
+The evaluator verifies the suite's SHA-256 and declared counts. `records` counts rows and
+`decisions` counts all questions, including Box. Evaluation fails if the input changes during scoring.
 
 ```bash
 model=models/jev-multimodal-qwen3.5-4b
-data=multimodal-data/example/native
+dataset=multimodal-data/qwen
+data="$dataset/native"
 
 python scripts/multimodal/evaluate.py --model "$model" --dev "$data/dev.jsonl" \
   --device cuda:0 --out multimodal-runs/eval/dev.json
 
 python scripts/multimodal/evaluate.py --model "$model" \
-  --suite-manifest "$data/manifest.json" --suite test \
-  --device cuda:0 --out multimodal-runs/eval/test.json
+  --suite-manifest "$dataset/evaluation/manifest.json" --suite refcoco_val \
+  --device cuda:0 --out multimodal-runs/eval/refcoco_val.json
 ```
 
 `--dev` scores the entire mixed development file and reports decision and Box metrics separately.
-Training uses a [fixed Box sample](finetune.md#development-sampling) for selection, so label those results
-separately. Use an independent test set to report generalization.
+Training uses all decisions and a [fixed Box sample](finetune.md#development-sampling) for selection.
+Report those scores separately. Use an independent test set to report generalization.
 
 The context limit comes from `--max-len` when passed, then the suite's `max_len` if set,
 then the checkpoint. `--micro-batch` and `--grounding-micro-batch` set the maximum group
@@ -38,8 +36,31 @@ sizes for decisions and boxes respectively. Both default to one. `--max-micro-to
 limits padded tokens when packing rows together and defaults to 4,096. A request within the
 context limit can run alone even if longer than that packing budget.
 
-Use `--all-suites` in place of `--suite test` to run a complete manifest. In that mode,
-`--out` names a directory for `summary.json`, `evaluation.log` and the per-suite reports.
+### Suite selection
+
+The default evaluation includes 26 benchmarks, three diagnostics, `native_dev` and `native_calibration`,
+for 31 suites, 135,011 records and 135,194 questions. `ssv2_temporal` adds 400 video questions.
+The files are grouped under `agent/`, `reasoning/`, `decision/`, `grounding/`, `safety/`,
+`chinese/` and `diagnostics/`. The development and calibration entries point into `native/`.
+
+A release keeps one `evaluation/manifest.json`. Each `splits` entry names a `file` relative
+to that manifest, for example `grounding/refcoco_val.jsonl` or `../native/dev.jsonl`.
+Select a suite by its key. When relocating files, check the media paths relative to each JSONL
+and refresh the file and manifest checksums. The trainer and `--all-suites`
+run the default entries. Set `enabled_by_default` to the JSON boolean `false` to opt out.
+Omitting it keeps the suite enabled. Each report records the suite's `role`.
+
+| Scope | Arguments after `--suite-manifest PATH` | Output |
+| --- | --- | --- |
+| Default suites | `--all-suites` | Directory |
+| One named suite, including an optional one | `--suite ssv2_temporal` | JSON file |
+| Every suite | `--all-suites --include-optional` | Directory |
+
+Compare `benchmark` scores across models under matched conditions. Report `development`,
+`calibration` and `diagnostic` separately. A diagnostic may reuse development images with
+different questions. Check media overlap before treating it as independent evidence.
+
+With `--all-suites`, `--out` names a directory for `summary.json`, `evaluation.log` and the per-suite reports.
 Multi-process evaluation under `torchrun` requires `--all-suites`. Omit `--device` so each rank
 uses its assigned GPU. Rank zero checks the manifest and publishes the reports. Decision metrics
 use predictions pooled across the ranks. Box metrics merge counts and weight breakdowns by their

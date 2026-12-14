@@ -99,7 +99,12 @@ def load_checkpoint(path, output, agent, ctx, optimizer, identity, rng, option_r
 
     directory = resolve_checkpoint(path)
     progress = json.loads((directory / "progress.json").read_text())
-    if progress["identity"] != identity:
+    # An unused input may have been recorded as null. Check every actual file digest.
+    # 未使用的数据文件可能记为 null，所有实际使用的文件摘要仍须完全一致。
+    saved = progress["identity"]
+    if isinstance(saved.get("data"), dict):
+        saved["data"] = {name: digest for name, digest in saved["data"].items() if digest is not None}
+    if saved != identity:
         raise ValueError("resume checkpoint does not match the data, model, ranks or training configuration")
     # Verify the saved selection before moving any existing weights out of the way.
     # 在移动现有权重前，先确认快照包含恢复选模结果所需的目录。

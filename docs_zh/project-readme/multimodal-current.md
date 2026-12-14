@@ -2,7 +2,7 @@
 
 [English](../../docs/project-readme/multimodal-current.md) · **简体中文**
 
-本页记录 正式发布的 Qwen3.5-4B 模型的训练数据构成、质量修复和同集评测结果。训练从原始基座开始，先用 30,720 条
+本页记录已发布的 Qwen3.5-4B 模型的训练数据构成、质量修复和同集评测结果。训练从原始基座开始，先用 30,720 条
 记录预热头部，再用 1,500,000 条记录联合微调。复现资料对应 2026 年 11 月 27 日的数据和启动配置，
 源码版本为 `4f7e0457`。
 
@@ -33,7 +33,8 @@
 
 全量训练文件核验了记录数、重复 ID、相同请求以及媒体引用。发布清单的分层审核涵盖 826 个来源和 16,303 条记录。运行前的显存复查另扫描了全部准入长度和媒体头，并实际复跑 6,767 条长输入和多媒体样本。在空闲 RTX 4090 上按本轮 SFT 配置做短压测，最高采样显存为 21,738 MiB。
 
-本地数据根目录为 `multimodal-data/qwen-training/`。其中 `manifest.json` 固定分片哈希，`SOURCE_TOTALS.csv`、`MODALITY_TYPE_DISTRIBUTION.csv` 和 `TASK_DISTRIBUTION.csv` 保存计数，`provenance/` 保存原始来源、变更和审核记录。训练读取该目录的 `native/`。
+准备训练数据时，请参阅[数据集目录与分片说明](../finetune.md#prepare-jsonl)。
+其 `statistics/distribution.csv` 按模态、题型、任务和来源统计样本数，`provenance/development.json` 记录选模子集。
 
 ## 输入、监督目标与模型输出
 
@@ -82,7 +83,7 @@
 以下数字对应已发布模型的原始训练记录。新实验统一从 `dev.jsonl` 读取两类题目，
 详见[开发集抽样](../finetune.md#development-sampling)。
 
-- `decision_dev.jsonl` 包含 1,624 条决策，报告总体、按模态和按类型的准确率，以及 NLL、Brier 和 ECE。`dev.jsonl` 共有 23,269 条定位验证记录。SFT 在线评测固定抽取 512 条，其中 449 条是正框，用于计算平均 IoU 和 Acc@IoU≥0.5。
+- 发布实验评测 1,624 条决策题，并从 23,269 条定位题中固定抽取 512 条选模。其中 449 条有目标框，用于计算 mIoU 和 Acc@IoU≥0.5。
 - 预热按决策模态宏平均与定位指标的联合分选模。SFT 对单框 Acc@IoU≥0.5 与决策模态宏平均取调和平均，从 `sft/initial` 的评测起比较。保存 `best` 还要求各模态决策相对基线退化不超过 3 个百分点，定位退化不超过 5 个百分点。
 - `checkpoint_latest.json` 指向最近的可恢复快照。`training/checkpoint.py` 保存训练权重、优化器、采样顺序、各 rank 随机状态、历史评测和运行标识。训练器保留最近两个完整快照。续训使用原模型、数据、配置和 rank 数。 [本地启动和续训](multimodal.md#resume)
 

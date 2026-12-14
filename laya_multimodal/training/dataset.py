@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import threading
 
-from ..data import decision_target, load_rows, normalize_record, partition_records, read_records, record_modality
+from ..data import decision_target, normalize_record, partition_records, read_records, record_modality
 from ..models.grounding import validate_boxes
 from ..models.multimodal import MultimodalAgent
 
@@ -57,17 +57,9 @@ def load_training_rows(path):
     return rows
 
 
-def load_development_rows(path, decision_path=None):
-    """Read a mixed dev split or the two files of an earlier training run."""
-    rows = load_training_rows(path)
-    decisions, boxes = partition_records(rows)
-    if decision_path is None or Path(decision_path).resolve() == Path(path).resolve():
-        return decisions, boxes
-    if decisions and boxes:
-        raise ValueError("mixed dev.jsonl already contains decisions, remove the separate decision_dev.jsonl")
-    # Separate files may use Noul as a legacy object-presence target in the Box split.
-    # 旧版双文件中的定位集可能含目标存在性判断，保留其原有指标口径。
-    return load_rows(decision_path), rows
+def load_development_rows(path):
+    """Validate dev.jsonl once and retain the source order within each task."""
+    return partition_records(load_training_rows(path))
 
 
 class IndexedTrainingRows:
@@ -269,9 +261,7 @@ def visual_row_validator(model, max_len, require_admission):
 
 def validate_visual_training(root, model, max_len=None, require_admission=True, *, train_split='train'):
     validate = visual_row_validator(model, max_len, require_admission)
-    for split in (train_split, 'dev', 'decision_dev'):
+    for split in (train_split, 'dev'):
         path = root / (split + '.jsonl')
-        if split == 'decision_dev' and not path.is_file():
-            continue
         for row in read_records(path, verify_media=False):
             validate('train' if split == train_split else split, row)

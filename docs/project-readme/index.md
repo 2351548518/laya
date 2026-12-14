@@ -2,9 +2,9 @@
 
 **English** · [简体中文](../../docs_zh/project-readme/index.md)
 
-This tutorial follows the published Qwen3.5-4B checkpoint from its 1.5 million text, image and
-video training records to checkpoint selection. The inference examples use the published
-checkpoint for text and vision and a trained Gemma checkpoint for audio.
+[Training and evaluation](multimodal.md#reproduce) uses the local dataset and repository recipes.
+The [published Qwen3.5-4B run](multimodal-current.md) supplies the sample records and measured results.
+Inference examples use the published Qwen checkpoint for text and vision and a Gemma checkpoint for audio.
 [Recorded requests and responses](recorded-inference.md)
 
 ## Start with one example
@@ -26,7 +26,7 @@ checkpoint for text and vision and a trained Gemma checkpoint for audio.
 | Replay a prediction or draw a box | [Recorded inference](recorded-inference.md) | A trained checkpoint and the bundled media files |
 | Compare input modalities and answer types | [39 training examples by modality and answer type](multimodal-current-io-examples.md) | Qwen text, images and video, plus Gemma audio |
 | Browse the training tasks | [192 training examples by task](multimodal-current-examples.md) | Source data and complete JSON across 64 modality–task groups |
-| Reproduce training or continue a run | [Four-GPU training](multimodal.md#reproduce) · [Resume](multimodal.md#resume) · [SwanLab](multimodal.md#swanlab) | The original Qwen backbone, training data and free GPUs, or the original run's snapshots |
+| Train or continue a run | [Four-GPU training](multimodal.md#reproduce) · [Resume](multimodal.md#resume) · [SwanLab](multimodal.md#swanlab) | The original Qwen backbone, training data and free GPUs, or the original run's snapshots |
 | Compare checkpoints | [Evaluation and calibration](multimodal.md#evaluate) · [Matched development results](multimodal-current.md#matched-development) | The same rows, input budgets and metric definitions |
 | Merge LoRA or export GGUF | [Export and deployment](multimodal-release.md) | A trained checkpoint or the published files |
 
@@ -50,9 +50,10 @@ Restart the preview to load edits from `docs/` and `docs_zh/`.
 | Path | Contents |
 | --- | --- |
 | `docs/project-readme/assets/` | Diagrams, original sample rows and media, processor traces, training recipes and the CPU exercise |
-| `multimodal-data/qwen-training/native/` | Local splits used to reproduce the published checkpoint |
+| `multimodal-data/qwen/` | Current dataset. Train from `native/` and evaluate with `evaluation/manifest.json` |
+| `configs/head.json` and `configs/train.json` | Warmup and LoRA recipes |
 | `models/pretrained/Qwen3.5-4B/` | Original backbone for training |
-| `multimodal-runs/qwen4b-training/` | Archived release run, including logs, checkpoints and optimizer snapshots |
+| `multimodal-runs/example/` | Logs, checkpoints and optimizer snapshots for the example run |
 
 On another machine, point the training commands to your local JSONL splits and media. The
 download commands load the published weights for inference.

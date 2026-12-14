@@ -2,7 +2,7 @@
 
 **English** · [简体中文](../../docs_zh/project-readme/multimodal-current-examples.md)
 
-This page contains **192 complete records** drawn from the Qwen training split's `native/train.jsonl`. Each of the
+This page contains **192 complete records** drawn from the published Qwen model's `native/train.jsonl`. Each of the
 64 modality–task combinations has three samples, with the recorded source, training-file line
 number, input media and complete JSON.
 

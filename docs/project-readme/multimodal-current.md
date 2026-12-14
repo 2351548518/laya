@@ -4,7 +4,7 @@
 
 This page records the training mixture for the published Qwen3.5-4B checkpoint, data repairs and matched development results.
 The experiment starts from the original pretrained backbone, warms up both heads on 30,720 rows
-and jointly fine-tunes on 1,500,000 rows. The reproduction uses the November 27, 2026 data and
+and jointly fine-tunes on 1,500,000 rows. The experiment used the November 27, 2026 data and
 launch configuration at source revision `4f7e0457`.
 
 [Tutorial home](index.md) · [Architecture and tensor shapes](architecture.md) ·
@@ -45,10 +45,9 @@ training file. Its stratified review covered 826 sources and 16,303 rows. A memo
 scanned admitted lengths and media headers and reran 6,767 long or media inputs. The short SFT
 load test recorded up to 21,738 MiB on an idle RTX 4090.
 
-The local dataset directory is `multimodal-data/qwen-training/`.
-`manifest.json` pins split digests. `SOURCE_TOTALS.csv`, `MODALITY_TYPE_DISTRIBUTION.csv`
-and `TASK_DISTRIBUTION.csv` store counts. `provenance/` stores sources and audit records.
-The trainer reads `native/`.
+For current training, see the [dataset layout](../finetune.md#prepare-jsonl).
+In that package, `statistics/distribution.csv` lists counts by modality, type, task and source.
+`provenance/development.json` describes the fixed development samples.
 
 ## Inputs, targets and model outputs
 
@@ -102,9 +101,8 @@ joint LoRA SFT. [Training method](training-method.md) · [Worked losses](trainin
 The counts below describe the published run. New runs read both tasks from `dev.jsonl`.
 See [development sampling](../finetune.md#development-sampling).
 
-`decision_dev.jsonl` has 1,624 decisions. The box split holds 23,269 records, and the
-online development subset fixes 512 rows with 449 positive boxes. Report both counts with
-IoU metrics. Warmup selects by a joint metric. The SFT selector takes the harmonic mean
+The published run scored 1,624 decisions and a fixed sample of 512 out of 23,269 Box rows.
+Of these, 449 had positive targets for IoU metrics. Warmup selects by a joint metric. The SFT selector takes the harmonic mean
 of modality-macro decision accuracy and box Acc@IoU≥0.5. Relative to the initial SFT
 checkpoint, a best model can lose at most 3 points in each decision modality and 5 points
 in box accuracy.

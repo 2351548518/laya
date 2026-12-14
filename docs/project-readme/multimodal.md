@@ -1,4 +1,4 @@
-# Reproduce training and evaluation
+# Train, resume and evaluate
 
 **English** · [简体中文](../../docs_zh/project-readme/multimodal.md)
 
@@ -35,14 +35,9 @@ CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py
 | `worked_calculations.score_parts.ordinal_rps` | About `0.005` | Cumulative probability error across levels |
 | `worked_calculations.single_box_loss` | About `2.0132` | Weighted coordinate, GIoU and quality loss |
 
-With the same local training corpus used for the published model, add `--data` to verify both
-sample indexes. Expect `verified_training_examples = {"io": 30, "tasks": 192}`. The script seeks
-to each row and checks its ID, question type, target and media references.
-
-```bash
-CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py \
-  --data multimodal-data/qwen-training/native
-```
+To inspect real samples, [read the bundled JSONL](multimodal-current-io-examples.md#read-original-row).
+Byte offsets in the sample index apply only to the original corpus. Use the package check below
+for current training data.
 
 [Follow a row](multimodal-current.md#input-to-model) · [Tensor shapes](architecture.md) · [Worked losses](training-method.md#worked-losses)
 
@@ -68,32 +63,40 @@ audio. The replay guide identifies the checkpoint and preprocessing for each rec
 
 <a name="reproduce"></a>
 
-## Reproduce the two training stages
+## Train on a local dataset
 
-This example reproduces the published model with its recorded corpus and recipes. The packaged
-`laya-multimodal train` and the repository training script use `laya_multimodal/train.py`.
-For general-purpose starter recipes, see [Train a multimodal decision model](../finetune.md).
-[Training API](../reference/train.md)
+Set `dataset` to your dataset root. The commands below use the repository recipes and four GPUs.
+For a custom corpus, [prepare your own splits](../finetune.md#prepare-jsonl).
+The checkout script and `laya-multimodal train` use [the same training entry point](../reference/train.md).
 
-### Prepare the original backbone, data and four GPUs
+### Check the inputs
 
 ```bash
 base="$PWD/models/pretrained/Qwen3.5-4B"
-data="$PWD/multimodal-data/qwen-training/native"
-recipes="$PWD/docs/project-readme/assets"
-run="$PWD/multimodal-runs/qwen4b-reproduction"
+dataset="$PWD/multimodal-data/qwen"
+data="$dataset/native"
+recipes="$PWD/configs"
+run="$PWD/multimodal-runs/example"
 
-ls -lh "$base/config.json" "$data/"{warmup,train,dev,decision_dev,calibration}.jsonl
+ls -lh "$base/config.json" "$data/"{warmup,train,dev,calibration}.jsonl
+ls -lh "$dataset/manifest.json" "$dataset/evaluation/manifest.json"
+if [ -f "$dataset/provenance/validate_package.py" ]; then
+  PYTHONPATH=. python "$dataset/provenance/validate_package.py"
+fi
 nvidia-smi
 ```
 
-`warmup.jsonl` contains 30,720 rows. `train.jsonl` has 1,500,000. Use `dev.jsonl` and
-`decision_dev.jsonl` for selection and a separate `calibration.jsonl` after training. The
-parent manifest records counts and checksums. The admitted Qwen rows use the original
-processor and the 16,384-token context budget.
+If the dataset includes a verifier, run it to check split and recipe digests,
+development sampling and media references. Check that `training_admission.processor` points to the
+original backbone and that the training recipe uses the admitted 16,384-token limit.
 
-Set `training_devices` to four free physical GPU indices. The recorded run used 2, 3, 4, 5.
-Use a fresh output directory for a new run and the original one for a continuation.
+- Warmup uses 30,718 of the 1,820,000 training rows.
+- Both stages read all 1,624 decisions and the 1,536 Box rows marked `joint` in `dev.jsonl`.
+  [Sampling rules](../finetune.md#development-sampling)
+- Reserve the 2,971 decision rows in `calibration.jsonl` for probability calibration.
+
+Set `training_devices` to four free GPU indices. Use a fresh directory for a new run
+and the original one for a continuation.
 
 ```bash
 training_devices=2,3,4,5  # Select four free physical GPUs.
@@ -110,19 +113,19 @@ set -o pipefail
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --require-original-base \
   --model "$base" --data "$data" --train-split warmup \
-  --config "$recipes/head-config.json" --out "$run/head"
+  --config "$recipes/head.json" --out "$run/head"
 ```
 
-The original backbone stays frozen. A global batch of 64 makes 480 optimizer updates.
+The backbone stays frozen. A global batch of 64 makes 480 updates, with 62 rows in the last batch.
 Check `head/initialization.json` for `original_base: true` and `world_size: 4`.
-Read the selected checkpoint from `head/training_report.json` after warmup finishes.
-The recorded run selected `head/best`.
-[Warmup recipe](assets/head-config.json) · [Training diagram](training-method.md)
+Read `checkpoint` from `head/training_report.json` after warmup.
 
 ### Stage B · Joint LoRA fine-tuning
 
-Start this after the warmup report is available. The planned training budget is 23,438 updates.
-Four ranks accumulate together over each global window.
+One epoch in `configs/train.json` takes `ceil(1,820,000 / 64) = 28,438` updates.
+Four ranks share each global batch. The final batch contains 32 rows.
+The Box head uses a peak learning rate of `1e-4` and an EMA decay of `0.99` for evaluation.
+[Learning rates and EMA](../finetune.md#learning-rates)
 
 ```bash
 warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
@@ -130,7 +133,7 @@ warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["che
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$warmup_checkpoint" --data "$data" \
-  --config "$recipes/sft-config.json" --out "$run/sft"
+  --config "$recipes/train.json" --out "$run/sft"
 ```
 
 The optimizer updates language adapters, the visual merger and both heads.
@@ -138,7 +141,7 @@ The optimizer updates language adapters, the visual merger and both heads.
 recoverable training state. After the final development evaluation, use the `checkpoint`
 field in `sft/training_report.json` to identify the selected weights. `sft/last` holds the
 weights from the final update.
-[SFT recipe](assets/sft-config.json) · [One update](training-method.md#optimizer-step)
+[One update](training-method.md#optimizer-step)
 
 <a name="resume"></a>
 
@@ -149,15 +152,13 @@ Set `stage` to the exact directory passed to `--out`. The Stage B example above 
 ```bash
 stage="$run/sft"
 train_log="$stage/train.log"
-rg '^(grounding|[^ ]+ TRAIN) step=' "$train_log" | tail -5
+rg ' TRAIN step=' "$train_log" | tail -5
 if [ -f "$stage/checkpoint_latest.json" ]; then
   cat "$stage/checkpoint_latest.json"
 fi
 ```
 
-The archived release run uses `multimodal-runs/qwen4b-training/sft` as its SFT stage directory.
-To read that archive, set `train_log` to the console capture at
-`multimodal-runs/qwen4b-training/train.log`. The following lines come from a four-GPU smoke run
+The following lines come from a four-GPU smoke run
 and use ISO 8601 timestamps with the machine's UTC offset.
 
 ```text
@@ -166,15 +167,14 @@ and use ISO 8601 timestamps with the machine's UTC offset.
 ```
 
 - `step` counts completed optimizer updates. The planned total depends on the dataset size,
-  `global_batch_size`, `epochs` and any `max_steps` cap. The recorded SFT recipe used 23,438
-  updates. Estimate the rate from two `elapsed` values in the same launch because the timer
+  `global_batch_size`, `epochs` and any `max_steps` cap. Estimate the rate from two `elapsed` values in the same launch because the timer
   starts again when resuming. The interval includes checkpoint saves and development runs.
 - `loss` averages the examples in that optimizer update. The trainer logs the first update of
   each launch, every tenth step and the final update. Longer trends are easier to see by
   smoothing several logged points.
 - `DEV` holds development metrics as JSON. `EVAL` shows the decision evaluation progress
-  for the current worker. The recorded SFT recipe sets `eval_every` to 500.
-- The recorded SFT recipe sets `checkpoint_every` to 250, which also saves snapshots after
+  for the current worker. The LoRA recipe sets `eval_every` to 500.
+- The LoRA recipe sets `checkpoint_every` to 250, which also saves snapshots after
   periodic evaluations and at the final update. The recoverable step can trail the most recent log entry.
 
 ```bash
@@ -185,14 +185,13 @@ import re
 import sys
 
 text = Path(sys.argv[1]).read_text()
-records = re.findall(r"^(?:GROUNDING DEV|(\d{4}-\S+) DEV) (\{.*\})$", text, re.MULTILINE)
+records = re.findall(r"^(\d{4}-\S+) DEV (\{.*\})$", text, re.MULTILINE)
 if not records:
     print("The run has not logged a development evaluation yet.")
 else:
     timestamp, payload = records[-1]
     metrics = json.loads(payload)
-    if timestamp:
-        print("Time:", timestamp)
+    print("Time", timestamp)
     print("Step:", metrics["step"])
     print("Decision accuracy:", metrics["decisions"]["overall"]["accuracy"])
     print("Box Acc@IoU>=0.5:", metrics["acc_iou50"])
@@ -210,7 +209,7 @@ resume_model=$(python -c 'import json, sys; print(json.load(sys.stdin)["model"])
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$resume_model" --data "$data" \
-  --config "$recipes/sft-config.json" --out "$stage" --resume "$stage"
+  --config "$recipes/train.json" --out "$stage" --resume "$stage"
 ```
 
 Look for the timestamped `RESUME step=...` record. Use a selected checkpoint for
@@ -240,7 +239,7 @@ warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["che
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$warmup_checkpoint" --data "$data" \
-  --config "$recipes/sft-config.json" --out "$run/sft" \
+  --config "$recipes/train.json" --out "$run/sft" \
   --swanlab online --swanlab-project laya-multimodal
 ```
 
@@ -275,16 +274,15 @@ score the selected checkpoint on that manifest. Follow progress in
 benchmark completion separately from training.
 [Benchmark configuration](../finetune.md#run-held-out-benchmarks)
 
-To score specific development files separately, use the same `data` and `run` paths and load
-the checkpoint selected in the training report. This command evaluates the decision
-development split and all 23,269 records in the box development split.
+The default `native_dev` suite already covers the entire development file. To rerun it separately,
+reuse `data` and `run` from above and score all 25,679 records with the selected checkpoint.
 
 ```bash
 selected_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
   < "$run/sft/training_report.json")
 python scripts/multimodal/evaluate.py \
   --model "$selected_checkpoint" --device cpu \
-  --decisions "$data/decision_dev.jsonl" --grounding "$data/dev.jsonl" \
+  --dev "$data/dev.jsonl" \
   --max-len 16384 --max-micro-tokens 16384 --micro-batch 1 --grounding-micro-batch 4 \
   --out "$run/dev-metrics.json"
 ```
@@ -302,10 +300,9 @@ levels or options. Score MAE compares expected indexes. A prediction `[0.1, 0.5,
 target `[0, 0.6, 0.4]` both peak at 1, and their expected indexes 1.3 and 1.4 differ by 0.1.
 Check NLL, Brier and ECE alongside accuracy.
 
-In the recorded SFT run, checkpoint selection uses a fixed 512-record grounding subset and
-modality-macro decision accuracy. The command above evaluates the full development files.
-For final testing, keep the rows, sampling, budget and aggregation fixed for all models.
-The frozen evaluation suites are listed in the dataset root's `evaluation/manifest.json`.
+The full file contains 24,055 Box rows. Only the 20,751 positive targets contribute to
+single-box accuracy and mIoU. The remaining 3,304 are empty targets. Selection uses 1,536 fixed
+Box rows, so keep the sample and aggregation constant when comparing runs.
 [Matched measurements](multimodal-current.md#matched-development) · [Benchmark protocol](../benchmarks.md)
 
 ### Fit probability calibration on a separate split
@@ -313,7 +310,7 @@ The frozen evaluation suites are listed in the dataset root's `evaluation/manife
 ```bash
 python scripts/multimodal/calibrate.py \
   --model "$selected_checkpoint" \
-  --calibration "$data/calibration.jsonl" --validation "$data/decision_dev.jsonl" \
+  --calibration "$data/calibration.jsonl" --validation "$data/dev.jsonl" \
   --out "$run/final" --device cpu
 ```
 

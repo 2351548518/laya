@@ -32,7 +32,8 @@ def test_runtime_and_commands_have_no_research_dependencies():
 
 @pytest.mark.parametrize('command', [
     ('-m', 'laya_multimodal.train'),
-    *[(str(ROOT / 'scripts/multimodal' / script),) for script in ('train.py', 'calibrate.py', 'evaluate.py')],
+    *[(str(ROOT / 'scripts/multimodal' / script),) for script in
+      ('train.py', 'calibrate.py', 'evaluate.py', 'prepare_dataset.py', 'prepare_systemone.py')],
 ])
 def test_cli_help_needs_no_local_datasets_or_weights(command):
     result = subprocess.run([sys.executable, *command, '--help'],
@@ -65,10 +66,7 @@ def test_train_command_dispatches_to_joint_trainer(tmp_path, monkeypatch, merged
         (model / "multimodal_config.json").write_text(json.dumps(saved), encoding="utf-8")
     config = tmp_path / "config.json"
     config.write_text('{"mode": "head", "train_readout_in_warmup": true}')
-    data, out = tmp_path / "data", tmp_path / "head"
-    if resume:
-        data.mkdir()
-        (data / "decision_dev.jsonl").touch()
+    data, out = tmp_path / "native", tmp_path / "head"
     agent = SimpleNamespace(
         model=SimpleNamespace(grounding_head=SimpleNamespace(architecture="single-v1")),
         readout="candidate", prompt_version="v2",
@@ -99,7 +97,6 @@ def test_train_command_dispatches_to_joint_trainer(tmp_path, monkeypatch, merged
 
     run.assert_called_once()
     assert run.call_args.args == (data / "warmup.jsonl", data / "dev.jsonl", str(out))
-    assert run.call_args.kwargs["decision_dev_data"] == (data / "decision_dev.jsonl" if resume else None)
     assert run.call_args.kwargs["config"].train_readout_in_warmup
     assert run.call_args.kwargs["agent"] is agent
     assert initialization.is_file()
@@ -129,24 +126,23 @@ def test_training_scores_the_selected_checkpoint_and_records_benchmark_status(tm
     config.write_text('{"mode": "lora"}')
     data = tmp_path / "dataset"
     (data / "native").mkdir(parents=True)
-    (data / "evaluation").mkdir()
+    (data / "evaluation/decision").mkdir(parents=True)
     payload = (json.dumps({
         "state": "Current scene", "questions": {"present": {"type": "noul", "instructions": "Visible?"}},
         "expected": {"present": True},
     }) + "\n").encode()
-    (data / "evaluation/test.jsonl").write_bytes(payload)
+    (data / "evaluation/decision/test.jsonl").write_bytes(payload)
     (data / "native/calibration.jsonl").write_bytes(payload)
     sha = sha256(payload).hexdigest()
     (data / "evaluation/manifest.json").write_text(json.dumps({
-        "status": "complete", "splits": {"test": {"file": "test.jsonl",
+        "status": "complete", "splits": {"test": {"file": "decision/test.jsonl",
             "sha256": "0" * 64 if evaluation_status == "failed" else sha,
-            "records": 1, "decisions": 1, "max_len": 256}},
+            "records": 1, "decisions": 1, "max_len": 256},
+            "native_calibration": {"file": "../native/calibration.jsonl", "sha256": sha, "role": "calibration",
+                                   "records": 1, "decisions": 1},
+            "temporal": {"file": "diagnostics/temporal.jsonl", "sha256": sha,
+                         "role": "diagnostic", "enabled_by_default": False}},
     }))
-    (data / "manifest.json").write_text('{"evaluation_receipts": "receipts.json"}')
-    (data / "receipts.json").write_text(json.dumps({
-        "native/calibration.jsonl": {"sha256": sha, "records": 1, "decisions": 1},
-    }))
-
     agent = tiny_agent()
     agent.readout, agent.prompt_version = "letter", "v1"
     agent.model.grounding_head = SimpleNamespace(architecture="single-v1")
@@ -182,6 +178,8 @@ def test_training_scores_the_selected_checkpoint_and_records_benchmark_status(tm
     assert summary["selected_step"] == 1
     assert set(summary["suites"]) == {"test", "native_calibration"}
     assert summary["suites"]["test"]["status"] == evaluation_status
+    assert summary["suites"]["test"]["role"] == "benchmark"
+    assert summary["suites"]["native_calibration"]["role"] == "calibration"
     assert summary["suites"]["native_calibration"]["status"] == "complete"
     assert " TRAIN_START split=train mode=lora ranks=1\n" in (output / "train.log").read_text()
     for path in ("train.log", "evaluation/evaluation.log"):
@@ -297,42 +295,43 @@ def test_example_verifier_and_benchmark_execute_the_native_contract(tmp_path, mo
     assert measured["usage"]["output_tokens"] == 0
     assert measured["median_ms"] <= measured["p95_ms"] == max(measured["samples_ms"])
 
-    decisions, boxes = tmp_path / "decisions.jsonl", tmp_path / "boxes.jsonl"
-    decisions.write_text(json.dumps({"state": "Current scene", "questions": {"present": Q["present"]},
-                                     "expected": {"present": True}}) + "\n", encoding="utf-8")
-    boxes.write_text(json.dumps({
+    from scripts.multimodal.prepare_dataset import main as prepare_dataset
+
+    mixed = tmp_path / "dev.jsonl"
+    decision = {"state": "Current scene", "questions": {"present": Q["present"]}, "expected": {"present": True}}
+    box = {
         "state": {"image": str(image)}, "questions": {"target": {"type": "box", "instructions": "the square"}},
         "dev_views": {"joint": 1}, "box_dev_slice": "open_en",
         "grounding": {"task": "single", "boxes": [[0.2, 0.2, 0.8, 0.8]]},
-    }) + "\n", encoding="utf-8")
+    }
+    mixed.write_text("".join(json.dumps(row) + "\n" for row in (decision, box)))
     evaluation_output = tmp_path / "reports/accuracy.json"
-    evaluate.main(["--model", str(checkpoint), "--decisions", str(decisions), "--grounding", str(boxes),
-                   "--out", str(evaluation_output)])
+    evaluate.main(["--model", str(checkpoint), "--dev", str(mixed), "--out", str(evaluation_output)])
     report = json.loads(evaluation_output.read_text(encoding="utf-8"))
     assert report["decisions"]["overall"]["n"] == report["grounding"]["single_n"] == 1
     assert report["grounding"]["acc_iou50"] == 1
-    assert "harmonic_accuracy" in report and len(report["datasets"]["grounding"]["sha256"]) == 64
+    assert "harmonic_accuracy" in report and len(report["datasets"]["dev"]["sha256"]) == 64
 
-    from scripts.multimodal.prepare_dataset import main as prepare_dataset
-    mixed = tmp_path / "mixed.jsonl"
-    mixed.write_bytes(decisions.read_bytes() + boxes.read_bytes())
-    evaluate.main(["--model", str(checkpoint), "--dev", str(mixed), "--out", str(evaluation_output)])
-    unified = json.loads(evaluation_output.read_text(encoding="utf-8"))
-    assert unified["decisions"] == report["decisions"] and unified["grounding"] == report["grounding"]
-    assert unified["harmonic_accuracy"] == report["harmonic_accuracy"]
-    assert set(unified["datasets"]) == {"dev"}
     suite = tmp_path / "suite"
-    prepare_dataset(["--split", "mixed=" + str(mixed), "--out", str(suite)])
-    manifest = suite / "manifest.json"
-    exported = json.loads((suite / "mixed.jsonl").read_text(encoding="utf-8").splitlines()[1])
+    prepare_dataset(["--suite", "diagnostics/mixed=" + str(mixed), "--out", str(suite)])
+    manifest = suite / "evaluation/manifest.json"
+    dataset = manifest.parent / "diagnostics/mixed.jsonl"
+    exported = json.loads(dataset.read_text(encoding="utf-8").splitlines()[1])
     assert exported["dev_views"] == {"joint": 1} and exported["box_dev_slice"] == "open_en"
     args = ["--model", str(checkpoint), "--suite-manifest", str(manifest), "--suite", "mixed",
             "--out", str(evaluation_output)]
     evaluate.main(args)
     frozen = json.loads(evaluation_output.read_text(encoding="utf-8"))
     assert frozen["decisions"] == report["decisions"] and frozen["grounding"] == report["grounding"]
+    assert frozen["harmonic_accuracy"] == report["harmonic_accuracy"]
     assert frozen["datasets"]["suite"]["name"] == "mixed" and frozen["records"] == 2
     suite_spec = json.loads(manifest.read_text(encoding="utf-8"))
+    suite_spec["splits"]["mixed"].update(role="diagnostic", enabled_by_default=False)
+    manifest.write_text(json.dumps(suite_spec), encoding="utf-8")
+    evaluate.main(args)
+    optional = json.loads(evaluation_output.read_text(encoding="utf-8"))
+    assert optional["datasets"]["suite"]["role"] == "diagnostic"
+    assert optional["grounding"] == frozen["grounding"]
     snapshot = evaluation_output.read_bytes()
     for field, message in (("records", "Evaluated 2 records"), ("decisions", "Scored 2 questions")):
         suite_spec["splits"]["mixed"][field] = 3
@@ -355,7 +354,7 @@ def test_example_verifier_and_benchmark_execute_the_native_contract(tmp_path, mo
     assert "Suite max_len must be a positive integer" in capsys.readouterr().err
     suite_spec["splits"]["mixed"].pop("max_len")
     manifest.write_text(json.dumps(suite_spec), encoding="utf-8")
-    (suite / "mixed.jsonl").write_bytes(b"changed\n")
+    dataset.write_bytes(b"changed\n")
     with pytest.raises(SystemExit) as exc:
         evaluate.main(args)
     assert exc.value.code == 2
@@ -369,15 +368,14 @@ def test_harmonic_accuracy_requires_both_metrics_with_samples():
                                       {"single_n": 1, "acc_iou50": 0}) == 0.0
 
 
-@pytest.mark.parametrize("dataset_flag", ["--dev", "--decisions", "--grounding"])
-def test_evaluation_output_cannot_replace_an_input_dataset(tmp_path, capsys, dataset_flag):
+def test_evaluation_output_cannot_replace_an_input_dataset(tmp_path, capsys):
     dataset = tmp_path / "input.jsonl"
     dataset.write_bytes(b'{"state":"sample"}\n')
     output = tmp_path / "report.json"
     output.hardlink_to(dataset)
     for path in (dataset, output):
         with pytest.raises(SystemExit) as exc:
-            evaluate.main(["--model", "unused", dataset_flag, str(dataset), "--out", str(path)])
+            evaluate.main(["--model", "unused", "--dev", str(dataset), "--out", str(path)])
         assert exc.value.code == 2 and "--out must refer to a separate file" in capsys.readouterr().err
     assert dataset.read_bytes() == b'{"state":"sample"}\n'
 
@@ -402,14 +400,14 @@ def test_evaluation_rejects_an_input_revision_change(tmp_path, monkeypatch):
 
     monkeypatch.setattr(evaluate, "collect_native_predictions", collect)
     with pytest.raises(ValueError, match="Evaluation input changed"):
-        evaluate.main(["--model", "unused", "--decisions", str(dataset), "--out", str(output)])
+        evaluate.main(["--model", "unused", "--dev", str(dataset), "--out", str(output)])
     assert output.read_text(encoding="utf-8") == '{"previous": true}'
 
 
 def test_multiprocess_evaluation_requires_all_suites(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("WORLD_SIZE", "2")
     with pytest.raises(SystemExit) as exc:
-        evaluate.main(["--model", "unused", "--decisions", str(tmp_path / "input.jsonl"),
+        evaluate.main(["--model", "unused", "--dev", str(tmp_path / "input.jsonl"),
                        "--out", str(tmp_path / "report.json")])
     assert exc.value.code == 2
     assert "torchrun requires --all-suites" in capsys.readouterr().err
@@ -449,9 +447,6 @@ def test_mixed_dev_separates_decisions_from_positive_and_empty_boxes(tmp_path):
     assert len(decisions) == 1 and len(boxes) == 2 and not boxes[0]["grounding"]["boxes"]
     assert validation_rows(path, "decision") == decisions
     assert validation_rows(path, "box") == boxes
-    assert load_development_rows(path, path) == (decisions, boxes)
-    with pytest.raises(ValueError, match="already contains decisions"):
-        load_development_rows(path, tmp_path / "decision_dev.jsonl")
     (tmp_path / "train.jsonl").write_text(json.dumps(decision) + "\n")
     validate_visual_training(tmp_path, tmp_path / "model", 16384, require_admission=False)
 
@@ -460,7 +455,7 @@ def test_allowing_unadmitted_inputs_never_discards_audio_or_wrong_processor(tmp_
     model = tmp_path / 'model'
     model.mkdir()
     questions = {'check': {'type': 'noul', 'instructions': 'Is the context relevant?'}}
-    for name in ['train', 'dev', 'decision_dev']:
+    for name in ['train', 'dev']:
         (tmp_path / (name + '.jsonl')).write_text(json.dumps(dict(state='context', questions=questions)) + '\n')
     with pytest.raises(ValueError, match='processor admission'):
         validate_visual_training(tmp_path, model, 16384)
@@ -481,6 +476,108 @@ def test_calibration_rejects_an_aggregate_gain_hiding_a_modality_regression():
     assert calibration_passes(raw, changed) == (True, [])
 
 
+def test_manifest_keeps_opt_in_diagnostics_separate_from_default_reports(tmp_path):
+    from laya_multimodal.evaluation.native_benchmarks import load_benchmark_suites
+
+    folder = tmp_path / "evaluation"
+    folder.mkdir()
+    manifest = folder / "manifest.json"
+    extra = {"file": "diagnostics/time.jsonl", "sha256": "b" * 64,
+             "enabled_by_default": False, "role": "diagnostic"}
+    splits = {"native_dev": {"file": "../native/dev.jsonl", "sha256": "a" * 64}, "time": extra}
+    manifest.write_text(json.dumps({"status": "complete", "splits": splits}))
+    # Only the evaluation manifest determines which files to score.
+    (tmp_path / "manifest.json").write_text('{"status":"complete","native_splits":{}}')
+    (folder / "unlisted.jsonl").touch()
+    defaults = load_benchmark_suites(manifest)
+    assert list(defaults) == ["native_dev"] and defaults["native_dev"].role == "development"
+    parser = evaluate._build_parser()
+    args = ["--model", "checkpoint", "--suite-manifest", str(manifest), "--out", "result"]
+    assert evaluate._load_suites(parser.parse_args(args + ["--all-suites"]), parser) == defaults
+    suites = evaluate._load_suites(parser.parse_args(args + ["--all-suites", "--include-optional"]), parser)
+    assert list(suites) == ["native_dev", "time"]
+    assert suites["time"].path == folder / "diagnostics/time.jsonl"
+    assert not suites["time"].enabled_by_default and suites["time"].role == "diagnostic"
+    with pytest.raises(SystemExit):
+        evaluate._load_suites(parser.parse_args(args + ["--suite", "time", "--include-optional"]), parser)
+    for field, value, message in (("enabled_by_default", "false", "boolean"), ("role", "typo", "role")):
+        bad = {**splits, "time": {**extra, field: value}}
+        manifest.write_text(json.dumps({"status": "complete", "splits": bad}))
+        with pytest.raises(ValueError, match=message):
+            load_benchmark_suites(manifest)
+
+
+def test_prepared_package_has_one_manifest_for_native_and_grouped_suites(tmp_path):
+    from PIL import Image
+    from laya_multimodal.evaluation.evaluator import file_fingerprint
+    from laya_multimodal.evaluation.native_benchmarks import (
+        find_benchmark_manifest, load_benchmark_suites, verify_benchmark_suite,
+    )
+    from scripts.multimodal.prepare_dataset import main
+    from scripts.multimodal.prepare_systemone import build
+
+    image = tmp_path / "photo.png"
+    Image.new("RGB", (400, 300)).save(image)
+    q = {"type": "noul", "instructions": "Is the cup empty?"}
+    record = {"id": "text", "state": "A full cup.", "questions": {"q": q}, "expected": {"q": False}}
+    source = tmp_path / "source.jsonl"
+    source.write_text(json.dumps(record) + "\n")
+    request = {"state": "", "assets": {"photo": {"type": "image", "part": "file"}},
+               "questions": {"q": dict(q, instructions="Use photo. Is the cup empty?"), "empty": q}}
+    visual = tmp_path / "image.jsonl"
+    visual.write_text(json.dumps({"id": "image", "request": request, "media_files": {"file": image.name},
+                                  "expected": {"q": False, "empty": False}}) + "\n")
+    root = tmp_path / "package"
+    native = root / "native"
+    args = ["--out", str(root), "--suite", f"decision/cup={visual}", "--optional-suite",
+            f"diagnostics/extra={source}"]
+    for name in ("train", "warmup", "dev", "calibration"):
+        args += ["--split", f"{name}={source}"]
+    main(args)
+    release = json.loads((root / "manifest.json").read_text())
+    assert {p.name for p in native.iterdir()} == {"dev.jsonl", "warmup.jsonl", "train.jsonl", "calibration.jsonl"}
+    for entry in release["native_splits"].values():
+        assert file_fingerprint(native / entry["file"]) == entry["sha256"]
+    manifest = find_benchmark_manifest(native)
+    assert manifest == root / release["evaluation"]["file"] == root / "evaluation/manifest.json"
+    assert release["evaluation"]["sha256"] == file_fingerprint(manifest)
+    assert release["evaluation"]["records"] == 3 and release["evaluation"]["questions"] == 4
+    assert release["evaluation"]["with_optional"] == {"suites": 4, "records": 4, "questions": 5}
+    suites = load_benchmark_suites(manifest)
+    assert set(suites) == {"native_dev", "native_calibration", "cup"}
+    assert suites["native_dev"].path == native / "dev.jsonl"
+    assert suites["native_calibration"].path == native / "calibration.jsonl"
+    assert suites["cup"].path == root / "evaluation/decision/cup.jsonl"
+    for suite in load_benchmark_suites(manifest, include_optional=True).values():
+        verify_benchmark_suite(suite)
+
+    export = tmp_path / "export"
+    export.mkdir()
+    report = build(manifest.parent, export, "jev-mm-latest")
+    assert set(report["suites"]) == set(suites)
+    assert report["counts"]["systemone_image"] == 1 and report["counts"]["kev_text"] == 2
+    result = json.loads((export / "systemone/cup.jsonl").read_text())
+    assert result["request"] == dict(request, model="jev-mm-latest")
+    assert (export / "systemone" / result["media_files"]["file"]).resolve() == image
+
+    # The same multi-question benchmark must fail as a native split, without publishing half a package.
+    with pytest.raises(ValueError, match="exactly one question"):
+        main(["--split", f"dev={visual}", "--out", str(tmp_path / "invalid")])
+    assert not (tmp_path / "invalid").exists()
+
+
+@pytest.mark.parametrize("flags", [
+    ["--split", "test=data.jsonl"], ["--suite", "test=data.jsonl"], ["--suite", "../test=data.jsonl"],
+    ["--suite", "decision/native_dev=data.jsonl"], ["--suite", "decision/train=data.jsonl"],
+])
+def test_prepare_rejects_misplaced_splits_and_reserved_suite_names(tmp_path, flags):
+    from scripts.multimodal.prepare_dataset import main
+
+    with pytest.raises(SystemExit):
+        main([*flags, "--out", str(tmp_path / "invalid")])
+    assert not (tmp_path / "invalid").exists()
+
+
 def test_request_shaped_dataset_preserves_media_labels_and_option_order(tmp_path):
     from laya_multimodal.train import load_training_rows
     from laya_multimodal.data import can_shuffle_choice, record_input
@@ -499,8 +596,8 @@ def test_request_shaped_dataset_preserves_media_labels_and_option_order(tmp_path
     choice_row = {"state": "Refund request", "id": "pick-1", "questions": {"action": choice},
                   "gold": {"action": {"probabilities": {"A": .75, "B": .25, "C": 0.}}}}
     source.write_text("\n".join(map(json.dumps, [box_row, choice_row])) + "\n")
-    output = tmp_path / "dataset"
-    main(["--training", "--split", "train=" + str(source), "--out", str(output)])
+    output = tmp_path / "dataset/native"
+    main(["--split", "train=" + str(source), "--out", str(output.parent)])
     saved, saved_choice = [json.loads(line) for line in (output / "train.jsonl").read_text().splitlines()]
     assert saved["expected"]["cup"] == {"type": "box", "confidence": None,
                                          "box": dict(left=.1, top=.2, right=.5, bottom=.6)}
@@ -514,6 +611,17 @@ def test_request_shaped_dataset_preserves_media_labels_and_option_order(tmp_path
     assert request["text"] == "Tabletop" and Path(request["image"][0]).resolve() == image
     assert choice_record["gold"] == choice_row["gold"]
     assert choice_record["questions"]["action"] == choice
+    nested = tmp_path / "new" / "native"
+    saved["dev_views"] = {"joint": 1}
+    saved_choice["request"]["model"] = "jev-mm-qwen-4b"
+    (output / "train.jsonl").write_text("\n".join(map(json.dumps, [saved, saved_choice])) + "\n")
+    main(["--split", "train=" + str(output / "train.jsonl"), "--out", str(nested.parent)])
+    moved, moved_choice = map(json.loads, (nested / "train.jsonl").read_text().splitlines())
+    assert moved_choice == saved_choice
+    assert list(moved_choice["request"]["questions"]["action"]["criteria"]) == ["B", "A", "C"]
+    assert moved["dev_views"] == {"joint": 1} and moved["request"] == saved["request"]
+    assert (nested / next(iter(moved["media_files"].values()))).resolve() == image
+    assert load_training_rows(nested / "train.jsonl")[1] == choice_record
     assert not can_shuffle_choice(choice)
     assert not can_shuffle_choice({key: value for key, value in choice.items() if key != "option_order"})
     assert can_shuffle_choice({"type": "choice", "instructions": "Pick a response", "criteria": ["accept", "reject"]})
@@ -634,15 +742,17 @@ def test_systemone_export_updates_box_targets_after_padding(tmp_path, include_gr
     path = tmp_path / "wide.png"
     Image.new("RGB", (1600, 100)).save(path)
     edges = {"left": .25, "top": .10, "right": .75, "bottom": .90}
-    row = {"id": "wide", "state": {"text": "", "image": path.name},
-           "questions": {"target": {"type": "box", "instructions": "Locate the sign"}},
+    row = {"id": "wide", "request": {
+               "state": ["photo", ""], "assets": {"photo": {"type": "image", "part": "source"}},
+               "questions": {"target": {"type": "box", "instructions": "Locate the sign"}}},
+           "media_files": {"source": path.name}, "ignored_boxes": [[.25, .10, .75, .90]],
            "expected": {"target": {"type": "box", "box": edges, "confidence": None}}}
     if include_grounding:
         row["grounding"] = {"task": "single", "boxes": [[.25, .10, .75, .90]]}
     dataset = tmp_path / "wide.jsonl"
     dataset.write_text(json.dumps(row) + "\n", encoding="utf-8")
-    manifest = {"status": "frozen", "suites": {"test": {
-        "path": dataset.name, "sha256": file_fingerprint(dataset), "records": 1}}}
+    manifest = {"status": "complete", "splits": {"test": {
+        "file": dataset.name, "sha256": file_fingerprint(dataset), "records": 1}}}
     (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     output = tmp_path / "export"
     output.mkdir()
@@ -654,6 +764,7 @@ def test_systemone_export_updates_box_targets_after_padding(tmp_path, include_gr
     assert exported["expected"]["target"]["box"] == pytest.approx(expected)
     loaded, = read_records(exported_path)
     assert loaded["grounding"]["boxes"][0] == pytest.approx(list(expected.values()))
+    assert exported["ignored_boxes"][0] == pytest.approx(list(expected.values()))
     assert row["expected"]["target"]["box"]["top"] == .10
 
 
@@ -792,23 +903,21 @@ train.main(["--model", str(root), "--data", str(root), "--out", str(out),
     assert " TRAIN_STOPPED signal=SIGTERM" in (tmp_path / "run" / "train.log").read_text()
 
 
-@pytest.mark.parametrize(("metadata", "receipts", "message"), [
-    ([], {}, "Dataset release manifest must be a JSON object"),
-    ({"evaluation_receipts": "receipts.json"}, [], "Evaluation receipts must be a JSON object"),
-    ({"evaluation_receipts": "receipts.json"}, {"evaluation/test.jsonl": {}},
-     "Evaluation manifest and release receipt disagree for test"),
-    ({"evaluation_receipts": "receipts.json"}, {"native/dev.jsonl": None},
-     "Evaluation suite native_dev needs an object entry"),
+@pytest.mark.parametrize(("entry", "message"), [
+    (None, "needs an object entry"),
+    ({"file": ""}, "relative file path"),
+    ({"file": "/other/data.jsonl"}, "relative file path"),
+    ({"file": "../native/train.jsonl"}, "Invalid evaluation split"),
+    ({"file": "../native/warmup.jsonl"}, "Invalid evaluation split"),
+    ({"file": "../native/dev.bak"}, "Invalid evaluation split"),
+    ({"file": "../native/dev.jsonl", "sha256": "0" * 64, "role": "benchmark"}, "Invalid evaluation role"),
+    ({"file": "decision/test.jsonl", "sha256": "bad"}, "Invalid evaluation digest"),
 ])
-def test_evaluation_cli_reports_malformed_release_receipts(tmp_path, capsys, metadata, receipts, message):
+def test_evaluation_cli_rejects_invalid_suite_entries(tmp_path, capsys, entry, message):
     evaluation = tmp_path / "evaluation"
     evaluation.mkdir()
     manifest = evaluation / "manifest.json"
-    manifest.write_text(json.dumps({"status": "complete", "splits": {
-        "test": {"file": "test.jsonl", "sha256": "0" * 64},
-    }}), encoding="utf-8")
-    (tmp_path / "manifest.json").write_text(json.dumps(metadata), encoding="utf-8")
-    (tmp_path / "receipts.json").write_text(json.dumps(receipts), encoding="utf-8")
+    manifest.write_text(json.dumps({"status": "complete", "splits": {"test": entry}}))
 
     with pytest.raises(SystemExit) as exc:
         evaluate.main(["--model", "unused", "--suite-manifest", str(manifest), "--suite", "test",

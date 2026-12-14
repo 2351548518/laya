@@ -1,10 +1,11 @@
-"""Export the text and image part of a frozen benchmark for System One and Kev."""
+"""Export text and image requests from evaluation/manifest.json for System One and Kev."""
 import argparse
 from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -14,9 +15,12 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from laya_multimodal.models.base import Agent
 from laya_multimodal.evaluation.evaluator import file_fingerprint
-from laya_multimodal.decisions.image_assets import MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MIN_IMAGE_SIDE
-from laya_multimodal.decisions.systemone import MAX_CHOICE_OPTIONS, MAX_REQUEST_BYTES, MODEL_ALIAS
-from laya_multimodal.data import BOX_EDGES, target_from_expected
+from laya_multimodal.evaluation.native_benchmarks import (
+    evaluation_file_identity, load_benchmark_suites, verify_benchmark_suite,
+)
+from laya_multimodal.decisions.image_assets import MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MIN_IMAGE_SIDE, bind_image_references
+from laya_multimodal.decisions.systemone import MAX_CHOICE_OPTIONS, MODEL_ALIAS, validate_systemone_request
+from laya_multimodal.data import BOX_EDGES, normalize_record, target_from_expected
 from scripts.multimodal.prepare_dataset import systemone_question
 
 
@@ -39,7 +43,7 @@ class ImageFile:
 def jsonl(path):
     with path.open(encoding="utf-8") as stream:
         for line in stream:
-            if line.strip():
+            if line.strip() and not line.lstrip().startswith("#"):
                 yield json.loads(line)
 
 
@@ -54,7 +58,7 @@ def prepare_image(path, directory):
             raise ValueError("image is animated")
         if (image.format in {"PNG", "JPEG"} and MIN_IMAGE_SIDE <= min(image.size)
                 and max(image.size) <= MAX_IMAGE_SIDE and path.stat().st_size <= MAX_IMAGE_BYTES):
-            return ImageFile(str(path), image.size, image.size, (0, 0))
+            return ImageFile(os.path.relpath(path, directory.parent / "systemone"), image.size, image.size, (0, 0))
 
         scale = min(MAX_IMAGE_SIDE / max(image.size), max(1., MIN_IMAGE_SIDE / min(image.size)))
         resized = tuple(max(1, min(MAX_IMAGE_SIDE, round(side * scale))) for side in image.size)
@@ -73,56 +77,36 @@ def prepare_image(path, directory):
     return ImageFile("../media/" + filename, resized, size, offset, True)
 
 
-def request_questions(questions):
-    clean = {}
-    for qid, question in questions.items():
-        if question.get("option_order") is not None:
-            raise ValueError("option_order is not part of the System One wire format")
-        clean[qid] = {k: question[k] for k in ("type", "instructions", "criteria") if k in question}
-        if question["type"] == "choice" and isinstance(question.get("criteria"), list):
-            clean[qid]["criteria"] = {label: None for label in question["criteria"]}
-    return clean
-
-
-def fits_choice_options(questions):
-    return all(q["type"] != "choice" or len(q["criteria"]) <= MAX_CHOICE_OPTIONS for q in questions.values())
-
-
 def systemone_record(row, suite, source_dir, media_dir, model):
-    state = row["state"]
-    questions = request_questions(row["questions"])
-    request = dict(model=model, state=state, questions=questions)
-    result = {k: row[k] for k in ("id", "source", "group", "benchmark_task", "category", "provenance",
-                                "expected", "gold", "grounding", "upstream_id", "official_task_id") if k in row}
-    result.update(suite=suite, request=request)
-    if not isinstance(state, dict) or not state.get("image"):
+    request = {**row["request"], "model": model}
+    normalized = normalize_record(row, source_dir, verify_media=False)
+    questions = validate_systemone_request(request)
+    result = {**row, "suite": suite, "request": request}
+    if "assets" not in request:
         return result, 0
-    raw_images = state["image"]
-    images = raw_images if isinstance(raw_images, list) else [raw_images]
-    asset_ids, assets, media_files = [], {}, {}
-    prepared = []
-    for index, source in enumerate(images):
-        path = (source_dir / source).resolve(strict=True)
-        media = prepare_image(path, media_dir)
-        asset_id = "image-" + hashlib.sha256(str(path).encode()).hexdigest()[:24]
-        if asset_id in assets:
-            asset_id += "-" + str(index)
-        assets[asset_id] = {"type": "image", "part": asset_id}
-        media_files[asset_id] = media.path
-        asset_ids.append(asset_id)
-        prepared.append(media)
-    if sum(3 * media.size[0] * media.size[1] for media in prepared) > MAX_REQUEST_BYTES:
-        raise ValueError("expanded images exceed the local request limit")
-    request["state"] = [*asset_ids, state.get("text", "")]
-    request["assets"] = assets
-    result["media_files"] = media_files
+
+    # Asset names can occur in instructions or criteria as well as state.
+    # 图片引用也可能出现在题干和选项中，不能将图片统一移到输入开头。
+    prepared = {}
+    media_files = result["media_files"] = {}
+    assets = request["assets"] = {}
+    for ref, asset in row["request"]["assets"].items():
+        path = Path(normalized["_image_assets"][ref]).resolve(strict=True)
+        media = prepared[ref] = prepare_image(path, media_dir)
+        part = asset["part"]
+        assets[ref] = {"type": "image", "part": part}
+        media_files[part] = media.path
+    sizes = [3 * image.size[0] * image.size[1] for image in prepared.values()]
+    bind_image_references(request["state"], questions, prepared, sizes, resolve_boxes=True)
     expected = result.get("expected", {})
     labelled_boxes = {qid: answer for qid, answer in expected.items()
                       if isinstance(answer, dict) and answer.get("type") == "box" and answer.get("box") is not None}
-    if ("grounding" in row or labelled_boxes) and any(media.size != media.resized for media in prepared):
+    if ("grounding" in row or labelled_boxes) and any(media.size != media.resized for media in prepared.values()):
         if len(prepared) != 1:
             raise ValueError("grounding with padding needs a single image")
-        media = prepared[0]
+        media = next(iter(prepared.values()))
+        if "ignored_boxes" in row:
+            result["ignored_boxes"] = [media.box(box) for box in row["ignored_boxes"]]
         if "grounding" in row:
             result["grounding"] = dict(row["grounding"])
             for key in ("boxes", "ignored"):
@@ -133,7 +117,7 @@ def systemone_record(row, suite, source_dir, media_dir, model):
             for qid, answer in labelled_boxes.items():
                 bounds = media.box([answer["box"][edge] for edge in BOX_EDGES])
                 result["expected"][qid] = {**answer, "box": dict(zip(BOX_EDGES, bounds, strict=True))}
-    return result, sum(media.adapted for media in prepared)
+    return result, sum(media.adapted for media in prepared.values())
 
 
 def kev_record(record):
@@ -158,33 +142,32 @@ def kev_record(record):
                       "source": record["suite"], "variant": "clean"}}
 
 
-def build(source, stage, model):
+def build(source, stage, model, *, include_optional=False):
     manifest = source / "manifest.json"
-    spec = json.loads(manifest.read_text(encoding="utf-8"))
-    if spec.get("status") != "frozen":
-        raise ValueError("the source benchmark manifest must be frozen")
+    selected = load_benchmark_suites(manifest, include_optional=include_optional)
     for name in ("systemone", "kev", "media"):
         (stage / name).mkdir()
     suites, total = {}, Counter()
-    for suite, entry in spec["suites"].items():
-        data = source / entry["path"]
-        if file_fingerprint(data) != entry["sha256"]:
-            raise ValueError("benchmark fingerprint changed: " + suite)
+    for suite, spec in selected.items():
+        data = spec.path
+        identity = verify_benchmark_suite(spec)
         systemone, kev = stage / "systemone" / (suite + ".jsonl"), stage / "kev" / (suite + ".jsonl")
         count = Counter()
         with systemone.open("w", encoding="utf-8") as wire, kev.open("w", encoding="utf-8") as text:
             for row in jsonl(data):
-                state = row["state"]
+                request = row["request"]
                 count["source_records"] += 1
-                if isinstance(state, dict) and (state.get("audio") or state.get("video")):
+                if "audio" in request or "video" in request:
                     count["native_audio_video"] += 1
                     continue
-                if not fits_choice_options(row["questions"]):
+                questions = request["questions"].values()
+                if any(q["type"] == "choice" and len(q["criteria"]) > MAX_CHOICE_OPTIONS for q in questions):
                     count["outside_systemone_choice_limit"] += 1
                     continue
-                if not all(map(systemone_question, request_questions(row["questions"]).values())):
+                if "image" in request or not all(map(systemone_question, questions)):
                     count["outside_systemone_question_schema"] += 1
                     continue
+                row.setdefault("id", f"{suite}:{count['source_records']}")
                 record, adapted = systemone_record(row, suite, data.parent, stage / "media", model)
                 write_record(wire, record)
                 count["systemone_image" if "media_files" in record else "systemone_text"] += 1
@@ -201,7 +184,9 @@ def build(source, stage, model):
                 paths[name] = {"path": str(path.relative_to(stage)), "sha256": file_fingerprint(path)}
             else:
                 path.unlink()
-        if count["source_records"] != entry["records"]:
+        if evaluation_file_identity(data) != identity:
+            raise ValueError("suite changed during export: " + suite)
+        if spec.records is not None and count["source_records"] != spec.records:
             raise ValueError("unexpected source record count: " + suite)
         suites[suite] = {"counts": dict(count), "files": paths}
         total.update(count)
@@ -214,7 +199,8 @@ def build(source, stage, model):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, required=True, help="frozen benchmark directory")
+    parser.add_argument("--source", type=Path, required=True, help="Path to the dataset's evaluation/ directory")
+    parser.add_argument("--include-optional", action="store_true", help="Include opt-in suites")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--model", default=MODEL_ALIAS)
     args = parser.parse_args()
@@ -223,9 +209,10 @@ def main():
         parser.error("--out must name a new directory")
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent, prefix=".systemone-") as tmp:
-        stage = Path(tmp) / "export"
-        stage.mkdir()
-        report = build(source, stage, args.model)
+        # Staging next to the final directory keeps relative links to original images valid.
+        # 临时目录与目标目录同级，发布后指向源图片的相对路径仍然有效。
+        stage = Path(tmp)
+        report = build(source, stage, args.model, include_optional=args.include_optional)
         (stage / "manifest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
                                              encoding="utf-8")
         stage.rename(output)

@@ -7,9 +7,9 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from laya_multimodal.evaluation.evaluator import file_fingerprint
-from laya_multimodal.train import grounding_metrics, load_training_rows
+from laya_multimodal.train import grounding_metrics
 from laya_multimodal.models.multimodal import MultimodalAgent
-from laya_multimodal.data import load_rows, partition_records
+from laya_multimodal.training.dataset import load_development_rows
 from laya_multimodal.evaluation.native_metrics import harmonic_accuracy as harmonic_accuracy
 from laya_multimodal.evaluation.native_benchmarks import (
     BenchmarkSettings, collect_benchmark_shard, collect_native_predictions, evaluation_file_identity, load_benchmark_suites,
@@ -22,12 +22,12 @@ from laya_multimodal.training.distributed import distributed_context
 def _build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--model', required=True)
-    parser.add_argument('--dev', type=Path, help='Score every decision and Box row in a combined development file')
-    parser.add_argument('--decisions', type=Path)
-    parser.add_argument('--grounding', type=Path)
-    parser.add_argument('--suite-manifest', type=Path, help='manifest from prepare_dataset.py')
-    parser.add_argument('--suite', help='named split in --suite-manifest')
-    parser.add_argument('--all-suites', action='store_true', help='Run the full manifest and write a report directory')
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument('--dev', type=Path, help='Score every row in native/dev.jsonl')
+    inputs.add_argument('--suite', help='Name of one split in --suite-manifest')
+    inputs.add_argument('--all-suites', action='store_true', help='Run the default suites and write a report directory')
+    parser.add_argument('--suite-manifest', type=Path, help='Path to evaluation/manifest.json')
+    parser.add_argument('--include-optional', action='store_true', help='Also run opt-in suites with --all-suites')
     parser.add_argument('--out', type=Path, required=True, help='JSON report or directory for --all-suites')
     parser.add_argument('--device')
     parser.add_argument('--max-len', type=int, help='override the evaluation context limit in tokens')
@@ -40,20 +40,16 @@ def _build_parser():
 
 
 def _load_suites(args, parser):
-    if args.dev and (args.decisions or args.grounding):
-        parser.error('--dev cannot be combined with --decisions or --grounding')
-    individual = args.dev or args.decisions or args.grounding
-    if args.all_suites:
-        if not args.suite_manifest or args.suite or individual:
-            parser.error('--all-suites requires --suite-manifest without individual inputs')
-    elif bool(args.suite_manifest) != bool(args.suite) or (args.suite_manifest and individual):
-        parser.error('Use --suite and --suite-manifest together, or pass individual files')
-    elif not args.suite_manifest and not individual:
-        parser.error('Provide --dev, --decisions, --grounding, or a named suite')
-    if args.suite_manifest is None:
+    if args.include_optional and not args.all_suites:
+        parser.error('--include-optional requires --all-suites')
+    if args.dev:
+        if args.suite_manifest:
+            parser.error('--dev cannot be combined with --suite-manifest')
         return {}
+    if not args.suite_manifest:
+        parser.error('--suite and --all-suites require --suite-manifest')
     try:
-        suites = load_benchmark_suites(args.suite_manifest)
+        suites = load_benchmark_suites(args.suite_manifest, include_optional=args.include_optional or bool(args.suite))
     except (ValueError, OSError) as error:
         parser.error(str(error))
     if args.suite and args.suite not in suites:
@@ -61,27 +57,17 @@ def _load_suites(args, parser):
     return suites
 
 
-def _evaluate_input_files(agent, args, settings):
-    sources = {name: (path, loader) for name, path, loader in (
-        ("dev", args.dev, load_training_rows),
-        ("decisions", args.decisions, load_rows), ("grounding", args.grounding, load_training_rows),
-    ) if path is not None}
-    datasets, revisions, rows = {}, {}, {}
-    for name, (path, loader) in sources.items():
-        # Capture the identity before parsing rows so a report cannot cite a newer revision.
-        # 解析记录前记录文件版本，避免报告引用本次推理未使用的新版本。
-        revisions[name] = evaluation_file_identity(path)
-        datasets[name] = dict(path=str(path.resolve()), sha256=file_fingerprint(path))
-        rows[name] = loader(path)
-    if args.dev:
-        rows["decisions"], rows["grounding"] = partition_records(rows.pop("dev"))
-    part = collect_native_predictions(agent, rows.get("decisions", []), rows.get("grounding", []),
-                                      grounding_metrics, settings)
+def _evaluate_dev(agent, path, settings):
+    # Capture the identity before parsing rows so the report cites the evaluated file.
+    # 先记录文件版本，避免评测期间文件变更导致报告引用错误。
+    identity = evaluation_file_identity(path)
+    dataset = dict(path=str(path.resolve()), sha256=file_fingerprint(path))
+    decisions, boxes = load_development_rows(path)
+    part = collect_native_predictions(agent, decisions, boxes, grounding_metrics, settings)
     result = score_native_predictions(agent, [part])
-    for name, (path, _) in sources.items():
-        if evaluation_file_identity(path) != revisions[name]:
-            raise ValueError(f"Evaluation input changed during evaluation: {path}")
-    return dict(datasets=datasets, **result)
+    if evaluation_file_identity(path) != identity:
+        raise ValueError(f"Evaluation input changed during evaluation: {path}")
+    return dict(datasets={"dev": dataset}, **result)
 
 
 def _evaluate_single(args, parser, settings, suite):
@@ -90,7 +76,7 @@ def _evaluate_single(args, parser, settings, suite):
     if int(os.environ.get("WORLD_SIZE", "1")) > 1:
         parser.error('torchrun requires --all-suites')
     output = args.out.resolve()
-    for source in (args.dev, args.decisions, args.grounding, suite.path if suite else None, args.suite_manifest):
+    for source in (suite.path if suite else args.dev, args.suite_manifest):
         if source and (output == source.resolve() or
                        (output.is_file() and source.is_file() and output.samefile(source))):
             parser.error('--out must refer to a separate file from the input datasets')
@@ -114,10 +100,10 @@ def _evaluate_single(args, parser, settings, suite):
         video_cache_size=args.video_cache_size, output_tokens=0)
     if suite:
         shard = collect_benchmark_shard(agent, suite, settings, grounding_metrics)
-        result['datasets'] = {'suite': dict(name=suite.name, path=str(suite.path), sha256=suite.sha256)}
+        result['datasets'] = {'suite': dict(name=suite.name, role=suite.role, path=str(suite.path), sha256=suite.sha256)}
         result.update(score_benchmark_suite(agent, suite, identity, [shard]))
     else:
-        result.update(_evaluate_input_files(agent, args, settings))
+        result.update(_evaluate_dev(agent, args.dev, settings))
     output.parent.mkdir(parents=True, exist_ok=True)
     _atomic_json(output, result)
     print(json.dumps(result, ensure_ascii=False, indent=2))

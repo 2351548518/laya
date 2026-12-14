@@ -2,7 +2,7 @@
 
 [English](../../docs/project-readme/multimodal-current-examples.md) · **简体中文**
 
-本页从 Qwen 训练集的 `native/train.jsonl` 抽取 **192 条完整训练记录**。64 个模态与任务组合各选三条。每条样例附有数据来源、训练文件行号、原始媒体和完整 JSON。
+本页从已发布 Qwen 模型训练语料的 `native/train.jsonl` 抽取 **192 条完整训练记录**。64 个模态与任务组合各选三条。每条样例附有数据来源、训练文件行号、原始媒体和完整 JSON。
 
 | 查找样例 | 该模态训练记录 | 任务组 | JSON 样例 |
 | --- | ---: | ---: | ---: |

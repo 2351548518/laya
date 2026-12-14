@@ -2,7 +2,7 @@
 
 [English](../../docs/project-readme/multimodal-current-io-examples.md) · **简体中文**
 
-本页展示 **39 条完整训练记录**。Qwen3.5-4B 的训练集提供文本、图像和视频记录，Gemma 训练集提供音频记录。
+本页展示 **39 条完整训练记录**。已发布 Qwen3.5-4B 模型的训练集提供文本、图像和视频记录，Gemma 训练集提供音频记录。
 每种模态和输出类型的组合各选三条。
 
 | 模态 | 训练集 | 题型 | 样例数 |
@@ -25,33 +25,24 @@ Qwen 训练记录从 `request` 读取输入，通过 `media_files` 找到媒体�
 
 ## 从训练文件核对样例
 
-从仓库根目录运行。样例索引记录训练文件的字节偏移，二进制读取可保持偏移一致。
+从仓库根目录执行这段代码。它按 ID 在随附的 JSONL 中查找第一条单框样例。
+原始行号和字节偏移只适用于[样例索引](../../docs/project-readme/assets/examples-index.json)中指定的训练文件。
 
 ```bash
 python - <<'PYTHON'
 import json
 from pathlib import Path
 
-root = Path("multimodal-data")
-index = json.loads(Path("docs/project-readme/assets/examples-index.json").read_text(encoding="utf-8"))
-
-section = "io"
-dataset = root / "qwen-training"
-entry = next(item for item in index[section] if item["type"] == "box")
-
-with (dataset / "native/train.jsonl").open("rb") as stream:
-    stream.seek(entry["byte_offset"])
-    raw = stream.readline()
-
-record = json.loads(raw)
-assert record["id"] == entry["id"]
+assets = Path("docs/project-readme/assets")
+index = json.loads((assets / "examples-index.json").read_text(encoding="utf-8"))
+entry = next(item for item in index["io"] if item["type"] == "box")
+with (assets / "io-examples/qwen-train-examples.jsonl").open(encoding="utf-8") as rows:
+    record = next(row for row in map(json.loads, rows) if row["id"] == entry["id"])
 print(json.dumps(record, ensure_ascii=False, indent=2))
 PYTHON
 ```
 
-查音频时，把 `section` 改为 `"gemma_audio"`，把 `dataset` 指向
-`multimodal-data/open-jev-omni-gemma-filtered`，再将 `entry` 改为 `index[section][0]`。
-[本页样例索引](../../docs/project-readme/assets/examples-index.json)
+核对音频样例时，使用 `entry = index["gemma_audio"][0]` 和 `io-examples/gemma-train-examples.jsonl`。
 
 <a name="text-examples"></a>
 

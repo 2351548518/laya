@@ -9,6 +9,7 @@ from collections import defaultdict
 import gc
 import hashlib
 from importlib.util import find_spec
+from itertools import chain
 import json
 import math
 import os
@@ -566,12 +567,11 @@ def _decision_group(row):
 
 
 def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-it", replay_data=None,
-                     decision_dev_data=None, config=None, device=None, agent=None, row_validator=None,
-                     resume_from=None, reporter=None):
+                     config=None, device=None, agent=None, row_validator=None, resume_from=None, reporter=None):
     """Train typed decisions and box grounding with one backbone and optimizer.
 
-    ``dev_data`` can contain both decisions and Box targets. Only Box rows are
-    sampled. Pass ``decision_dev_data`` for datasets with separate development files.
+    ``dev_data`` holds both tasks. Evaluate every decision and select Box rows
+    using ``box_dev_view`` and ``eval_limit``.
 
     An optional rank-zero reporter implements ``start(config, baseline)``,
     ``training_step(step, loss, elapsed, grad_norm, window_size, learning_rates)``,
@@ -584,18 +584,13 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
     ctx = distributed_context()
     reporter = reporter if ctx.main else None
     torch.manual_seed(cfg.seed)
-    decision_dev, box_dev = load_development_rows(dev_data, decision_dev_data)
+    decision_dev, box_dev = load_development_rows(dev_data)
     if cfg.selection_metric in ('decision_macro', 'harmonic') and not decision_dev:
         raise ValueError(cfg.selection_metric + ' selection requires decision development data')
     box_count = len(box_dev)
     dev_groups = {row["group"] for row in box_dev if row.get("group") is not None}
-    decision_groups = set()
+    decision_groups = {_decision_group(row) for row in decision_dev if row.get("group") is not None}
     local_box_strata = bytearray() if cfg.stratify_box_batches and ctx.main else None
-    for row in decision_dev:
-        if row_validator is not None:
-            row_validator("decision_dev", row)
-        if row.get("group") is not None:
-            decision_groups.add(_decision_group(row))
 
     def validate_input(split, row):
         if cfg.slots == 1 and row.get("grounding", {}).get("task") == "multiple":
@@ -613,7 +608,7 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
         if local_box_strata is not None:
             local_box_strata.append(box_batch_stratum(row))
 
-    for row in box_dev:
+    for row in chain(decision_dev, box_dev):
         validate_input("dev", row)
     # Keep all groups for leakage checks, but select the same requests once before sharding.
     # 全量保留分组用于检查数据泄漏。分卡前只选一次题，后续评测复用相同的样本和顺序。
@@ -691,14 +686,14 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
     train_decisions = cfg.mode != 'head' or cfg.train_readout_in_warmup
     checkpointing = cfg.checkpoint_every > 0 or resume_from is not None
     if ctx.main or checkpointing:
-        # Reuse the index digest and identify both development splits even without snapshots.
-        # 复用训练索引的摘要。即使未保存快照，也记录两份开发集的指纹。
+        # All development views share the same file digest.
+        # 选模子集由配置和行内标记确定，共用开发集文件摘要。
         fingerprints = {
             "train": rows.sha256 if indexed else file_fingerprint(str(train_data)),
             "dev": file_fingerprint(str(dev_data)),
-            "decision_dev": file_fingerprint(str(decision_dev_data)) if decision_dev_data else None,
-            "replay": file_fingerprint(str(replay_data)) if replay_data and checkpointing else None,
         }
+        if replay_data and checkpointing:
+            fingerprints["replay"] = file_fingerprint(str(replay_data))
     if checkpointing:
         identity = _checkpoint_identity(agent, model, cfg, ctx, total, len(rows), fingerprints)
     if resume_from is None:
@@ -922,7 +917,7 @@ def train_multimodal(train_data, dev_data, output, *, model="google/gemma-4-E2B-
             'decision_dev_records': len(decision_dev), 'box_dev_view': view,
             'before': before, 'after': after, 'selection_history': history,
             'world_size': ctx.world_size, 'train_sha256': fingerprints['train'], 'dev_sha256': fingerprints['dev'],
-            'decision_dev_sha256': fingerprints['decision_dev'], 'selected_step': selected_step,
+            'selected_step': selected_step,
             'training_data_access': 'indexed_jsonl' if indexed else 'in_memory',
             'forward_passes': forward_counts, 'execution': execution, 'optimizer_groups': optimizer_summary,
             'checkpoint': str(output / ('best' if best >= 0 else 'initial')),
@@ -971,7 +966,7 @@ def _evaluate_selected_checkpoint(output, manifest, suites, config, ctx):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="laya-multimodal train", description=__doc__)
     parser.add_argument('--model', required=True, help='Local backbone or native checkpoint directory')
-    parser.add_argument('--data', required=True, help='Directory with the prepared JSONL splits')
+    parser.add_argument('--data', required=True, help='Path to native/ containing the training split and dev.jsonl')
     parser.add_argument('--out', required=True, help='Run and checkpoint directory')
     parser.add_argument('--config', required=True, help='Joint training settings in JSON')
     parser.add_argument('--train-split', choices=['train', 'warmup'], default='train')
@@ -1016,7 +1011,6 @@ def main(argv=None):
     if args.qwen_training_delta and model_type != 'qwen3_5':
         raise ValueError('--qwen-training-delta requires Qwen3.5')
     root = Path(args.data)
-    decision_dev = root / 'decision_dev.jsonl'
     manifest = args.evaluation_manifest
     if manifest is None and args.train_split == 'train' and not args.skip_evaluation:
         manifest = find_benchmark_manifest(root)
@@ -1081,8 +1075,7 @@ def main(argv=None):
             try:
                 train_multimodal(
                     root / (args.train_split + '.jsonl'), root / 'dev.jsonl', args.out, model=args.model,
-                    decision_dev_data=decision_dev if decision_dev.is_file() else None, config=config, agent=agent,
-                    row_validator=row_validator, resume_from=args.resume, reporter=reporter,
+                    config=config, agent=agent, row_validator=row_validator, resume_from=args.resume, reporter=reporter,
                 )
             except (KeyboardInterrupt, TrainingTerminated) as error:
                 if ctx.main:

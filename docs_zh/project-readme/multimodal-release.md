@@ -10,7 +10,7 @@
 
 | 对象 | 位置 | 用途 |
 | --- | --- | --- |
-| 本地推理检查点 | `multimodal-runs/qwen4b-training/sft/best` | 用选中的 LoRA 和头部评测、推理或导出。 |
+| 本地推理检查点 | `sft/training_report.json` 的 `checkpoint` 字段 | 用选中的 LoRA 和头部评测、推理或导出。 |
 | 训练后校准检查点 | 校准命令的 `--out`，通常为 `final/` | 部署使用经过验证的概率校准参数。 |
 | 本地优化器快照 | `sft/checkpoint_latest.json` 指向的目录 | 恢复原训练 |
 | 原生模型 | [jev-multimodal-qwen3.5-4b](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) | 已合并的 Safetensors |
@@ -29,8 +29,10 @@ hf download ZeeoRe/jev-multimodal-qwen3.5-4b --local-dir models/jev-multimodal-q
 选定一个固定的 LoRA 检查点。导出器读取原始基座，把语言适配器合入骨干，并保存视觉 merger、候选评分头、单框定位头、处理器和校准参数。合并目录使用新的路径。
 
 ```bash
-checkpoint=multimodal-runs/qwen4b-training/sft/best
-release=multimodal-runs/qwen4b-export
+run=multimodal-runs/example
+checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
+  < "$run/sft/training_report.json")
+release="$run/export"
 
 python scripts/multimodal/export.py \
   --checkpoint "$checkpoint" --out "$release/merged" \

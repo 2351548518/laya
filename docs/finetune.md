@@ -8,56 +8,64 @@ fine-tuning loads the selected warmup checkpoint and creates a new optimizer. Th
 below use the starter recipes. The [training walkthrough](project-readme/training-method.md)
 shows tensor shapes, worked losses and the settings for the recorded release run.
 
-![The recorded training run warms up the readout heads, adds LoRA adapters, then selects a checkpoint using separate decision and box development data.](project-readme/assets/training.en.png)
-
-The diagram follows the recorded training run. The commands below read their batch sizes, learning
-rates and evaluation intervals from `configs/head.json` and `configs/train.json`.
+The training commands use `configs/head.json` and `configs/train.json` from the repository.
 
 ## Prepare JSONL
 
 Use one question per row for joint training. Keep related records in the same split by group
 and media identity. Resolve each relative media path from the JSONL file's directory.
 
-| File | Role |
+| Path relative to the dataset root | Purpose |
 | --- | --- |
-| `warmup.jsonl` | Examples for head warmup. This split can be drawn from the training data. |
-| `train.jsonl` | Decision and single-box examples for joint fine-tuning. |
-| `dev.jsonl` | All development decisions and Box rows. Keep one question per record. [Development sampling](#development-sampling) |
-| `calibration.jsonl` | Separate labeled data to fit decision probabilities. |
-| `test.jsonl` | Held-out decisions and boxes for the final evaluation. |
+| `native/train.jsonl` | Joint decision and Box training, 1,820,000 rows |
+| `native/warmup.jsonl` | Head warmup, 30,718 rows already counted in the training split |
+| `native/dev.jsonl` | Decisions and Box rows for [checkpoint selection](#development-sampling) |
+| `native/calibration.jsonl` | Independent decision calibration, 2,971 rows |
+| `evaluation/manifest.json` | [Default and optional suites](benchmarks.md#suite-selection) with direct references to dev and calibration |
+| `manifest.json` | Resolve `native_splits` filenames from `native/` and `evaluation.file` from the dataset root |
+
+The dataset groups media under `media/{images,videos,development,evaluation}/`.
+Check shared files in `../media/` when moving the package. `statistics/` holds distribution
+and length counts. `provenance/` records checks and corrections. The root manifest's
+`training_configs` identifies the repository paths, revision and SHA-256 of both recipes.
 
 A prepared text or image row has a System One-shaped `request` and its supervision beside it.
 The example binds the `scene` asset in `request.state` to a local file using the `picture` part.
 The same question ID `action` identifies the question and its expected answer.
 
 ```json
-{"id":"scene-1","group":"episode-1","request":{"model":"multimodal","state":["scene","Current scene"],"assets":{"scene":{"type":"image","part":"picture"}},"questions":{"action":{"type":"choice","instructions":"Choose the next action.","criteria":{"continue":"continue normally","inspect":"inspect the situation"}}}},"media_files":{"picture":"images/scene.jpg"},"expected":{"action":"inspect"}}
+{"id":"scene-1","group":"episode-1","request":{"model":"multimodal","state":["scene","Current scene"],"assets":{"scene":{"type":"image","part":"picture"}},"questions":{"action":{"type":"choice","instructions":"Choose the next action.","criteria":{"continue":"continue normally","inspect":"inspect the situation"}}}},"media_files":{"picture":"../media/images/scene.jpg"},"expected":{"action":"inspect"}}
 ```
 
 `multimodal` labels a local record. Use the deployed model alias when sending the request to an
 HTTP service. `expected` accepts a Choice key, a Noul Boolean, a zero-based Score level or a typed
 Box target. Put annotated distributions in `gold[question_id].probabilities`. A Box target uses
 normalized edges and `confidence: null`. The loader also accepts flat native records and
-Kev text questions with a `label`. Audio and video rows use the local media fields in `state`.
+Kev text questions with a `label`. The converter maps local audio and video fields in `state`
+to file parts in `request.audio` and `request.video`. Re-exporting a prepared request preserves
+its assets, option order and model unless you override the model with `--model`. The converter
+rewrites relative media paths for the new directory.
 [Annotated examples](project-readme/multimodal-current-io-examples.md) · [Box target format](grounding.md#training-records)
 
 Run the converter from the checkout root after installing `.[multimodal]`. Supply the input files
 that you prepared for each split. Choose a new output directory.
 
 ```bash
-data=multimodal-data/example/native
-python scripts/multimodal/prepare_dataset.py --training \
+dataset=multimodal-data/example
+python scripts/multimodal/prepare_dataset.py \
   --split train=path/to/train.jsonl --split warmup=path/to/warmup.jsonl \
   --split dev=path/to/dev.jsonl \
-  --split calibration=path/to/calibration.jsonl --split test=path/to/test.jsonl \
-  --out "$data"
+  --split calibration=path/to/calibration.jsonl \
+  --suite decision/test=path/to/test.jsonl --out "$dataset"
 ```
 
-Prepared rows can include `option_orders` to preserve the intended option order. Qwen training
-validates `training_admission` receipts against the run's processor and `max_len`.
-Use the native record format for audio, video and Score rubrics with more than ten levels. Use
-`prepare_systemone.py` to export text and image requests for System One HTTP evaluation.
-The converter writes the prepared split files and a manifest for later evaluation.
+`--out` names a new dataset root. `--split` checks the single-question contract automatically.
+`--suite GROUP/NAME=FILE` accepts multi-question decisions. This example writes
+`evaluation/decision/test.jsonl`, selected with `--suite test`. Use `--optional-suite` for opt-in data.
+The converter writes JSONL files and their manifests and references existing media. Source audits,
+distribution reports and processor admission metadata come from the data provider. Skip conversion
+for an existing dataset and set `dataset` to its root, for example `dataset=multimodal-data/qwen`.
+If the training records include processor receipts, omit `--allow-unadmitted` in both commands.
 [Dataset command reference](https://github.com/2351548518/laya/tree/main/scripts/multimodal) ·
 [Published dataset and provenance](https://huggingface.co/datasets/ZeeoRe/open-jev-omni-public)
 
@@ -70,7 +78,7 @@ from the training report. Set `base` to the original backbone and `data` to the 
 
 ```bash
 base=models/pretrained/Qwen3.5-4B
-data=multimodal-data/example/native
+data="$dataset/native"
 run=multimodal-runs/example
 
 hf download Qwen/Qwen3.5-4B --local-dir "$base"
@@ -88,7 +96,7 @@ laya-multimodal train --model "$warmup_checkpoint" --data "$data" \
 `--allow-unadmitted` permits training rows without a saved processor receipt. The trainer
 still checks any receipt that is present, and the processor enforces the context limit. Qwen
 requires `--visual-only` and a prepared visual-only split. Video records in that split must
-explicitly set `state.video_audio` to `false`. Use Gemma 4 for waveform audio. Select GPUs
+explicitly set `request.video_audio` to `false`. Use Gemma 4 for waveform audio. Select GPUs
 through `CUDA_VISIBLE_DEVICES`. For four processes,
 replace `laya-multimodal train` in each command with
 `torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train` or follow the
@@ -108,9 +116,9 @@ Run the converter on that row to inspect how the native `grounding.boxes` target
 samples=docs/project-readme/assets/recorded-examples
 mkdir -p build
 work=$(mktemp -d build/coffee-label.XXXXXX)
-python scripts/multimodal/prepare_dataset.py --training \
-  --split test="$samples/coffee-label.jsonl" --out "$work/native"
-python -m json.tool "$work/native/test.jsonl"
+python scripts/multimodal/prepare_dataset.py \
+  --split dev="$samples/coffee-label.jsonl" --out "$work/coffee"
+python -m json.tool "$work/coffee/native/dev.jsonl"
 ```
 
 The output links `request.assets` to the local picture via `media_files`. The target's
@@ -242,8 +250,6 @@ no views or the recipe omits the name, the trainer samples up to `eval_limit` Bo
 Head warmup and LoRA use the same `joint` sample and all 1,624 decisions. Both stages score
 the same 3,160 requests at each evaluation. The full development file contains 25,679 rows, including 24,055 Box questions.
 Run `scripts/multimodal/evaluate.py --dev` for [full-file evaluation](benchmarks.md#accuracy-and-calibration).
-For earlier datasets with separate `dev.jsonl` and `decision_dev.jsonl`, keep both files together.
-Avoid leaving a second decision file beside a mixed split.
 
 Use the same `pair_id`, image and target box in both languages. Label the paired rows with
 `box_dev_slice` values `reference_en`, `reference_zh`, `open_en` and `open_zh`. Each contributes
@@ -252,7 +258,7 @@ Each positive question has the same weight. Compare languages within the same do
 independent images when estimating uncertainty. Open vocabulary can include familiar categories.
 
 The `DEV_DATA` log entry records the selected view and counts. Check `dev_sha256`, `box_dev_view`
-and `config.eval_limit` before comparing curves. For separate files also check `decision_dev_sha256`.
+and `config.eval_limit` before comparing curves.
 Tagged samples report counts, Acc@0.5, Acc@0.75 and mIoU by slice, source and area.
 SwanLab logs slices under `dev/box/slice/` and areas under `dev/box/area/`.
 
@@ -298,7 +304,8 @@ stop control to close its online record.
 The CLI loads the selected checkpoint after the final development evaluation when you pass
 `--evaluation-manifest PATH`. For `--train-split train`, it can also discover
 `evaluation/manifest.json` in the dataset release beside `native/`. Use `--skip-evaluation` to
-skip that benchmark run and still write the development results.
+skip that benchmark run and still write the development results. The trainer runs only the
+[default suites](benchmarks.md#suite-selection). Run optional diagnostics separately.
 
 When a benchmark run is configured, read `evaluation.status` in `training_report.json` for
 its status. The top-level `status` reports completion of training and final development
@@ -308,7 +315,7 @@ also appear in `train.log`. [Evaluation guide](benchmarks.md)
 ## Use the Python training API
 
 For Python calls use `TrainingConfig` and `train_multimodal` in `laya_multimodal.train`.
-Replay excludes groups that overlap either development split. Each remaining replay record must
+Replay excludes groups that overlap any decision or Box row in development. Each remaining replay record must
 contain one labelled question and pass the same training input checks as the main split.
 Both the command and the Python API use this trainer. Run held-out evaluation and calibration
 on its saved checkpoints. [Training API](reference/train.md)

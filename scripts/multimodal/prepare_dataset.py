@@ -1,4 +1,4 @@
-"""Convert local labelled JSONL splits to request-shaped training or benchmark files."""
+"""Build a local dataset with native splits and a single evaluation manifest."""
 import argparse
 from collections import Counter
 from functools import lru_cache
@@ -14,11 +14,12 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from laya_multimodal.models.multimodal import MultimodalAgent
 from laya_multimodal.data import (
-    BOX_EDGES, MEDIA_CONTROLS, MEDIA_FIELDS, can_shuffle_choice, decision_target, normalize_record,
+    BOX_EDGES, MEDIA_CONTROLS, MEDIA_FIELDS, can_shuffle_choice, decision_target, normalize_record, record_modality,
 )
 from laya_multimodal.decisions.systemone import (
     SystemOneRequestError, SystemOneValidationError, validate_systemone_question,
 )
+from laya_multimodal.evaluation.native_benchmarks import NATIVE_EVALUATION_ROLES
 from laya_multimodal.training.dataset import validate_training_row
 
 try:
@@ -152,6 +153,26 @@ def export_record(row, directory, destination, model):
     return record, modality
 
 
+def _prepare_record(row, directory, destination, model):
+    if not isinstance(row, dict):
+        raise ValueError("each record must be an object")
+    if "request" in row:
+        # Keep wire order and asset references intact. Only local paths need rebasing.
+        # 保留请求中的候选顺序和资源引用，只重算本地媒体的相对路径。
+        normalized = normalize_record(row, directory, verify_media=False)
+        record = dict(row)
+        if "media_files" in row:
+            record["media_files"] = {key: resolved_media(path, directory, destination)
+                                     for key, path in row["media_files"].items()}
+        if model is not None:
+            record["request"] = {**row["request"], "model": model}
+        return record, normalized, record_modality(normalized)
+    if "_meta" in row:
+        row = normalize_record(row, directory, verify_media=False)
+    record, modality = export_record(row, directory, destination, model or "multimodal")
+    return record, normalize_record(record, destination, verify_media=False), modality
+
+
 def build_split(source, target, destination, model, check_training=False):
     counts, compatibility, sources, tasks = Counter(), Counter(), Counter(), Counter()
     checksum, output_checksum = hashlib.sha256(), hashlib.sha256()
@@ -163,10 +184,7 @@ def build_split(source, target, destination, model, check_training=False):
             row = {}
             try:
                 row = loads(line)
-                if isinstance(row, dict) and "_meta" in row:
-                    row = normalize_record(row, source.parent, verify_media=False)
-                record, modality = export_record(row, source.parent, destination, model)
-                normalized = normalize_record(record, destination, verify_media=False)
+                record, normalized, modality = _prepare_record(row, source.parent, destination, model)
                 if check_training:
                     validate_training_row(normalized)
                 request = record["request"]
@@ -179,7 +197,7 @@ def build_split(source, target, destination, model, check_training=False):
                 for qid, question in request["questions"].items():
                     kind = question["type"]
                     counts[modality + "|" + kind] += 1
-                    if kind == "choice" and not can_shuffle_choice(row["questions"][qid]):
+                    if kind == "choice" and not can_shuffle_choice(normalized["questions"][qid]):
                         compatibility["protected_choice_order"] += 1
                     order = record.get("option_orders", {}).get(qid)
                     if kind != "choice" and order is not None and order != list(range(len(order))):
@@ -187,7 +205,7 @@ def build_split(source, target, destination, model, check_training=False):
                     task = (row.get("quality") or {}).get("decision_task") or row.get("benchmark_task") or row.get("skill")
                     if task:
                         tasks[modality + "|" + str(task)] += 1
-                sources[str(row.get("source") or row.get("dataset") or "custom")] += 1
+                sources[str(normalized.get("source") or normalized.get("dataset") or "custom")] += 1
                 encoded = encode_json(record) + b"\n"
                 output.write(encoded)
                 output_checksum.update(encoded)
@@ -197,37 +215,111 @@ def build_split(source, target, destination, model, check_training=False):
     if not sources:
         raise ValueError("empty split: " + str(source))
     return {"source": str(source), "source_sha256": checksum.hexdigest(),
-            "file": target.name, "sha256": output_checksum.hexdigest(), "records": sum(sources.values()),
+            "sha256": output_checksum.hexdigest(), "bytes": target.stat().st_size, "records": sum(sources.values()),
             "decisions": sum(counts.values()), "modality_types": dict(counts), "compatibility": dict(compatibility),
             "sources": dict(sources), "tasks": dict(tasks)}
 
 
+def _inputs(args, parser):
+    def source_file(value):
+        path = Path(value).resolve()
+        if not path.is_file():
+            parser.error(f"input must be an existing JSONL file: {value}")
+        return path
+
+    splits, suites = {}, {}
+    for item in args.split:
+        name, _, source = item.partition("=")
+        if not source or name not in ("train", "warmup", *NATIVE_EVALUATION_ROLES) or name in splits:
+            parser.error("--split requires a unique train, warmup, dev or calibration name and a JSONL path")
+        splits[name] = source_file(source)
+    reserved = {"train", "warmup", *("native_" + key for key in NATIVE_EVALUATION_ROLES)}
+    for enabled, items in ((True, args.suite), (False, args.optional_suite)):
+        for item in items:
+            label, _, source = item.partition("=")
+            group, _, name = label.partition("/")
+            if not source or not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", s) for s in (group, name)):
+                parser.error("evaluation suites require GROUP/NAME=JSONL")
+            if name in reserved or name in suites:
+                parser.error(f"Reserved or duplicate evaluation suite name: {name}")
+            suites[name] = (group, source_file(source), enabled)
+    if not splits and not suites:
+        parser.error("provide at least one native split or evaluation suite")
+    return splits, suites
+
+
+def _write_manifest(path, report):
+    path.parent.mkdir(exist_ok=True)
+    payload = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode()
+    path.write_bytes(payload)
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _evaluation_summary(entries):
+    return {"suites": len(entries), "records": sum(item["records"] for item in entries),
+            "questions": sum(item["decisions"] for item in entries)}
+
+
+def _build_package(stage, output, splits, suites, model):
+    native, evaluation = {}, {}
+
+    def convert(source, relative, training):
+        target = stage / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Paths in the staged JSONL must work after the entire package is moved into place.
+        # 媒体路径以最终 JSONL 所在目录为基准，临时目录不写入数据。
+        result = build_split(source, target, output / relative.parent, model, training)
+        print(relative, result["records"], result["compatibility"], flush=True)
+        return result
+
+    for name, source in splits.items():
+        relative = Path("native") / (name + ".jsonl")
+        info = convert(source, relative, True)
+        native[name] = dict(info, file=relative.name)
+        if name in NATIVE_EVALUATION_ROLES:
+            evaluation["native_" + name] = {
+                **{key: info[key] for key in ("sha256", "bytes", "records", "decisions")},
+                "file": "../" + relative.as_posix(), "role": NATIVE_EVALUATION_ROLES[name], "enabled_by_default": True,
+            }
+
+    for name, (group, source, enabled) in suites.items():
+        relative = Path(group) / (name + ".jsonl")
+        info = convert(source, Path("evaluation") / relative, False)
+        evaluation[name] = dict(info, file=relative.as_posix(), enabled_by_default=enabled,
+                                role="diagnostic" if group == "diagnostics" else "benchmark")
+
+    release = {"status": "complete", "format": "laya-systemone-jsonl/1.0", "edition": output.name,
+               "native_splits": native}
+    if evaluation:
+        counts = _evaluation_summary([item for item in evaluation.values() if item["enabled_by_default"]])
+        counts["with_optional"] = _evaluation_summary(evaluation.values())
+        manifest = "evaluation/manifest.json"
+        digest = _write_manifest(stage / manifest, {
+            "status": "complete", "dataset": output.name, "count_scope": "enabled_by_default",
+            **counts, "splits": evaluation,
+        })
+        release["evaluation"] = dict(counts, file=manifest, sha256=digest)
+    _write_manifest(stage / "manifest.json", release)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split", action="append", required=True, metavar="NAME=JSONL")
-    parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--model", default="multimodal")
-    parser.add_argument("--training", action="store_true", help="check the single-question joint training contract")
+    parser.add_argument("--split", action="append", default=[], metavar="NAME=JSONL",
+                        help="Single-question train, warmup, dev or calibration split")
+    parser.add_argument("--suite", action="append", default=[], metavar="GROUP/NAME=JSONL")
+    parser.add_argument("--optional-suite", action="append", default=[], metavar="GROUP/NAME=JSONL")
+    parser.add_argument("--out", required=True, type=Path, help="New dataset root containing native/ and evaluation/")
+    parser.add_argument("--model", help="Override the request model. New requests default to multimodal.")
     args = parser.parse_args(argv)
     output = args.out.resolve()
     if output.exists():
         parser.error("--out must name a new directory")
-    splits = {}
-    for argument in args.split:
-        name, equals, source = argument.partition("=")
-        if not equals or not re.fullmatch(r"[A-Za-z0-9_-]+", name) or name in splits:
-            parser.error("--split needs a unique NAME=JSONL")
-        splits[name] = Path(source).resolve(strict=True)
+    splits, suites = _inputs(args, parser)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent, prefix=".dataset-") as tmp:
         stage = Path(tmp) / "export"
         stage.mkdir()
-        report = {}
-        for name, source in splits.items():
-            result = report[name] = build_split(source, stage / (name + ".jsonl"), output, args.model, args.training)
-            print(name, result["records"], result["compatibility"], flush=True)
-        (stage / "manifest.json").write_text(json.dumps({"status": "complete", "splits": report},
-                                                         ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _build_package(stage, output, splits, suites, args.model)
         stage.rename(output)
 
 

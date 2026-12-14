@@ -10,25 +10,24 @@
 
 ## 准确率与校准
 
-使用 `scripts/multimodal/evaluate.py` 运行测试。`--suite-manifest` 读取 `prepare_dataset.py`
-生成的清单。评测器核对所选 JSONL 的 SHA-256 及已声明的数量。`records` 统计 JSONL 记录数，
-`decisions` 统计实际评分的全部题目数，包含 Box。直接评测已有文件时，可用 `--decisions`
-指定决策记录，用 `--grounding` 指定定位记录。报告会记录这些文件的 SHA-256。输入 JSONL
-在评测期间发生变化时，评测会报错，避免发布与输入版本不符的报告。
+`--dev` 直接评测完整开发集。使用 `--suite-manifest` 时，指定 `evaluation/manifest.json`
+并传入分片名。评测器核对 SHA-256 和清单声明的数量。`records` 统计记录，`decisions`
+统计包括 Box 在内的所有题目。文件在评测期间变化会导致本次评测失败。
 
 ```bash
 model=models/jev-multimodal-qwen3.5-4b
-data=multimodal-data/example/native
+dataset=multimodal-data/qwen
+data="$dataset/native"
 
 python scripts/multimodal/evaluate.py --model "$model" --dev "$data/dev.jsonl" \
   --device cuda:0 --out multimodal-runs/eval/dev.json
 
 python scripts/multimodal/evaluate.py --model "$model" \
-  --suite-manifest "$data/manifest.json" --suite test \
-  --device cuda:0 --out multimodal-runs/eval/test.json
+  --suite-manifest "$dataset/evaluation/manifest.json" --suite refcoco_val \
+  --device cuda:0 --out multimodal-runs/eval/refcoco_val.json
 ```
 
-`--dev` 会评测混合开发集的所有题目，按题型分别计算决策和定位指标。训练选模只评测
+`--dev` 会评测混合开发集的所有题目，按题型分别计算决策和定位指标。训练选模评测全部决策题和
 [固定定位子集](finetune.md#development-sampling)，两种结果应分开报告。开发集参与选模，
 对外报告泛化表现时请使用独立测试集。
 
@@ -37,7 +36,32 @@ python scripts/multimodal/evaluate.py --model "$model" \
 `--max-micro-tokens` 限制合批补齐后的 token 数，默认 4,096。符合上下文上限的单条输入即使
 超过合批预算，也可以单独评测。
 
-运行完整清单时，将 `--suite test` 换成 `--all-suites`。`--out` 此时是输出目录，保存
+<a name="suite-selection"></a>
+
+### 选择评测范围
+
+默认评测包括 26 个基准、3 个诊断分片、`native_dev` 和 `native_calibration`，
+共 31 个分片、135,011 条记录、135,194 道题。`ssv2_temporal` 另含 400 道视频题。
+文件按 `agent/`、`reasoning/`、`decision/`、`grounding/`、`safety/`、`chinese/` 和
+`diagnostics/` 分组，开发和校准分片直接指向 `native/`。
+
+同一份 `evaluation/manifest.json` 管理默认分片和可选分片。`splits` 下每个分片的 `file`
+相对于清单目录解析，例如 `grounding/refcoco_val.jsonl` 或 `../native/dev.jsonl`。
+命令行按分片名选题。移动文件时，更新清单路径，核对相对于 JSONL 的媒体引用，并更新文件与清单的摘要。
+训练结束后的评测和 `--all-suites` 都会跳过 `enabled_by_default` 为布尔值 `false` 的分片。
+省略该字段时默认启用。分片报告会记录对应的 `role`。
+
+| 评测范围 | 在 `--suite-manifest 清单路径` 后添加 | 输出 |
+| --- | --- | --- |
+| 默认分片 | `--all-suites` | 目录 |
+| 指定单个分片，包括可选分片 | `--suite ssv2_temporal` | JSON 文件 |
+| 所有分片 | `--all-suites --include-optional` | 目录 |
+
+报告中的 `role` 标明分片用途。横向比较时，用相同设置对比基准测试（`benchmark`）的结果，
+分别列出开发（`development`）、校准（`calibration`）与诊断（`diagnostic`）指标。
+部分诊断题会对开发集中的同一张图换一种问法，作为独立测试前应检查媒体是否重叠。
+
+使用 `--all-suites` 时，`--out` 指向输出目录，保存
 `summary.json`、`evaluation.log` 和各分片报告。`torchrun` 多进程评测必须使用 `--all-suites`，
 并省略 `--device`，让各 rank 使用分配到的显卡。rank 0 核对清单并发布报告。决策指标用各 rank
 汇总后的预测计算。Box 指标合并计数，各细分指标按样本量加权。
@@ -70,7 +94,7 @@ python scripts/multimodal/evaluate.py --model "$model" \
 ## 公开评测协议
 
 在评测清单的分片条目中设置 `protocol`，就能从同一批预测中计算附加指标。单分片 `--suite`
-和全量 `--all-suites` 都会将附加指标写入分片报告的 `decisions.diagnostics`。
+和批量评测 `--all-suites` 都会将附加指标写入分片报告的 `decisions.diagnostics`。
 全量评测的输出目录还包含 `summary.json`，汇总各分片的主要指标。
 
 | 评测集 | `protocol` | 附加指标 |

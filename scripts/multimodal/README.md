@@ -7,7 +7,7 @@ experiments belong in the ignored `_local/` workbench.
 | --- | --- |
 | `train.py` | Checkout entry point for `laya-multimodal train`, from head warmup through joint adaptation |
 | `calibrate.py` | Fit held-out calibration and check it on independent development records |
-| `prepare_dataset.py` | Convert native JSONL and Kev records to a shared request and supervision layout |
+| `prepare_dataset.py` | Convert native and Kev records or rebase the local media paths in existing requests |
 | `evaluate.py` | Evaluate native decisions and single-box geometry |
 | `prepare_systemone.py` | Export frozen text and image benchmarks for System One and Kev |
 | `export.py` | Safely merge native LoRA, save all heads/projectors, and reload-check synthetic fixtures |
@@ -24,44 +24,55 @@ For new runs, `train.py --swanlab local` records metrics directly from the train
 account dashboard.
 [SwanLab tutorial](../../docs/project-readme/multimodal.md#swanlab)
 
-Export a frozen benchmark directory containing `manifest.json` and its verified JSONL files.
+## Prepare and evaluate local splits
 
-~~~bash
+Use `--out` for a new dataset root. `--split` checks each native row for one supervised question.
+Use `--suite GROUP/NAME=FILE` for held-out data or `--optional-suite` for opt-in suites.
+
+```sh
+dataset=multimodal-data/example
+python scripts/multimodal/prepare_dataset.py \
+  --split train=path/to/train.jsonl --split warmup=path/to/warmup.jsonl \
+  --split dev=path/to/dev.jsonl --split calibration=path/to/calibration.jsonl \
+  --suite grounding/test=path/to/test.jsonl --out "$dataset"
+
+python scripts/multimodal/evaluate.py --model path/to/checkpoint --device cuda:0 \
+  --suite-manifest "$dataset/evaluation/manifest.json" --suite test \
+  --out multimodal-runs/example/test.json
+```
+
+Pass `--data "$dataset/native"` to training. For an existing dataset, skip conversion
+and set `dataset` to its root, for example `dataset=multimodal-data/qwen`. Use `--suite refcoco_val`
+for a grounding benchmark. The manifest points directly to the native development and
+calibration files under the names `native_dev` and `native_calibration`.
+For direct evaluation use `--dev "$dataset/native/dev.jsonl"` in place of both suite flags.
+Training scores all decisions and a fixed Box sample. [Development sampling](../../docs/finetune.md#development-sampling)
+
+The root manifest records the native splits and the evaluation manifest's checksum.
+Evaluation paths resolve from `evaluation/manifest.json`. Media paths resolve from the
+containing JSONL. The converter reuses media at their original locations.
+
+### Export for System One or Kev
+
+```sh
 python scripts/multimodal/prepare_systemone.py \
-  --source /path/to/frozen-benchmark --out /path/to/new/systemone
-~~~
+  --source "$dataset/evaluation" --out multimodal-runs/example/systemone-export
+```
 
+The exporter verifies default suites from the same manifest. Use `--include-optional`
+to add opt-in suites. It preserves named image references in state, questions and options.
 `systemone/` contains labelled request envelopes. Send the contained `request` as the JSON
 body for text or the first multipart part for images. `media_files` supplies the image
 parts from local storage. Resolve relative paths from the JSONL file's directory. Labels
 and provenance stay in the envelope. Box targets are
-remapped for images that need padding. Audio and video cases remain available in the
-source benchmark directory.
+remapped for images that need padding. The export manifest counts skipped requests, including
+audio, video and Score questions with more than ten levels. Use the native evaluator for these rows.
 
 The `kev/` JSONL files use Kev's `--data` format. For native Qwen text decisions, set
-`LAYA_MULTIMODAL_MODEL` when serving and pass `--remote-model multimodal` to the local Kev
+`LAYA_MULTIMODAL_MODEL` when serving and pass `--remote-model jev-mm-latest` to the local Kev
 evaluator. [Image request contract](../../docs/http-api.md#image-assets-and-single-box-questions)
 
-## Prepare and evaluate local splits
-
-```sh
-python scripts/multimodal/prepare_dataset.py --training \
-  --split train=path/to/train.jsonl --split warmup=path/to/warmup.jsonl \
-  --split dev=path/to/dev.jsonl \
-  --out multimodal-data/example/native
-python scripts/multimodal/evaluate.py --model path/to/checkpoint --device cuda:0 \
-  --suite-manifest multimodal-data/example/native/manifest.json --suite dev \
-  --out multimodal-runs/example/dev.json
-```
-
-Use one `dev.jsonl` with one decision or Box question per row. For a direct full-file
-evaluation, pass `--dev multimodal-data/example/native/dev.jsonl` in place of the manifest
-and suite flags. Head warmup and LoRA use the same fixed Box sample and all development decisions.
-[Development sampling](../../docs/finetune.md#development-sampling)
-
-The output manifest records hashes, counts, modalities, supervision types, and content usable
-under the System One wire schema. Media paths are relative to the generated JSONL. The HTTP
-benchmark exporter prepares capped PNG/JPEG assets where required.
+### Run and inspect evaluation
 
 Use a positive `max_len` in a suite’s manifest entry to set its evaluation context limit in
 tokens. The evaluator uses the checkpoint’s limit when the entry omits this field. An explicit
@@ -82,7 +93,7 @@ The trainer writes the following files relative to the stage directory passed to
 | `evaluation/summary.json` | Benchmark status, `training_steps`, `selected_step` and links to the reports in `evaluation/reports/`. |
 
 When training on the `train` split, the trainer looks for `evaluation/manifest.json`
-in the dataset release, including when `--data` points to the release's `native/` directory.
+beside the `native/` directory supplied as `--data`.
 Use `--evaluation-manifest` to select another manifest or `--skip-evaluation` to end the run
 after development evaluation. Warmup runs benchmarks when given an explicit manifest.
 
@@ -91,33 +102,41 @@ saved checkpoint.
 If a suite fails, its error is recorded, the remaining suites are attempted, and the command
 exits unsuccessfully after preserving the training report and checkpoint.
 
-To evaluate or retry a full manifest from a saved checkpoint, use the same evaluator.
+Training and `--all-suites` select entries with `enabled_by_default` set to `true` or omitted.
+Add `--include-optional` to the command below to include every suite. To run a single diagnostic,
+replace `--all-suites` with `--suite NAME`, run with `python` on one device and give `--out` a JSON filename.
+Suite files resolve relative to the manifest. Each row's media paths resolve relative to its JSONL file.
+
+To evaluate or retry the default suites from a saved checkpoint, use the same evaluator.
 
 ~~~bash
 torchrun --standalone --nproc_per_node=4 scripts/multimodal/evaluate.py \
-  --model path/to/checkpoint --suite-manifest path/to/evaluation/manifest.json \
+  --model path/to/checkpoint --suite-manifest "$dataset/evaluation/manifest.json" \
   --all-suites --out multimodal-runs/example/evaluation-retry
 ~~~
 
 ## Export checkpoints
 
-Example merged export:
+Read the selected checkpoint from the training report and export the merged weights.
 
 ```bash
-python scripts/multimodal/export.py --checkpoint /path/to/native/lora/final \
-  --out /path/to/new/merged --base-id Qwen/Qwen3.5-4B \
-  --device cuda:0 --fixtures /path/to/synthetic-fixtures.json
+run=multimodal-runs/example
+checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
+  < "$run/sft/training_report.json")
+release="$run/export"
+python scripts/multimodal/export.py --checkpoint "$checkpoint" \
+  --out "$release/merged" --base-id Qwen/Qwen3.5-4B --device cuda:0
 ```
 
-Fixtures are a JSON list of `{id, state, questions}` cases. They contain synthetic local inputs,
-not training or benchmark labels. Probability, selected-choice, box-coordinate and quality
-drift checks must pass before the staged directory becomes the output directory.
+For prediction checks, add `--fixtures path/to/synthetic-fixtures.json`. Supply a JSON list of
+`{id, state, questions}` cases using synthetic inputs. The exporter checks probability, choice,
+box-coordinate and quality drift before publishing the merged directory.
 
 Example GGUF export after merging:
 
 ```bash
-python scripts/multimodal/export_gguf.py --checkpoint /path/to/new/merged \
-  --llama-cpp /path/to/llama.cpp-jev --out /path/to/new/gguf \
+python scripts/multimodal/export_gguf.py --checkpoint "$release/merged" \
+  --llama-cpp /path/to/llama.cpp-jev --out "$release/gguf" \
   --name jev-multimodal-qwen3.5-4b --quantize Q8_0
 ```
 
@@ -129,9 +148,9 @@ Mobile quantization starts from the floating-point export, without converting or
 
 ```bash
 python scripts/multimodal/quantize_gguf.py \
-  --model /path/to/gguf/jev-multimodal-qwen3.5-4b-BF16.gguf \
-  --mmproj /path/to/gguf/mmproj-BF16.gguf \
-  --llama-cpp /path/to/llama.cpp-jev --out /path/to/new/mobile-gguf \
+  --model "$release/gguf/jev-multimodal-qwen3.5-4b-BF16.gguf" \
+  --mmproj "$release/gguf/mmproj-BF16.gguf" \
+  --llama-cpp /path/to/llama.cpp-jev --out "$release/mobile-gguf" \
   --variants Q4_K_M Q4_0 Q3_K_M
 ```
 
@@ -145,9 +164,9 @@ For the minimum-size compatibility experiment:
 
 ```bash
 python scripts/multimodal/quantize_gguf.py \
-  --model /path/to/gguf/jev-multimodal-qwen3.5-4b-BF16.gguf \
-  --mmproj /path/to/gguf/mmproj-BF16.gguf \
-  --llama-cpp /path/to/llama.cpp-jev --out /path/to/new/minimum \
+  --model "$release/gguf/jev-multimodal-qwen3.5-4b-BF16.gguf" \
+  --mmproj "$release/gguf/mmproj-BF16.gguf" \
+  --llama-cpp /path/to/llama.cpp-jev --out "$release/minimum" \
   --variants Q1_0 --pure --head-quantization Q1_0 --mmproj-quantization Q1_0
 ```
 

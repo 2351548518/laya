@@ -12,7 +12,7 @@ llama.cpp or mobile deployment. Test the result on the same inputs.
 
 | Artifact | Location | Use |
 | --- | --- | --- |
-| Selected local checkpoint | `multimodal-runs/qwen4b-training/sft/best` | Selected LoRA adapter and readouts for inference, evaluation or export |
+| Selected local checkpoint | `checkpoint` in `sft/training_report.json` | Selected LoRA adapter and readouts for inference, evaluation or export |
 | Calibrated checkpoint | Calibration command's `--out`, typically `final/` | Use the validated calibration map |
 | Local optimizer snapshot | Directory named in `sft/checkpoint_latest.json` | Continue the original training run |
 | Published native checkpoint | [Merged safetensors](https://huggingface.co/ZeeoRe/jev-multimodal-qwen3.5-4b) | Native Python inference |
@@ -34,8 +34,10 @@ Export a selected adapter to a new directory. The exporter merges language weigh
 preserves the visual merger, learned heads, processor and calibration.
 
 ```bash
-checkpoint=multimodal-runs/qwen4b-training/sft/best
-release=multimodal-runs/qwen4b-export
+run=multimodal-runs/example
+checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
+  < "$run/sft/training_report.json")
+release="$run/export"
 
 python scripts/multimodal/export.py \
   --checkpoint "$checkpoint" --out "$release/merged" \

@@ -142,14 +142,19 @@ Git ignores these top-level directories.
 
 ## Training
 
-### Prepare separate JSONL splits
+### Dataset layout
 
-Use one question per training row. Store the input and questions in the request and the labels
-in `expected` or `gold`. Use `warmup.jsonl` and `train.jsonl` for the two stages. Put decisions and Box
-requests together in `dev.jsonl`, one question per row. Both recipes evaluate every decision and
-the same fixed sample of Box rows at each checkpoint. Prepare separate calibration
-and held-out test files. The data guide includes runnable conversion commands and labeled text,
-image and Box examples. [Training data format and preparation](docs/finetune.md#prepare-jsonl)
+Set `dataset` to the directory containing `native/` and `evaluation/`. The examples use
+`multimodal-data/qwen`, which can be a directory or a symlink to your local dataset.
+[Prepare your own dataset](docs/finetune.md#prepare-jsonl)
+
+| Relative path | Contents |
+| --- | --- |
+| `native/train.jsonl` and `native/warmup.jsonl` | 1,820,000 training records, including the 30,718 used for warmup |
+| `native/dev.jsonl` | 1,624 decisions and 24,055 Box rows. Both stages select checkpoints on all decisions and the same 1,536 Box rows |
+| `native/calibration.jsonl` | 2,971 separate decision records for calibration |
+| `evaluation/manifest.json` | Named evaluation suites, 31 enabled by default and one opt-in |
+| `media/`, `statistics/` and `provenance/` | Packaged media, counts and verification records. Some files live in the shared `../media/` directory |
 
 ### Warm up the heads and fine-tune
 
@@ -173,26 +178,27 @@ Each stage writes the selected checkpoint path to `training_report.json`.
 
 ```bash
 base=models/pretrained/Qwen3.5-4B
-data=multimodal-data/example/native
+dataset=multimodal-data/qwen
+data="$dataset/native"
 run=multimodal-runs/example
 
 hf download Qwen/Qwen3.5-4B --local-dir "$base"
 
 torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
   --model "$base" --data "$data" --train-split warmup --out "$run/head" \
-  --config configs/head.json --visual-only --require-original-base --allow-unadmitted
+  --config configs/head.json --visual-only --require-original-base
 
 warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
   < "$run/head/training_report.json")
 torchrun --standalone --nproc_per_node=4 --module laya_multimodal.train \
   --model "$warmup_checkpoint" --data "$data" --out "$run/sft" \
-  --config configs/train.json --visual-only --allow-unadmitted
+  --config configs/train.json --visual-only
 ```
 
 Use `--allow-unadmitted` for local examples prepared without processor admission records. The release training
 recipe uses admitted rows checked against the original Qwen processor. For audio-capable training,
 use a Gemma 4 backbone and an audio-capable dataset without the `--visual-only` flag.
-[Training diagram](docs/project-readme/assets/training.en.svg) · [Reproduce training or resume a run](docs/project-readme/multimodal.md)
+[Training and resume walkthrough](docs/project-readme/multimodal.md)
 
 Run `laya-multimodal train --help` for settings. LoRA saves a recovery snapshot every 250 updates.
 Warmup leaves recovery snapshots disabled. Use `--resume` with the original data and settings.
@@ -200,8 +206,9 @@ Start a new run when changing the optimizer groups, EMA or development split. In
 see how the final weights performed. In `training_report.json`, `steps` counts all optimizer
 updates and `selected_step` identifies the weights chosen for evaluation.
 
-For the `train` split, the trainer evaluates the selected checkpoint on the suites listed in
-`evaluation/manifest.json` when the dataset provides one. Use `--evaluation-manifest` to choose
+For the `train` split, the trainer scores the selected checkpoint on the default suites in
+`evaluation/manifest.json` when available. Run [optional diagnostics](docs/benchmarks.md#suite-selection)
+separately with `evaluate.py --suite NAME`. Use `--evaluation-manifest` to choose
 another manifest or `--skip-evaluation` to stop after the final development evaluation.
 The run stores benchmark logs and JSON reports under
 `evaluation/`. [Full-manifest evaluation and retries](scripts/multimodal/README.md#prepare-and-evaluate-local-splits)
@@ -212,15 +219,15 @@ with SwanLab, use `--swanlab online --swanlab-project PROJECT` for an online das
 
 ## Evaluation and tests
 
-Evaluate the selected checkpoint on a held-out suite. The evaluator validates the suite against
-its manifest and writes a separate JSON report.
+Use the same `dataset` and `run` to re-evaluate the selected checkpoint on the RefCOCO validation split.
+The evaluator checks the file digest before writing the JSON report.
 
 ```bash
 checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
-  < multimodal-runs/example/sft/training_report.json)
+  < "$run/sft/training_report.json")
 python scripts/multimodal/evaluate.py --model "$checkpoint" \
-  --suite-manifest multimodal-data/example/native/manifest.json --suite test \
-  --device cuda:0 --out multimodal-runs/example/test.json
+  --suite-manifest "$dataset/evaluation/manifest.json" --suite refcoco_val \
+  --device cuda:0 --out "$run/refcoco_val.json"
 ```
 
 Decision reports include accuracy by modality and question type, NLL, Brier and ECE. Ordinal

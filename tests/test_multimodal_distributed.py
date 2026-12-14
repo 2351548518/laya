@@ -50,8 +50,7 @@ def _train_cpu(directory, output):
     config = TrainingConfig(epochs=2, micro_batch=1, global_batch_size=4,
         eval_every=2, head_learning_rate=.01, train_readout_in_warmup=True, batch_decisions=True,
         distributed_decision_eval=True)
-    train_multimodal(directory / "train.jsonl", directory / "dev.jsonl", output, agent=agent, config=config,
-                       decision_dev_data=directory / "decision_dev.jsonl")
+    train_multimodal(directory / "train.jsonl", directory / "dev.jsonl", output, agent=agent, config=config)
     report = json.loads((output / "training_report.json").read_text())
     return agent.model.lm_head.weight.detach().clone(), report
 
@@ -140,7 +139,7 @@ def test_distributed_startup_binds_device_for_nccl_only(monkeypatch, cuda_availa
 
 
 def test_two_process_training_matches_single_process_with_uneven_tail(tmp_path):
-    for name in ("train", "dev", "decision_dev"):
+    for name in ("train", "dev"):
         _dataset(tmp_path / (name + ".jsonl"))
     expected, _ = _train_cpu(tmp_path, tmp_path / "single")
     mp.spawn(_distributed_worker, args=(2, str(tmp_path)), nprocs=2, join=True)
@@ -322,6 +321,7 @@ def _joint_restart_worker(rank, world, directory, stratified):
         saved = resolve_checkpoint(path / "interrupted")
         progress = json.loads((saved / "progress.json").read_text())
         assert progress["steps"] == 2
+        assert set(progress["identity"]["data"]) == ({"train", "dev"} if stratified else {"train", "dev", "replay"})
         assert progress["identity"]["config"].get("stratify_box_batches") is (True if stratified else None)
         assert progress["identity"]["config"].get("rank_assignment") == ("rotating" if stratified else None)
         assert "rank_metrics_every" not in progress["identity"]["config"]
@@ -421,11 +421,15 @@ def test_resume_validates_selection_and_row_order_before_restoring(tmp_path, ord
 
     snapshot = tmp_path / "snapshot"
     (snapshot / "initial").mkdir(parents=True)
-    identity = {"train_records": 3, "schedule_steps": 2, "config": {"global_batch_size": 2, "epochs": 1}}
-    progress = {"identity": identity, "steps": 1, "epoch": 0, "next_offset": 2, "best": 0.}
+    identity = {"train_records": 3, "schedule_steps": 2, "config": {"global_batch_size": 2, "epochs": 1},
+                "data": {"train": "a", "dev": "b"}}
+    saved = dict(identity, data={**identity["data"], "replay": None})
+    progress = {"identity": saved, "steps": 1, "epoch": 0, "next_offset": 2, "best": 0.}
     (snapshot / "progress.json").write_text(json.dumps(progress))
     torch.save({"order": torch.tensor(order)}, snapshot / "sampler.pt")
     args = (snapshot, tmp_path, None, None, None, identity, None, None)
+    with pytest.raises(ValueError, match="does not match the data"):
+        load_checkpoint(snapshot, tmp_path, None, None, None, dict(identity, data={"train": "a"}), None, None)
     with pytest.raises(ValueError, match="missing the best model directory"):
         load_checkpoint(*args)
     (snapshot / "best").mkdir()

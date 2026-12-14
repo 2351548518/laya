@@ -1,4 +1,4 @@
-# 复现训练和评测
+# 训练、续训与评测
 
 [English](../../docs/project-readme/multimodal.md) · **简体中文**
 
@@ -32,14 +32,8 @@ CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py
 | `worked_calculations.score_parts.ordinal_rps` | 约 `0.005` | 评分档位的累积概率误差。 |
 | `worked_calculations.single_box_loss` | 约 `2.0132` | L1、GIoU 和定位质量项的加权和。 |
 
-如果本地有正式发布模型使用的同一份语料，可以加上 `--data` 核对两份附录的样例索引。
-输出中的 `verified_training_examples` 应为 `{"io": 30, "tasks": 192}`。脚本按字节位置逐条读取，
-检查记录 ID、题型、标签和媒体引用。
-
-```bash
-CUDA_VISIBLE_DEVICES='' python docs/project-readme/assets/walkthrough.py \
-  --data multimodal-data/qwen-training/native
-```
+要核对真实样例，可直接读取[随附的 JSONL](multimodal-current-io-examples.md#read-original-row)。
+索引中的字节位置仅适用于生成索引时的语料。核验当前数据包请用下文的复核命令。
 
 接下来挑一条图像样本，沿图确认每个维度来自哪里，再用三个数字例子复算损失。 [样本进入模型](multimodal-current.md#input-to-model) · [模型架构](architecture.md) · [损失计算](training-method.md#worked-losses)
 
@@ -62,27 +56,37 @@ Qwen3.5 读取采样后的画面。处理音频波形时，使用已训练且支
 
 <a name="reproduce"></a>
 
-## 复现两阶段训练
+## 使用本地数据集训练
 
-本节按记录的语料和配方复现已发布模型。仓库训练脚本和 `laya-multimodal train`
-共用 `laya_multimodal/train.py` 的命令入口。通用入门配方见[多模态训练指南](../finetune.md)。
-[训练接口参考](../reference/train.md)
+将 `dataset` 设为数据集根目录。下文使用仓库中的训练配置和四张 GPU。自备语料可先按
+[数据准备指南](../finetune.md#prepare-jsonl)转换。仓库脚本和 `laya-multimodal train`
+使用[同一个训练入口](../reference/train.md)。
 
-### 准备本地基座、数据和可用 GPU
+### 检查输入文件
 
 ```bash
 base="$PWD/models/pretrained/Qwen3.5-4B"
-data="$PWD/multimodal-data/qwen-training/native"
-recipes="$PWD/docs/project-readme/assets"
-run="$PWD/multimodal-runs/qwen4b-reproduction"
+dataset="$PWD/multimodal-data/qwen"
+data="$dataset/native"
+recipes="$PWD/configs"
+run="$PWD/multimodal-runs/example"
 
-ls -lh "$base/config.json" "$data/"{warmup,train,dev,decision_dev,calibration}.jsonl
+ls -lh "$base/config.json" "$data/"{warmup,train,dev,calibration}.jsonl
+ls -lh "$dataset/manifest.json" "$dataset/evaluation/manifest.json"
+if [ -f "$dataset/provenance/validate_package.py" ]; then
+  PYTHONPATH=. python "$dataset/provenance/validate_package.py"
+fi
 nvidia-smi
 ```
 
-`warmup.jsonl` 有 30,720 条，用于训练两个头。`train.jsonl` 有 1,500,000 条，用于联合微调。`dev.jsonl` 和 `decision_dev.jsonl` 用于选模。概率校准留到训练完成后使用 `calibration.jsonl`。父目录的 `manifest.json` 保存分片哈希和数量。处理器准入记录绑定原始 Qwen 处理器路径和 16,384 token 的预算，训练时还会检查实际处理长度。
+如果数据集附带复核脚本，上述命令会检查数据分片与训练配置的摘要、开发集抽样和媒体引用。
+训练前核对 `training_admission.processor` 指向的基座和 16,384 token 的单条上限。
 
-把下面的 `training_devices` 换成这次复现可用的四张物理卡。正式模型的训练使用的是 2、3、4、5。第一次复现使用尚未占用的 `$run` 目录，续训沿用原目录。
+- 预热的 30,718 条记录来自 1,820,000 条训练数据。
+- 两阶段从 `dev.jsonl` 读取全部 1,624 道决策题和 `joint` 标记的 1,536 道定位题。[抽样规则](../finetune.md#development-sampling)
+- `calibration.jsonl` 的 2,971 条决策样本留给训练后的概率校准。
+
+将 `training_devices` 改为四张空闲显卡的编号。新实验使用新目录，续训沿用原目录。
 
 ```bash
 training_devices=2,3,4,5  # Select four free physical GPUs.
@@ -99,17 +103,18 @@ set -o pipefail
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --require-original-base \
   --model "$base" --data "$data" --train-split warmup \
-  --config "$recipes/head-config.json" --out "$run/head"
+  --config "$recipes/head.json" --out "$run/head"
 ```
 
-这一步从原始基座创建候选评分头和单框头，冻结骨干。全局 batch 为 64，共 480 次更新。开始时查看
-`head/initialization.json`，其中 `original_base` 为 `true`，`world_size` 为 4。预热结束后，从
-`head/training_report.json` 读取下一阶段的起点。实际运行选中的是 `head/best`。
-[预热配置](../../docs/project-readme/assets/head-config.json) · [训练方式](training-method.md)
+基座保持冻结。全局批次为 64，每轮更新 480 次，最后一批 62 条。
+在 `head/initialization.json` 核对 `original_base` 为 `true`、`world_size` 为 4。
+预热完成后使用 `head/training_report.json` 中的 `checkpoint` 进入下一阶段。
 
-### 阶段 B：联合 LoRA 微调
+### 阶段 B · 联合 LoRA 微调
 
-在阶段 A 成功完成后运行。全局样本数除以 batch 后向上取整，计划共 23,438 步。四个 rank 负责同一个全局窗口，分别累积本卡微批的梯度。
+使用 `configs/train.json` 训练一轮，共 `ceil(1,820,000 / 64) = 28,438` 步，最后一批 32 条。
+四个 rank 分担一个全局批次。定位头的峰值学习率为 `1e-4`，评测使用衰减率为 `0.99` 的 EMA 权重。
+[各参数组与 EMA](../finetune.md#learning-rates)
 
 ```bash
 warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
@@ -117,13 +122,13 @@ warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["che
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$warmup_checkpoint" --data "$data" \
-  --config "$recipes/sft-config.json" --out "$run/sft"
+  --config "$recipes/train.json" --out "$run/sft"
 ```
 
 此阶段使用新优化器更新语言 LoRA、视觉 merger 和两个头。`sft/initialization.json` 记录预热检查点路径。
 训练中通过 `checkpoint_latest.json` 查看恢复点。最终开发集评测结束后，
 `sft/training_report.json` 的 `checkpoint` 指向选中的模型，`sft/last` 保存末步模型。
-[SFT 配置](../../docs/project-readme/assets/sft-config.json) · [一次参数更新](training-method.md#optimizer-step) · [训练入口](../reference/train.md)
+[一次参数更新](training-method.md#optimizer-step) · [训练入口](../reference/train.md)
 
 <a name="resume"></a>
 
@@ -134,14 +139,12 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 ```bash
 stage="$run/sft"
 train_log="$stage/train.log"
-rg '^(grounding|[^ ]+ TRAIN) step=' "$train_log" | tail -5
+rg ' TRAIN step=' "$train_log" | tail -5
 if [ -f "$stage/checkpoint_latest.json" ]; then
   cat "$stage/checkpoint_latest.json"
 fi
 ```
 
-正式发布模型的归档训练中，联合微调的阶段目录是 `multimodal-runs/qwen4b-training/sft`。
-查看该归档时，将 `train_log` 指向 `multimodal-runs/qwen4b-training/train.log` 的终端输出记录。
 下面两行来自四卡冒烟测试，时间戳采用 ISO 8601，包含本地时间及 UTC 偏移。
 
 ```text
@@ -150,14 +153,14 @@ fi
 ```
 
 - `step` 是已经完成的优化器更新。计划步数由数据量、`global_batch_size`、`epochs` 及可选的
-  `max_steps` 决定，归档中的联合微调共 23,438 步。用同一次启动的两条 `elapsed` 记录估算步速，
+  `max_steps` 决定，用同一次启动的两条 `elapsed` 记录估算步速，
   因为续训会重新计时。期间的评测与快照保存也计入耗时。
 - `loss` 是该步全局批次的平均训练损失。每次启动后，训练器记录首次和最后一次更新，也在步数为
   10 的整数倍时记录。单步数值受任务、长度和难度影响，可以对多个日志点取移动平均来观察趋势。
-- `DEV` 以 JSON 记录开发集指标，`EVAL` 显示当前进程的决策评测进度。归档的联合微调配方将
+- `DEV` 以 JSON 记录开发集指标，`EVAL` 显示当前进程的决策评测进度。联合微调配方将
   `eval_every` 设为 500。通过 `decisions.overall.accuracy`、`decisions.by_modality`
   和 `acc_iou50` 查看决策与定位结果，两类指标同时用于选模。
-- 归档的联合微调配方将 `checkpoint_every` 设为 250，周期评测后和最后一步也会保存快照。
+- 联合微调配方将 `checkpoint_every` 设为 250，周期评测后和最后一步也会保存快照。
   快照可恢复的步数可能落后于训练日志中的最新步数。
 
 查看最后一次开发集评测可只打印主要字段。
@@ -170,14 +173,13 @@ import re
 import sys
 
 text = Path(sys.argv[1]).read_text()
-records = re.findall(r"^(?:GROUNDING DEV|(\d{4}-\S+) DEV) (\{.*\})$", text, re.MULTILINE)
+records = re.findall(r"^(\d{4}-\S+) DEV (\{.*\})$", text, re.MULTILINE)
 if not records:
     print("当前运行还没有开发集评测记录。")
 else:
     timestamp, payload = records[-1]
     metrics = json.loads(payload)
-    if timestamp:
-        print("时间", timestamp)
+    print("时间", timestamp)
     print("步数", metrics["step"])
     print("决策准确率", metrics["decisions"]["overall"]["accuracy"])
     print("单框准确率（IoU ≥ 0.5）", metrics["acc_iou50"])
@@ -194,7 +196,7 @@ resume_model=$(python -c 'import json, sys; print(json.load(sys.stdin)["model"])
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$resume_model" --data "$data" \
-  --config "$recipes/sft-config.json" --out "$stage" --resume "$stage"
+  --config "$recipes/train.json" --out "$stage" --resume "$stage"
 ```
 
 开始后查看带时间戳的 `RESUME step=...` 记录。续训使用优化器快照，推理和导出使用训练报告选中的检查点或校准后的模型。
@@ -221,7 +223,7 @@ warmup_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["che
 python -m torch.distributed.run --standalone --nproc_per_node=4 \
   --module laya_multimodal.train --visual-only --qwen-training-delta \
   --model "$warmup_checkpoint" --data "$data" \
-  --config "$recipes/sft-config.json" --out "$run/sft" \
+  --config "$recipes/train.json" --out "$run/sft" \
   --swanlab online --swanlab-project laya-multimodal
 ```
 
@@ -249,15 +251,15 @@ python -m torch.distributed.run --standalone --nproc_per_node=4 \
 各分片报告。训练报告的 `evaluation.status` 单独记录基准评测是否完成。
 [基准评测配置](../finetune.md#run-held-out-benchmarks)
 
-SFT 结束后，沿用复现训练时定义的 `data` 和 `run`，从训练报告读取选中的检查点。以下命令同时评测
-决策开发集和包含 23,269 条记录的完整单框开发集。
+默认评测的 `native_dev` 已覆盖完整开发集。若要单独复测，沿用上面的 `data` 和 `run`，
+从训练报告读取选中的检查点，直接对 `dev.jsonl` 的 25,679 条记录评分。
 
 ```bash
 selected_checkpoint=$(python -c 'import json, sys; print(json.load(sys.stdin)["checkpoint"])' \
   < "$run/sft/training_report.json")
 python scripts/multimodal/evaluate.py \
   --model "$selected_checkpoint" --device cpu \
-  --decisions "$data/decision_dev.jsonl" --grounding "$data/dev.jsonl" \
+  --dev "$data/dev.jsonl" \
   --max-len 16384 --max-micro-tokens 16384 --micro-batch 1 --grounding-micro-batch 4 \
   --out "$run/dev-metrics.json"
 ```
@@ -272,9 +274,8 @@ python scripts/multimodal/evaluate.py \
 
 决策准确率检查预测概率最大的选项是否属于目标分布的最高概率档。评分题额外查看 `score_mae`，它衡量预测等级期望与目标等级期望的差。比如预测分布 `[0.1, 0.5, 0.4]` 和目标 `[0, 0.6, 0.4]` 都以等级 1 为最高概率档，这一题在准确率中计为正确，期望分数分别为 `1.3` 和 `1.4`，这一题的绝对误差为 `0.1`。概率质量可结合 NLL、Brier 和 ECE 判断。 [评分损失例子](training-method.md#worked-losses)
 
-归档训练从定位开发集固定抽取 512 条用于联合微调选模。这个命令评测完整分片，两者的结果分别报告。
-比较两个模型时，保持数据、采样范围、推理预算和聚合方法一致，为各检查点指定独立报告路径。
-冻结测试分片与来源记录在数据根目录的 `evaluation/manifest.json`。
+全量开发集有 24,055 道定位题，其中 20,751 道有目标框，另有 3,304 道空框题。
+单框准确率和 mIoU 只统计有目标框的题。训练选模仅用固定的 1,536 道定位题，比较曲线时需保持抽样和聚合方式一致。
 [同集结果](multimodal-current.md#matched-development) · [基准评测](../benchmarks.md)
 
 ### 在独立分片上校准概率
@@ -282,7 +283,7 @@ python scripts/multimodal/evaluate.py \
 ```bash
 python scripts/multimodal/calibrate.py \
   --model "$selected_checkpoint" \
-  --calibration "$data/calibration.jsonl" --validation "$data/decision_dev.jsonl" \
+  --calibration "$data/calibration.jsonl" --validation "$data/dev.jsonl" \
   --out "$run/final" --device cpu
 ```
 

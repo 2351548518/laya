@@ -2,7 +2,7 @@
 
 **English** · [简体中文](../../docs_zh/project-readme/multimodal-current-io-examples.md)
 
-This page shows **39 complete training records**. The Qwen3.5-4B training split supplies text, image and video
+This page shows **39 complete training records**. The published Qwen3.5-4B training split supplies text, image and video
 examples. The Gemma split supplies audio examples. Each modality and answer-type pair has three rows.
 
 | Input | Training split | Question types | Examples |
@@ -27,34 +27,25 @@ Some videos are compressed for browser playback. Quality labels refer to the ori
 
 ## Check a source row
 
-Run from the repository root. The index records byte offsets into the training file. Opening
-the file in binary mode preserves those offsets.
+From the repository root, look up the first Box example by ID in the bundled JSONL.
+The original line numbers and byte offsets apply only to the training file identified by the
+[sample index](assets/examples-index.json).
 
 ```bash
 python - <<'PYTHON'
 import json
 from pathlib import Path
 
-root = Path("multimodal-data")
-index = json.loads(Path("docs/project-readme/assets/examples-index.json").read_text(encoding="utf-8"))
-
-section = "io"
-dataset = root / "qwen-training"
-entry = next(item for item in index[section] if item["type"] == "box")
-
-with (dataset / "native/train.jsonl").open("rb") as stream:
-    stream.seek(entry["byte_offset"])
-    raw = stream.readline()
-
-record = json.loads(raw)
-assert record["id"] == entry["id"]
+assets = Path("docs/project-readme/assets")
+index = json.loads((assets / "examples-index.json").read_text(encoding="utf-8"))
+entry = next(item for item in index["io"] if item["type"] == "box")
+with (assets / "io-examples/qwen-train-examples.jsonl").open(encoding="utf-8") as rows:
+    record = next(row for row in map(json.loads, rows) if row["id"] == entry["id"])
 print(json.dumps(record, ensure_ascii=False, indent=2))
 PYTHON
 ```
 
-For audio, set `section` to `"gemma_audio"`, set `dataset` to the path
-`multimodal-data/open-jev-omni-gemma-filtered`, and use `entry = index[section][0]`.
-[Sample index](assets/examples-index.json)
+For audio, use `entry = index["gemma_audio"][0]` and `io-examples/gemma-train-examples.jsonl`.
 
 <a name="text-examples"></a>
 
